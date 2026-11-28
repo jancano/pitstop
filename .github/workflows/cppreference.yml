@@ -1,0 +1,79 @@
+name: Refresh cppreference index
+
+on:
+  schedule:
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cppreference-index
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      CANDIDATE: ${{ runner.temp }}/cppreference-candidate
+      RESOURCE: src/Pitstop.App/CSharp
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check for a newer HTML book
+        id: check
+        run: |
+          python3 tools/refresh-cppreference.py "$CANDIDATE"
+          if [[ -f "$CANDIDATE/CppReference.source.json" ]]; then
+            echo 'updated=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Save the verified candidate
+        if: steps.check.outputs.updated == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cppreference-index
+          path: ${{ env.CANDIDATE }}
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Propose the index refresh
+        if: steps.check.outputs.updated == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          tag=$(jq -er '.tag | select(test("^v[0-9]{8}$"))' "$CANDIDATE/CppReference.source.json")
+          branch="automation/cppreference-$tag"
+          existing=$(gh pr list --state all --head "$branch" --json number --jq length)
+          if [[ "$existing" != 0 ]]; then
+            exit 0
+          fi
+          gh auth setup-git
+          ref="refs/heads/$branch"
+          if git ls-remote --exit-code --heads origin "$ref" >/dev/null; then
+            # Resume when an earlier run pushed the branch but could not open its pull request.
+            git fetch --no-tags origin "$ref"
+            for file in CppReference.tsv.gz CppReference.source.json; do
+              cmp "$CANDIDATE/$file" <(git show "FETCH_HEAD:$RESOURCE/$file")
+            done
+          else
+            result=$?
+            if [[ "$result" != 2 ]]; then exit "$result"; fi
+            git switch -c "$branch"
+            cp "$CANDIDATE/CppReference.tsv.gz" "$CANDIDATE/CppReference.source.json" "$RESOURCE/"
+            git add -- "$RESOURCE/CppReference.tsv.gz" "$RESOURCE/CppReference.source.json"
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -m "Refresh cppreference hover index to $tag"
+            git push origin "HEAD:$ref"
+          fi
+          gh pr create --base "$BASE" --head "$branch" --title "Refresh cppreference hover index to $tag" \
+            --body "Regenerated the bundled offline hover index from [the $tag HTML book](https://github.com/PeterFeicht/cppreference-doc/releases/tag/$tag). The manifest records the archive and index hashes. Please review the source and coverage before merging."

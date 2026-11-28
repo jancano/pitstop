@@ -36,7 +36,7 @@ internal sealed class ModuleRenameDialog : IdeWindow
         this.editors = editors;
         this.currentWindow = currentWindow;
         Title = subject.Kind == ModuleUnitKind.PrimaryInterface ? "Rename Module" : "Rename Partition";
-        Width = 720;
+        Width = DialogWidths.Wide;
         Height = 470;
         FormRows.Scope(this);
         name.Text = subject.Kind == ModuleUnitKind.PrimaryInterface ? subject.Name : subject.Name[(subject.PrimaryName.Length + 1)..];

@@ -32,6 +32,7 @@ The full unfiltered run discovers unit and headless tests and writes per-process
 | Focused managed and Explorer checks | 11 | 0 | 1 | 0 | Debugger rules, MCP action discovery, project loading and editing, logs, Compose, and Solution views. The filesystem case-sensitivity check skipped on this volume |
 | UI and docking regression rerun | 8 | 0 | 0 | 0 | Minimum-width layout, distinct tool-window icons, Xmake availability and saved layout, dialog widths, shared context menus and typography |
 | NuGet and GPG fixture rerun | 2 | 0 | 0 | 2 | Both NuGet tests passed. VSTest reported both 90-second Git for Windows GPG prompts as failures |
+| Git signing after the fix | 4 | 0 | 0 | 0 | Windows SSH dialog and cancellation flow, unattended MCP signing, bundled GPG, and GPG signing with the input file held open |
 | Scale probes | 8 | 0 | 0 | 0 | Four headless editor runs and four captured-graph runs. The 500- and 1,000-module runs used warm Xmake caches |
 | Unfiltered Phase 5 baseline through test-host cleanup | 1,233 | 30 | 108 | 1 | Matched results by test method. 1,372 of 1,612 distinct methods recorded. 240 methods were missing at the recovery checkpoint |
 | Recovery on the same Phase 5 revision | 141 | 0 | 105 | 0 | Targeted 246 methods, including the 240 lacking a result and six repeated methods |
@@ -44,7 +45,9 @@ The candidate-wide rerun built the solution and discovered 1,644 test entries. I
 
 The module graph now wraps its controls at the minimum window width and uses the dock's shared action registration. The focused UI and docking checks passed after the fixes. The release screenshots show the example's module interface, partition, implementation source and cross-target consumer in both themes. [Dark](../screenshots/module-graph-dark.png) · [Light](../screenshots/module-graph-light.png)
 
-Restoring the bundled GPG key identities moved both signing tests past key lookup. They timed out later waiting for Pitstop to display the passphrase dialog. An SSH signing test also observed `Enter passphrase:` from this machine's Git, which the application treated as a generic Git prompt. The EF migrations failure involved the existing global `dotnet-ef` 10.0.10 and a fixture expecting a missing tool for EF Core 10.0.15. The baseline also reported paths denied while moving fixture directories in the folder watcher and language-server watcher tests, and an allocation threshold in the Git branch menu. These issues remain open in the regression report.
+The baseline GPG signing tests timed out waiting for Pitstop's passphrase dialog after the bundled key identities were restored. Git for Windows 2.45.1 launched the GPG adapter without `--status-fd`. The adapter now requests status on stderr so it receives GPG's `GET_HIDDEN` event. The same Git installation produced `Enter passphrase:` during SSH signing. Pitstop now uses the configured key to interpret that prompt in the signing operation. The focused rerun used one test host at below-normal priority and recorded four passes in `artifacts/alpha-final-tests/git-signing.trx`. These fixes postdate the packaged candidate below.
+
+The EF migrations failure involved the existing global `dotnet-ef` 10.0.10 and a fixture expecting a missing tool for EF Core 10.0.15. The baseline also reported paths denied while moving fixture directories in the folder watcher and language-server watcher tests, and an allocation threshold in the Git branch menu. These issues remain open in the regression report.
 
 ## Real MCP connection
 

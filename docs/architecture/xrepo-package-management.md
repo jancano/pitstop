@@ -53,7 +53,7 @@ Catalog search covers names, repository names, and indexed descriptions. **Catal
 ## Package Manager
 
 1. Open a trusted Xmake project. Choose **Tools → Manage Xrepo Packages** or use the Xmake Explorer context menu.
-2. Choose **Refresh Catalog**, filter the list and select a package. Use **Update Repositories** when you want Xmake to refresh repository data. Choose **Read Package Details**. You can select a recipe version or enter a constraint and read the details again to see Xmake's resolution.
+2. In **Discover**, choose **Refresh Catalog**, filter the list and select a package. A local description appears when the catalog has one. Choose **Read Package Details** to inspect the recipe with Xmake. Select a recipe version or enter a constraint and read the details again to see Xmake's resolution. To refresh repositories, use **Update Repositories** in **Sources**.
 3. Set any recipe-backed options and select consuming targets in the root `xmake.lua`. Choose **Preview Add**, review the declaration and target bindings, then choose **Apply and Restore**.
 4. To remove a binding created in this workflow, select its package and target and choose **Preview Remove Bindings**. A marked block is recognized only while its generated declaration and bindings retain their expected form. Removing a subset keeps the remaining bindings and requirement. Removing its last binding checks for other evaluated consumers.
 5. To change a version constraint on a dependency added in Pitstop, enter the new constraint, read its details, select one of the existing consuming targets, and choose **Preview Change Constraint**. The reviewed edit preserves the alias, configuration overrides, and all target bindings. **Updates → Upgrade Within Constraints** asks Xmake to upgrade the whole project with the saved requirements.
@@ -62,17 +62,19 @@ The generated declaration uses an explicit Xmake alias for a repository-qualifie
 
 Pitstop rejects stale previews and unsaved project scripts. Package changes use the native workspace's operation gate. After applying a reviewed change, restore runs using the project's own Xmake executable and active configuration. A restore failure leaves the reviewed script change available for retry or editing. Xmake owns package resolution, installation directories, integrity checks and lockfile behavior. Re-evaluation refreshes target membership and the semantic compilation database through the existing workspace lifecycle.
 
-**Package sources** distinguishes global and project sources. Preview and apply each scope explicitly. Pitstop can add a project repository to the root script and can remove its own unchanged declaration. Xmake's project repository syntax requires a path without spaces. Configure authentication through Git or SSH and enter a URL without inline credentials.
+**Sources** distinguishes global and project repositories. Preview and apply each scope explicitly. Pitstop can add a project repository to the root script and can remove its own unchanged declaration. Xmake's project repository syntax requires a path without spaces. Configure authentication through Git or SSH and enter a URL without inline credentials.
 
-**Installed for this project** lists the bindings and versions Xmake reported for the active configuration. Filter by target to see its installed bindings and any packages whose installation files were unavailable. Select a binding to list its headers, libraries, module interfaces, and shared files or open its directory in the file manager. Pitstop learns the exact installation directories from the evaluated workspace and checks Xmake's installation manifest. Editor changes, workspace edits, Explorer operations, and MCP writes use the shared read-only file checks. Source navigation can still open these files.
+**Installed** lists the bindings and versions Xmake reported for the active configuration. Filter by target to see its installed bindings and any packages whose installation files were unavailable. Select a binding to list its headers, libraries, module interfaces, and shared files or open its directory in the file manager. Pitstop learns the exact installation directories from the evaluated workspace and checks Xmake's installation manifest. Editor changes, workspace edits, Explorer operations, and MCP writes use the shared read-only file checks. Source navigation can still open these files.
 
-**Dependency graph** asks Xmake for the current project's graph and labels direct requirements, transitive packages and dependency edges. **Inspect Cache Variants** reads the reported installed cache entries for the selected package, including Xrepo's variant hashes. Installation directories and Xrepo hashes distinguish variants with the same version.
+**Dependency graph** asks Xmake for the current project's graph and labels direct requirements, transitive packages and dependency edges. **Inspect Cache Variants** shows Xrepo's variant hashes in **Output**, which also holds output from package operations. Installation directories and Xrepo hashes distinguish variants with the same version.
 
 **Check for Updates** compares the normal and upgrade resolutions from Xmake. The result shows the installed and locked versions, saved requirement, resolver candidate, affected targets, and any repository or effective configuration change. Select a catalog entry before checking to compare its newest recipe release with the allowed resolution. Pitstop labels a candidate when Xmake resolves a newer supported numeric release with the same repository and effective options. Installing and building tests actual compatibility. **Upgrade Within Constraints** operates on the whole project. An individual change to the saved version constraint has its own reviewed preview.
 
-**Package locking** displays Xmake's evaluated `package.requires_lock` policy and available locked entries for the active platform and architecture. **Preview Enable Package Locking** proposes the policy change in the root script. Apply and restore lets Xmake write `xmake-requires.lock`. Commit the lockfile to share the recorded resolutions with collaborators.
+**Locking** displays Xmake's evaluated `package.requires_lock` policy and available locked entries for the active platform and architecture. **Preview Enable Package Locking** proposes the policy change in the root script. Apply and restore lets Xmake write `xmake-requires.lock`. Commit the lockfile to share the recorded resolutions with collaborators.
 
 Module ownership needs both an installed package's module metadata for the evaluated target and a compiler-confirmed module provider for that exact source and logical name. The module index keeps unknown ownership when either source is missing or ambiguous. The Module Explorer groups confirmed providers by package name. Import completion uses the active target's verified providers and package bindings. Pitstop displays those suggestions immediately and merges clangd results as they arrive. [Module Intelligence](module-intelligence.md)
+
+The Package Manager screenshots show the `acl` recipe in a local catalog with 2,048 entries. [Light theme](../screenshots/xrepo/xrepo-local-details-light.png) · [Dark theme](../screenshots/xrepo/xrepo-local-details-dark.png)
 
 To reproduce the named-module example, run the capability probe and open its `run/module-consumer` folder. Build the `consumer` target and open `main.cpp`. The installed package provides `pitstop.probe` and the consumer imports it with `import pitstop.probe;`. The package recipe installs a module interface and the Xmake metadata that declares its path and logical name.
 
@@ -93,7 +95,7 @@ The unsigned Windows x64 portable archive was freshly extracted and exercised ov
 | Portable ZIP | 143,796,189 | `9ed26101e145e5161e9b555fa08d8141b0ced01ed7aa28ff3b8ed0d7793a9952` |
 | Installer | 157,729,519 | `c256968be5b160222ddd82429e418a326536e1774c4dea1ed170846c07bd6b40` |
 
-### Screenshot matrix
+### Phase 10 screenshot matrix
 
 The captures use the headless desktop and actual Xmake, clangd, and clang-scan-deps fixtures. The active install capture holds the real Xmake install hook until the two frames are rendered. The failure capture uses a local recipe that deliberately fails its install hook.
 

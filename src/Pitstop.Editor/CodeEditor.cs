@@ -1027,6 +1027,7 @@ public sealed partial class CodeEditor : Control
         look++;
         palette = Palette.From(this);
         hintRun = null;
+        performanceHintRun = null;
         runProperties.Clear();
         runLooks.Clear();
         numberRuns = (

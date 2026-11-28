@@ -66,16 +66,18 @@ internal sealed class InfoCard : Border, IHoverCard, IHeldToEditor, IHeardPopup
     public Debugging.VariablesList? Values { get; private set; }
 
     /// <summary>What the card says, a line a part, a value's rows a line each, indented as they are.</summary>
-    public string Text => string.Join('\n', parts.Children.Select(part => part switch
+    public string Text => string.Join('\n', parts.Children.Select(PartText).OfType<string>());
+
+    private static string? PartText(Control part) => part switch
     {
         MarkdownText markdown => markdown.Shown.Replace('\u00A0', ' '),
         TextBlock words => words.Text,
         ColouredCode code => code.Code,
         Border { Child: Panel { Children: [ColouredCode overload, ..] } } => overload.Code,
-        Panel row => string.Join(' ', row.Children.OfType<TextBlock>().Select(t => t.Text)),
+        Panel row => string.Join(' ', row.Children.Select(PartText).OfType<string>()),
         Debugging.VariablesList values => string.Join('\n', values.Tree.Rows.Select(r => $"{new string(' ', r.Depth * 2)}{r.Name} = {r.TypeLabel}{r.Shown}")),
         _ => null,
-    }).OfType<string>());
+    };
 
     public void Clear()
     {
@@ -88,6 +90,7 @@ internal sealed class InfoCard : Border, IHoverCard, IHeldToEditor, IHeardPopup
         Values = null;
         fitted = 0;
         MaxWidth = PopupFrame.Medium;
+        Classes.Remove(StyleClasses.DocumentationCard);
     }
 
     /// <summary>Whether the person is using it: it has the keys, the menu of its words or of a value's rows is open, or a
@@ -275,6 +278,77 @@ internal sealed class InfoCard : Border, IHoverCard, IHeldToEditor, IHeardPopup
         else
         {
             AddMarkdown(text, hover.Code, rich: csharp);
+        }
+    }
+
+    public void AddCppHover(Lsp.Hover hover)
+    {
+        Classes.Add(StyleClasses.DocumentationCard);
+        if (HoverMarkdown.IsPlain(hover.Contents))
+        {
+            AddHover(hover);
+            return;
+        }
+
+        IReadOnlyList<Markdown.Block> blocks = CppLibraryDocumentation.AddMissingSummary(Markdown.Parse(HoverMarkdown.Dataless(Lsp.Shapes.Text(hover.Contents))));
+        // clangd places the declaration after the description. Keep its other sections in their original order.
+        Markdown.Code? signature = blocks.OfType<Markdown.Code>().LastOrDefault();
+        if (signature is not null)
+        {
+            ColouredCode declaration = Signed(ColouredCode.Of(signature.Text, Languages.Language.Cpp));
+            declaration.Classes.Add(StyleClasses.DocumentationSignature);
+            parts.Children.Add(declaration);
+        }
+
+        bool separate = signature is not null;
+        foreach (Markdown.Block block in blocks)
+        {
+            if (ReferenceEquals(block, signature) || (signature is not null && ReferenceEquals(block, blocks[0]) && block is Markdown.Heading))
+            {
+                continue;
+            }
+            if (block is Markdown.Rule)
+            {
+                separate = true;
+                continue;
+            }
+            if (separate)
+            {
+                AddSectionDivider();
+                separate = false;
+            }
+            parts.Children.Add(block switch
+            {
+                Markdown.Heading heading => Markdown.Control(heading with { Level = 4 }, documentationPage),
+                Markdown.Paragraph paragraph => MarkdownText.Of(Markdown.Inlines(paragraph.Text), documentationPage, StyleClasses.Caption),
+                _ => Markdown.Control(block, documentationPage),
+            });
+        }
+    }
+
+    internal void AddPerformance(string message)
+    {
+        Classes.Add(StyleClasses.DocumentationCard);
+        AddSectionDivider();
+        (string title, string detail) = message.IndexOf('\n') is int end and >= 0
+            ? (message[..end], message[(end + 1)..]) : (message, "");
+        parts.Children.Add(new SelectableWords
+        {
+            Text = title,
+            TextWrapping = TextWrapping.Wrap,
+            Classes = { StyleClasses.Caption, StyleClasses.Strong },
+        });
+        if (detail.Length != 0)
+        {
+            AddText(detail);
+        }
+    }
+
+    private void AddSectionDivider()
+    {
+        if (!IsEmpty)
+        {
+            parts.Children.Add(new Border { Classes = { StyleClasses.DocumentationDivider } });
         }
     }
 

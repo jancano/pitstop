@@ -1,7 +1,5 @@
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Templates;
-using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Pitstop.App.ToolWindows;
@@ -19,7 +17,7 @@ internal sealed class ModuleApiDialog : IdeWindow
     private readonly TextBox search = SearchBox.Finding("Filter symbols or owning units");
     private readonly ComboBox kind = new FormDropDown { MinWidth = 150 };
     private readonly ComboBox visibility = new FormDropDown { MinWidth = 135 };
-    private readonly ListBox list = new() { Name = "ModuleApiSymbols" };
+    private readonly ListBox list = new() { Name = "ModuleApiSymbols", Classes = { StyleClasses.Tree } };
     private readonly TextBlock status = new() { Name = "ModuleApiStatus", TextWrapping = TextWrapping.Wrap };
     private readonly Button declaration = new() { Content = "Go to Declaration" };
     private readonly Button definition = new() { Content = "Go to Definition" };
@@ -38,7 +36,7 @@ internal sealed class ModuleApiDialog : IdeWindow
         this.navigate = navigate;
         this.stale = stale;
         Title = $"Module API · {provider.Name}";
-        Width = 790;
+        Width = DialogWidths.Wide;
         Height = 560;
         MinWidth = 590;
         MinHeight = 350;
@@ -54,12 +52,15 @@ internal sealed class ModuleApiDialog : IdeWindow
         visibility.ItemsSource = new[] { "All visibility", "Public API", "Internal", "Re-exported", "Unknown" };
         kind.SelectedIndex = 0;
         visibility.SelectedIndex = 0;
-        list.ItemTemplate = new FuncDataTemplate<ModuleApiSymbol>((entry, _) => entry is null ? null : Row(entry));
-        ToolFlow filters = new() { Spacing = Gaps.Normal, Children = { search, kind, visibility } };
+        ReusedRows.Use(list, Row);
+        ToolFlow.SetFills(search, new ToolLayout.Fills(170));
+        ToolFlow filters = new() { Spacing = Gaps.Small, Children = { search, kind, visibility } };
+        status.Classes.Add(StyleClasses.Muted);
+        status.Classes.Add(StyleClasses.Caption);
         StackPanel header = new() { Spacing = Gaps.Small, Margin = new Thickness(0, 0, 0, Gaps.Normal), Children = { context, filters, status } };
         DockPanel main = new() { Margin = new Thickness(Gaps.Normal), Children = { header, list } };
         DockPanel.SetDock(header, Dock.Top);
-        StackPanel actions = new() { Orientation = Orientation.Horizontal, Spacing = Gaps.Small, Children = { declaration, definition } };
+        ToolFlow actions = new() { Spacing = Gaps.Small, Margin = new Thickness(0, Gaps.Normal, 0, 0), Children = { declaration, definition } };
         Button performance = new() { Content = "Inspect Performance" };
         performance.Click += (_, _) =>
         {
@@ -83,8 +84,8 @@ internal sealed class ModuleApiDialog : IdeWindow
         kind.SelectionChanged += (_, _) => Filter();
         visibility.SelectionChanged += (_, _) => Filter();
         list.SelectionChanged += (_, _) => Buttons();
-        list.DoubleTapped += (_, _) => OpenDeclaration();
-        list.KeyDown += (_, e) => { if (e.Key == Key.Enter) { OpenDeclaration(); e.Handled = true; } };
+        ListKeys.Act(list, new ListActs { Open = OpenDeclaration, Source = OpenDeclaration });
+        ListKeys.Search(search, list, OpenDeclaration);
         declaration.Click += (_, _) => OpenDeclaration();
         definition.Click += (_, _) => OpenDefinitions();
         session.Changed += Changed;
@@ -208,20 +209,36 @@ internal sealed class ModuleApiDialog : IdeWindow
 
     private sealed class ReportWindow : IdeWindow;
 
-    private static Control Row(ModuleApiSymbol entry)
+    private static Control Row()
     {
-        ModuleSymbol symbol = entry.Symbol;
-        string from = entry.Reexported ? $"Re-exported from {entry.Owner.Name}" : symbol.Visibility.ToString();
-        return new StackPanel
+        TextBlock name = new() { TextTrimming = TextTrimming.CharacterEllipsis };
+        TextBlock signature = new()
         {
-            Children =
-            {
-                new TextBlock { Text = symbol.Signature is { } signature ? $"{symbol.QualifiedName} · {signature}" : symbol.QualifiedName,
-                    TextTrimming = TextTrimming.CharacterEllipsis },
-                new TextBlock { Text = $"{from} · {KindOf(symbol.Kind)} · {Path.GetFileName(entry.Source.Unit.Source)}", Classes = { StyleClasses.Muted, StyleClasses.Caption },
-                    TextTrimming = TextTrimming.CharacterEllipsis },
-            },
+            [Grid.ColumnProperty] = 1,
+            Classes = { StyleClasses.Code }, TextTrimming = TextTrimming.CharacterEllipsis,
         };
+        TextBlock origin = new()
+        {
+            [Grid.RowProperty] = 1, [Grid.ColumnSpanProperty] = 2, Classes = { StyleClasses.Muted, StyleClasses.Caption },
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        Grid row = new()
+        {
+            Margin = new Thickness(0, Gaps.Tight),
+            ColumnDefinitions = new ColumnDefinitions("3*,2*"),
+            RowDefinitions = new RowDefinitions("Auto,Auto"),
+            ColumnSpacing = Gaps.Normal,
+            Children = { name, signature, origin },
+        };
+        return row.Showing<ModuleApiSymbol>(entry =>
+        {
+            ModuleSymbol symbol = entry.Symbol;
+            string from = entry.Reexported ? $"Re-exported from {entry.Owner.Name}" : symbol.Visibility.ToString();
+            name.Text = symbol.QualifiedName;
+            signature.Text = symbol.Signature;
+            origin.Text = $"{from} · {KindOf(symbol.Kind)} · {Path.GetFileName(entry.Source.Unit.Source)}";
+            ToolTip.SetTip(row, symbol.Signature is { Length: > 0 } text ? $"{symbol.QualifiedName} · {text}" : symbol.QualifiedName);
+        });
     }
 
     private static string KindOf(string kind) => kind switch

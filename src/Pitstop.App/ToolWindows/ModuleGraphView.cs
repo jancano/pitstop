@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
@@ -16,7 +17,8 @@ public sealed class ModuleGraphView : DockPanel
     private readonly CheckBox external = new() { Content = "External and standard library" };
     private readonly CheckBox transitive = new() { Content = "Transitive" };
     private readonly CheckBox reexports = new() { Content = "Re-exports only" };
-    private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(Gaps.Normal) };
+    private readonly TextBlock status = new() { Classes = { StyleClasses.Muted, StyleClasses.Caption }, TextWrapping = TextWrapping.Wrap };
+    private readonly EmptyState empty = new("No compilation units match the current filters.");
     private readonly Canvas diagram = new();
     private readonly ScrollViewer scroll;
     private readonly ScaleTransform zoom = new(1, 1);
@@ -29,22 +31,24 @@ public sealed class ModuleGraphView : DockPanel
 
     public ModuleGraphView()
     {
-        ToolFlow tools = new() { Spacing = Gaps.Normal, Margin = new Thickness(Gaps.Normal) };
-        Button smaller = new() { Content = "−" };
-        Button larger = new() { Content = "+" };
-        smaller.Click += (_, _) => Scale(0.8);
-        larger.Click += (_, _) => Scale(1.25);
-        tools.Children.AddRange([search, modules, external, transitive, reexports, smaller, larger]);
-        StackPanel header = new() { Children = { tools, status } };
-        SetDock(header, Dock.Top);
-        Children.Add(header);
+        ToolFlow.SetFills(search, new ToolLayout.Fills(160));
+        ToolFlow.SetFills(modules, new ToolLayout.Fills(170, 300));
+        AutomationProperties.SetName(modules, "Compilation unit");
+        ToolFlow tools = new() { Spacing = Gaps.Small, Children = { search, modules,
+            ToolButtons.Of(IconKeys.ZoomOut, "Zoom out", () => Scale(0.8)),
+            ToolButtons.Of(IconKeys.ActualSize, "Reset zoom", () => zoom.ScaleX = zoom.ScaleY = 1),
+            ToolButtons.Of(IconKeys.ZoomIn, "Zoom in", () => Scale(1.25)),
+        } };
+        ToolFlow filters = new() { Spacing = Gaps.Normal, Children = { external, transitive, reexports } };
+        StackPanel header = new() { Margin = new Thickness(Gaps.Normal, Gaps.Small), Spacing = Gaps.Small, Children = { tools, filters, status } };
+        Children.Add(ToolBars.Top(header));
         scroll = new ScrollViewer
         {
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
             Content = new LayoutTransformControl { LayoutTransform = zoom, Child = diagram },
         };
-        Children.Add(scroll);
+        Children.Add(new Panel { Children = { scroll, empty } });
         modules.SelectionChanged += (_, _) => Draw();
         search.TextChanged += (_, _) => Offer(modules.SelectedItem as Choice);
         external.IsCheckedChanged += (_, _) => Offer(modules.SelectedItem as Choice);
@@ -113,6 +117,7 @@ public sealed class ModuleGraphView : DockPanel
     private void Draw()
     {
         diagram.Children.Clear();
+        empty.IsVisible = graph is not null && modules.SelectedItem is null;
         if (graph is not { } snapshot || modules.SelectedItem is not Choice chosen)
         {
             return;
@@ -138,7 +143,7 @@ public sealed class ModuleGraphView : DockPanel
         Label(exportOnly ? "Re-exported modules" : all ? "Transitive dependencies" : "Direct dependencies", 20);
         Label(snapshot.IsCyclic(root) ? "Selected unit · dependency cycle" : "Selected compilation unit", 285);
         Label(exportOnly ? "Direct re-exporters" : all ? "Potential transitive impact" : "Direct consumers", 550);
-        Node(ItemOf(root), 285, 56);
+        Node(ItemOf(root), 285, 56, selected: true);
         Column(dependencies, 20, fromLeft: true);
         Column(consumers, 550, fromLeft: false);
 
@@ -158,6 +163,10 @@ public sealed class ModuleGraphView : DockPanel
 
         void Column(Item[] items, int x, bool fromLeft)
         {
+            if (items.Length == 0)
+            {
+                Label(fromLeft ? "None in this view" : "No consumers in this view", x, 56, muted: true);
+            }
             for (int index = 0; index < Math.Min(150, items.Length); index++)
             {
                 int y = 56 + index * 48;
@@ -177,18 +186,27 @@ public sealed class ModuleGraphView : DockPanel
         }
     }
 
-    private void Label(string text, int x, int y = 16)
+    private void Label(string text, int x, int y = 16, bool muted = false)
     {
         TextBlock label = new() { Text = text };
+        label.Classes.Add(muted ? StyleClasses.Muted : StyleClasses.PaneTitle);
         Canvas.SetLeft(label, x);
         Canvas.SetTop(label, y);
         diagram.Children.Add(label);
     }
 
-    private void Node(Item item, int x, int y)
+    private void Node(Item item, int x, int y, bool selected = false)
     {
-        Button node = new() { Content = $"{item.Name}  ·  {item.Detail}", Width = 230, HorizontalContentAlignment = HorizontalAlignment.Left,
-            IsEnabled = item.Source is not null };
+        TextBlock detail = new() { Text = item.Detail, Classes = { StyleClasses.Caption }, TextTrimming = TextTrimming.CharacterEllipsis };
+        detail.Classes.Set(StyleClasses.Muted, !selected);
+        Button node = new() { Width = 230, Height = 38, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            IsEnabled = item.Source is not null, Content = new StackPanel
+            {
+                Children = { new TextBlock { Text = item.Name, TextTrimming = TextTrimming.CharacterEllipsis },
+                    detail },
+            } };
+        node.Classes.Set(StyleClasses.Primary, selected);
+        AutomationProperties.SetName(node, item.Name);
         ToolTip.SetTip(node, item.Source ?? item.Detail);
         node.Click += (_, _) => GoTo?.Invoke(this, item.Source!);
         Canvas.SetLeft(node, x);

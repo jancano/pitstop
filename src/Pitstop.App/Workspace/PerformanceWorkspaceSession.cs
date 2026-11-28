@@ -408,7 +408,7 @@ public sealed class PerformanceWorkspaceSession
             document.Decorations.SetPerformance([], []);
             return;
         }
-        PerformancePresentation mode = reveal && preferences.Presentation == PerformancePresentation.ExplorerOnly ? PerformancePresentation.Underlines : preferences.Presentation;
+        PerformancePresentation mode = reveal ? PerformancePresentation.Underlines : preferences.Presentation;
         IGrouping<int, PerformanceFinding>[] lines = [.. snapshot.Findings.Where(finding => preferences.Includes(finding, reveal))
             .GroupBy(finding => document.Text.Snapshot.GetLineFromOffset(finding.Range.Start))];
         List<Marker> marks = [];
@@ -427,8 +427,8 @@ public sealed class PerformanceWorkspaceSession
             {
                 PerformanceFinding primary = selected[0];
                 LineSpan lineText = document.Text.Snapshot.GetLine(line.Key);
-                hints.Add(new(Math.Min(primary.Range.End, lineText.End), PerformanceWords.Short(primary),
-                    PadLeft: true, Kind: InlayHintKind.Value, Data: new PerformanceHint(string.Join('\n', selected.Select(PerformanceWords.Explain)))));
+                hints.Add(new(lineText.End, PerformanceWords.Short(primary),
+                    PadLeft: true, Kind: InlayHintKind.Performance, Data: new PerformanceHint(string.Join('\n', selected.Select(PerformanceWords.Explain)))));
             }
         }
         document.Decorations.SetPerformance(marks, hints);
@@ -470,7 +470,7 @@ internal static class PerformanceWords
     internal static string Short(PerformanceFinding finding) => finding.Category switch
     {
         PerformanceCategory.Allocation => finding.Effect == PerformanceEffect.ConfirmedOperation ? "allocation request" : "possible allocation",
-        PerformanceCategory.Reallocation => "possible growth",
+        PerformanceCategory.Reallocation => finding.Id == "c.reallocate" ? "reallocation request" : "possible growth",
         PerformanceCategory.IneffectiveMove => "review move",
         PerformanceCategory.Move => "move",
         PerformanceCategory.Copy => "copy",

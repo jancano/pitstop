@@ -6,7 +6,6 @@ using Avalonia.Media;
 using Pitstop.App.Debugging;
 using Pitstop.Core;
 using Pitstop.Dap;
-using Pitstop.Editor;
 using Pitstop.NativeDebug;
 
 namespace Pitstop.App.ToolWindows;
@@ -22,7 +21,7 @@ internal sealed class NativeDebuggerListing : DockPanel
         PlaceholderText = "Selected frame instruction pointer",
         [AutomationProperties.NameProperty] = "Instruction reference",
     };
-    private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock status = new() { Classes = { StyleClasses.Muted, StyleClasses.Caption }, TextWrapping = TextWrapping.Wrap };
     private readonly ListBox rows = new() { Classes = { StyleClasses.Tree } };
     private readonly Button refresh;
     private readonly Button previous;
@@ -39,18 +38,18 @@ internal sealed class NativeDebuggerListing : DockPanel
         this.model = model;
         this.disassembly = disassembly;
         this.openMemory = openMemory;
-        Margin = new Thickness(Gaps.Small);
         AutomationProperties.SetName(rows, disassembly ? "Instructions" : "Loaded binary images");
         ReusedRows.Use(rows, () =>
         {
-            TextBlock text = new() { FontFamily = CodeEditor.CodeFont };
+            TextBlock text = new() { Classes = { StyleClasses.Code } };
             return text.Showing<Row>(row => text.Text = row.Text);
         });
         ListMenus.Attach(rows, Menu);
         refresh = Command(disassembly ? "Read Instructions" : "Read Loaded Images", () => Read(0));
-        previous = Command("Previous Page", () => Read(offset - PageSize));
-        next = Command("Next Page", () => Read(offset + PageSize));
-        ToolFlow tools = new() { [DockProperty] = Dock.Top, Children = { refresh, previous, next } };
+        previous = ToolButtons.Glyph(IconKeys.ArrowUp, "Previous Page", () => Read(offset - PageSize));
+        next = ToolButtons.Glyph(IconKeys.ArrowDown, "Next Page", () => Read(offset + PageSize));
+        previous.Focusable = next.Focusable = true;
+        ToolFlow tools = new() { Spacing = Gaps.Small };
         if (disassembly)
         {
             stepOver = Command("Instruction Step Over", () =>
@@ -60,13 +59,16 @@ internal sealed class NativeDebuggerListing : DockPanel
                     IdeErrors.Observe(WorkAsync(_ => step(false)));
                 }
             });
-            tools.Children.Add(stepOver);
-            Children.Add(reference);
-            SetDock(reference, Dock.Top);
+            ToolFlow.SetFills(reference, new ToolLayout.Fills(180));
+            tools.Children.Add(reference);
         }
-        Children.Add(tools);
-        Children.Add(status);
-        SetDock(status, Dock.Top);
+        tools.Children.AddRange([refresh, previous, next]);
+        if (stepOver is not null)
+        {
+            tools.Children.Add(stepOver);
+        }
+        StackPanel header = new() { Margin = new Thickness(Gaps.Normal, Gaps.Small), Spacing = Gaps.Small, Children = { tools, status } };
+        Children.Add(ToolBars.Top(header));
         Children.Add(rows);
         model.NativeMemoryCleared += (_, _) =>
         {

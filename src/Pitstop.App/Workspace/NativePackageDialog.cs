@@ -4,6 +4,7 @@ using System.Text.Json;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Pitstop.App.Packages;
 using Pitstop.App.ToolWindows;
@@ -15,12 +16,21 @@ namespace Pitstop.App.Workspace;
 
 internal sealed class NativePackageDialog : IdeWindow
 {
-    private readonly Expander installedSection = new() { Header = "Installed for this project" };
+    private readonly ToolTabs.Strip<string> pages = new();
+    private readonly ContentControl pageHost = new();
+    private readonly Dictionary<string, Control> pageContents = new(StringComparer.Ordinal);
+    private readonly StackPanel packageDetails = new() { Spacing = Gaps.Normal, Margin = new Thickness(Gaps.Group), IsVisible = false };
+    private readonly StackPanel packageConfiguration = new() { Spacing = Gaps.Normal, IsVisible = false };
+    private readonly TextBlock packageTitle = new() { Classes = { StyleClasses.PaneTitle }, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock packageSource = new() { Classes = { StyleClasses.Muted, StyleClasses.Caption } };
+    private readonly TextBlock packageFacts = new() { Classes = { StyleClasses.Muted, StyleClasses.Caption }, TextWrapping = TextWrapping.Wrap, IsVisible = false };
+    private readonly EmptyState packageEmpty = new("Select a package to see its details.");
+    private readonly EmptyState catalogEmpty = new("Refresh the catalog to browse packages.");
     private readonly XmakeWorkspaceSession session;
     private readonly Func<string, bool> hasUnsavedChanges;
     private readonly XrepoService service = new();
     private readonly TextBox search = SearchBox.Of("Search Xrepo packages");
-    private readonly TextBlock catalogCount = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock catalogCount = new() { Classes = { StyleClasses.Muted, StyleClasses.Caption } };
     private readonly TextBlock indexStatus = new() { TextWrapping = TextWrapping.Wrap };
     private readonly Button downloadIndex;
     private sealed record CatalogFilter(string Label, ComboBox Control,
@@ -35,21 +45,22 @@ internal sealed class NativePackageDialog : IdeWindow
         new("Tag", new FormDropDown(), (_, metadata) => metadata?.Tags ?? []),
     ];
     private readonly ListBox catalog = new() { Classes = { StyleClasses.Tree }, [AutomationProperties.NameProperty] = "Xrepo packages" };
-    private readonly ListBox targets = new() { SelectionMode = SelectionMode.Multiple, MaxHeight = 120,
+    private readonly ListBox targets = new() { SelectionMode = SelectionMode.Multiple, MaxHeight = 150, Classes = { StyleClasses.Tree },
         [AutomationProperties.NameProperty] = "Consuming targets" };
     private readonly TextBox constraint = new() { PlaceholderText = "Latest" };
     private readonly ComboBox versions = new FormDropDown();
+    private readonly Control recipeVersions;
     private readonly TextBlock description = new() { TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap, [AutomationProperties.NameProperty] = "Package manager status" };
     private readonly TextBox preview = new()
     {
-        AcceptsReturn = true, IsReadOnly = true, IsVisible = false, MinHeight = 100, Classes = { StyleClasses.Code },
+        AcceptsReturn = true, IsReadOnly = true, IsVisible = false, MinHeight = 100, MaxHeight = 180, Classes = { StyleClasses.Code },
         TextWrapping = TextWrapping.Wrap,
         [AutomationProperties.NameProperty] = "Xmake package change preview",
     };
     private readonly TextBox output = new()
     {
-        AcceptsReturn = true, IsReadOnly = true, IsVisible = false, MaxHeight = 150, Classes = { StyleClasses.Code },
+        AcceptsReturn = true, IsReadOnly = true, IsVisible = false, Classes = { StyleClasses.Code },
         [AutomationProperties.NameProperty] = "Package operation output",
     };
     private readonly StackPanel options = new() { Spacing = FormRows.Between };
@@ -64,17 +75,21 @@ internal sealed class NativePackageDialog : IdeWindow
     private readonly Button restore;
     private readonly Button upgrade;
     private readonly Button checkUpdates;
-    private readonly ListBox updates = new() { Classes = { StyleClasses.Tree }, MaxHeight = 300,
+    private readonly ListBox updates = new() { Classes = { StyleClasses.Tree },
         [AutomationProperties.NameProperty] = "Package update candidates" };
     private readonly TextBlock updatesSummary = new() { TextWrapping = TextWrapping.Wrap };
     private readonly Button cancel;
     private readonly List<(NativePackageOption Option, Func<JsonElement> Read)> values = [];
     private readonly TextBlock sourceSummary = new() { TextWrapping = TextWrapping.Wrap };
-    private readonly TextBlock installedSummary = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock installedSummary = new() { Classes = { StyleClasses.Muted, StyleClasses.Caption }, TextWrapping = TextWrapping.Wrap };
     private readonly ComboBox installedTarget = new FormDropDown { SelectedIndex = 0 };
-    private readonly ListBox installed = new() { Classes = { StyleClasses.Tree }, MaxHeight = 180,
+    private readonly ListBox installed = new() { Classes = { StyleClasses.Tree },
         [AutomationProperties.NameProperty] = "Installed package bindings" };
-    private readonly TextBlock installationPath = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock installationTitle = new() { Classes = { StyleClasses.PaneTitle }, TextWrapping = TextWrapping.Wrap };
+    private readonly SelectableWords installationPath = new() { Classes = { StyleClasses.Caption }, TextWrapping = TextWrapping.Wrap };
+    private readonly EmptyState installedEmpty = new("No installed packages for this target.");
+    private readonly EmptyState installationEmpty = new("Select an installed package to view its files.");
+    private readonly DockPanel installation = new() { Margin = new Thickness(Gaps.Group), IsVisible = false };
     private readonly TextBox sourceName = new();
     private readonly TextBox sourceLocation = new();
     private readonly TextBox sourceBranch = new();
@@ -89,7 +104,7 @@ internal sealed class NativePackageDialog : IdeWindow
     private readonly Button openInstallation;
     private readonly Button browseFiles;
     private readonly Button openPackageFile;
-    private readonly ListBox packageFiles = new() { MaxHeight = 180, Classes = { StyleClasses.Tree },
+    private readonly ListBox packageFiles = new() { Classes = { StyleClasses.Tree },
         [AutomationProperties.NameProperty] = "Installed package files" };
     private readonly TextBlock graphSummary = new() { TextWrapping = TextWrapping.Wrap };
     private (string Name, string? Location, string? Branch)? sourceChange;
@@ -108,9 +123,13 @@ internal sealed class NativePackageDialog : IdeWindow
         this.session = session;
         this.hasUnsavedChanges = hasUnsavedChanges;
         Title = "Xrepo Package Manager";
-        Width = 940;
-        Height = 650;
+        Width = DialogWidths.Workspace;
+        Height = 700;
+        MinWidth = 660;
+        MinHeight = 420;
         FormRows.Scope(this);
+        recipeVersions = FormRows.Of("Recipe versions", versions);
+        recipeVersions.IsVisible = false;
 
         refresh = Button("Refresh Catalog", () => RefreshAsync(update: false));
         downloadIndex = Button("Refresh Official Index", DownloadIndexAsync);
@@ -155,7 +174,11 @@ internal sealed class NativePackageDialog : IdeWindow
         installedTarget.SelectionChanged += (_, _) => RenderInstalled();
         installed.SelectionChanged += (_, _) =>
         {
-            installationPath.Text = (installed.SelectedItem as NativePackageInstallation)?.Directory;
+            NativePackageInstallation? selected = installed.SelectedItem as NativePackageInstallation;
+            installationPath.Text = selected?.Directory;
+            installationTitle.Text = selected is null ? null : $"{selected.Name} {selected.Version}".TrimEnd();
+            installation.IsVisible = selected is not null;
+            installationEmpty.IsVisible = selected is null;
             packageFiles.ItemsSource = null;
             UpdateActions();
         };
@@ -163,13 +186,25 @@ internal sealed class NativePackageDialog : IdeWindow
         remove = Button("Preview Remove Bindings", () => { Preview(removing: true); return Task.CompletedTask; });
         changeConstraint = Button("Preview Change Constraint", PreviewConstraintAsync);
         apply = Button("Apply and Restore", ApplyAsync);
+        apply.Classes.Add(StyleClasses.Primary);
         restore = Button("Restore Project Packages", () => RestoreAsync(upgrading: false));
         upgrade = Button("Upgrade Within Constraints", () => RestoreAsync(upgrading: true));
         checkUpdates = Button("Check for Updates", CheckUpdatesAsync);
         ReusedRows.Use(updates, () =>
         {
-            TextBlock text = new() { TextWrapping = TextWrapping.Wrap };
-            return text.Showing<NativePackageUpdate>(update => text.Text = DescribeUpdate(update));
+            TextBlock heading = new() { Classes = { StyleClasses.PaneTitle } };
+            TextBlock versions = new() { Classes = { StyleClasses.Caption, StyleClasses.Muted }, TextWrapping = TextWrapping.Wrap };
+            TextBlock evidence = new() { TextWrapping = TextWrapping.Wrap };
+            StackPanel row = new() { Margin = new Thickness(0, Gaps.Small), Spacing = Gaps.Hair, Children = { heading, versions, evidence } };
+            return row.Showing<NativePackageUpdate>(update =>
+            {
+                heading.Text = update.Declaration.Name;
+                versions.Text = $"Installed {update.InstalledVersion ?? "—"}   ·   Resolved {update.ResolvedVersion ?? "—"}   ·   Latest recipe {update.RecipeVersion ?? "—"}";
+                evidence.Text = DescribeUpdate(update);
+                string consumers = update.Targets.IsDefaultOrEmpty ? "No installed target bindings" : string.Join(", ", update.Targets);
+                ToolTip.SetTip(row, $"{update.Repository ?? "Source unavailable"} · {consumers}\n" +
+                    $"Requested {update.Declaration.Constraint ?? "default"} · Locked {update.LockedVersion ?? "unavailable"}");
+            });
         });
         readProjectGraph = Button("Read Project Dependency Graph", ReadProjectGraphAsync);
         cancel = Button("Cancel Operation", () => { pending?.Cancel(); return Task.CompletedTask; });
@@ -189,13 +224,31 @@ internal sealed class NativePackageDialog : IdeWindow
         sourceBranch.TextChanged += (_, _) => ClearSource();
         ReusedRows.Use(catalog, () =>
         {
-            TextBlock item = new() { TextTrimming = TextTrimming.CharacterEllipsis };
-            return item.Showing<NativeCatalogPackage>(package => item.Text = $"{package.Name}  ·  {package.Source.Name}");
+            TextBlock name = new() { TextTrimming = TextTrimming.CharacterEllipsis };
+            TextBlock source = new() { Classes = { StyleClasses.Caption, StyleClasses.Muted }, TextTrimming = TextTrimming.CharacterEllipsis, [Grid.ColumnProperty] = 1 };
+            Grid row = new() { ColumnDefinitions = new ColumnDefinitions("3*,2*"), ColumnSpacing = Gaps.Normal, Children = { name, source } };
+            return row.Showing<NativeCatalogPackage>(package => (name.Text, source.Text) = (package.Name, package.Source.Name));
+        });
+        ReusedRows.Use(targets, () =>
+        {
+            TextBlock name = new() { TextTrimming = TextTrimming.CharacterEllipsis };
+            TextBlock binding = new() { Classes = { StyleClasses.Muted, StyleClasses.Caption }, [Grid.ColumnProperty] = 1 };
+            Grid row = new() { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = Gaps.Normal, Children = { name, binding } };
+            return row.Showing<string>(target =>
+            {
+                name.Text = target;
+                string? package = (catalog.SelectedItem as NativeCatalogPackage)?.Name;
+                NativePackageInstallation? present = inspected?.InstalledPackages.FirstOrDefault(item => item.Target == target && item.Name == package);
+                binding.Text = present is not null ? $"Installed {present.Version ?? "version unavailable"}"
+                    : inspected?.Targets.Any(item => item.Name == target && item.Packages.Any(required => required.Name == package)) == true ? "Required" : null;
+            });
         });
         search.TextChanged += (_, _) => Filter();
         catalog.SelectionChanged += (_, _) =>
         {
             versions.ItemsSource = null;
+            recipeVersions.IsVisible = false;
+            constraint.Text = null;
             ClearInspection();
         };
         versions.SelectionChanged += (_, _) =>
@@ -215,96 +268,121 @@ internal sealed class NativePackageDialog : IdeWindow
             session.Changed -= WorkspaceChanged;
         };
 
-        StackPanel filterRows = new() { Spacing = FormRows.Between };
+        FormFold filterPanel = new() { Title = "Catalog filters" };
+        AutomationProperties.SetName(filterPanel.Opener, "Catalog filters");
         foreach (CatalogFilter filter in filters)
         {
-            filterRows.Children.Add(FormRows.Of(filter.Label, filter.Control));
-        }
-        filterRows.Children.Add(downloadIndex);
-        filterRows.Children.Add(indexStatus);
-        StackPanel browseControls = new() { Spacing = FormRows.Between, Children =
-        {
-            search, new Expander { Header = "Catalog filters", Content = filterRows }, catalogCount,
-        } };
-        foreach (CatalogFilter filter in filters)
-        {
+            filterPanel.Rows.Children.Add(FormRows.Of(filter.Label, filter.Control));
             filter.Control.SelectionChanged += (_, _) => Filter();
         }
-        DockPanel browser = new() { Margin = new Thickness(Gaps.Normal), Children = { browseControls, catalog } };
-        DockPanel.SetDock(browseControls, Dock.Top);
-        StackPanel details = new() { Margin = new Thickness(Gaps.Normal), Spacing = FormRows.Between };
-        details.Children.Add(FormRows.Of("Version constraint", constraint));
-        details.Children.Add(FormRows.Of("Recipe versions", versions));
-        details.Children.Add(new ToolFlow { Children = { inspect, cache } });
-        details.Children.Add(description);
-        details.Children.Add(options);
-        details.Children.Add(FormRows.Of("Targets", targets));
-        details.Children.Add(new ToolFlow { Children = { planButton, remove, changeConstraint, apply } });
-        details.Children.Add(preview);
-        details.Children.Add(output);
-        details.Children.Add(new Expander
+        filterPanel.Rows.Children.Add(downloadIndex);
+        filterPanel.Rows.Children.Add(indexStatus);
+        DockPanel searchBar = new() { Children = { refresh, search } };
+        refresh.Margin = new Thickness(Gaps.Small, 0, 0, 0);
+        DockPanel.SetDock(refresh, Dock.Right);
+        DockPanel filtersBar = new() { Children = { catalogCount, filterPanel.Opener } };
+        catalogCount.HorizontalAlignment = HorizontalAlignment.Right;
+        catalogCount.VerticalAlignment = VerticalAlignment.Center;
+        DockPanel.SetDock(catalogCount, Dock.Right);
+        StackPanel browseControls = new() { Margin = new Thickness(0, 0, 0, Gaps.Small), Spacing = Gaps.Small, Children =
         {
-            Header = "Package sources",
-            Content = new StackPanel { Spacing = FormRows.Between, Children =
-            {
-                sourceSummary,
-                FormRows.Of("Repository name", sourceName),
-                FormRows.Of("URL or local directory", sourceLocation),
-                FormRows.Of("Branch", sourceBranch),
-                new ToolFlow { Children = { addSource, removeSource, applySource } },
-                new ToolFlow { Children = { addProjectSource, removeProjectSource } },
-            } },
-        });
-        installedSection.Content = new StackPanel { Spacing = FormRows.Between, Children =
-        {
-            FormRows.Of("Target filter", installedTarget),
-            installedSummary,
-            installed,
-            installationPath,
-            new ToolFlow { Children = { openInstallation, browseFiles, openPackageFile } },
-            packageFiles,
+            searchBar, filtersBar, filterPanel.Rows,
         } };
-        details.Children.Add(installedSection);
-        details.Children.Add(new Expander
+        DockPanel browser = new() { Margin = new Thickness(Gaps.Normal), Children = { browseControls, new Panel { Children = { catalog, catalogEmpty } } } };
+        DockPanel.SetDock(browseControls, Dock.Top);
+        packageDetails.Children.AddRange([packageTitle, packageSource, description, packageFacts, FormRows.Of("Version constraint", constraint), recipeVersions,
+            new ToolFlow { Spacing = Gaps.Small, Children = { inspect, cache } }, packageConfiguration]);
+        packageConfiguration.Children.AddRange([FormRows.Of("Targets", targets),
+            new ToolFlow { Spacing = Gaps.Small, Children = { planButton, remove, changeConstraint } }, options]);
+        AddPage("Discover", new PaneSplit(browser, new Panel
         {
-            Header = "Dependency graph",
-            Content = new StackPanel { Spacing = FormRows.Between, Children = { readProjectGraph, graphSummary } },
-        });
-        details.Children.Add(new Expander
+            Children = { new ScrollViewer { Content = packageDetails }, packageEmpty },
+        }, "2*,1,3*"));
+
+        DockPanel bindings = new() { Margin = new Thickness(Gaps.Normal), Children =
         {
-            Header = "Updates",
-            Content = new StackPanel { Spacing = FormRows.Between, Children =
+            new StackPanel { [DockPanel.DockProperty] = Dock.Top, Spacing = Gaps.Small, Margin = new Thickness(0, 0, 0, Gaps.Normal), Children =
+                { FormRows.Of("Target filter", installedTarget), installedSummary } },
+            new Panel { Children = { installed, installedEmpty } },
+        } };
+        installation.Children.AddRange([
+            new StackPanel
             {
-                new TextBlock { Text = "Ask Xmake to update all project packages within their saved requirements.", TextWrapping = TextWrapping.Wrap },
-                new ToolFlow { Children = { checkUpdates, upgrade } },
-                updatesSummary,
-                updates,
-            } },
-        });
-        details.Children.Add(new Expander
+                [DockPanel.DockProperty] = Dock.Top, Spacing = Gaps.Normal,
+                Children = { installationTitle, installationPath, new ToolFlow { Spacing = Gaps.Small, Children = { openInstallation, browseFiles, openPackageFile } } },
+            },
+            packageFiles,
+        ]);
+        AddPage("Installed", new PaneSplit(bindings, new Panel
         {
-            Header = "Package locking",
-            Content = new StackPanel { Spacing = FormRows.Between, Children = { lockSummary, enableLock } },
-        });
-        ToolFlow commands = new() { Margin = new Thickness(Gaps.Normal), Children = { refresh, updateSources, restore, cancel } };
-        DockPanel.SetDock(commands, Dock.Top);
-        DockPanel.SetDock(status, Dock.Bottom);
-        status.Margin = new Thickness(Gaps.Normal);
-        Content = new DockPanel
+            Children = { installation, installationEmpty },
+        }, "2*,1,3*"));
+        AddPage("Updates", new DockPanel { Margin = new Thickness(Gaps.Group), Children =
         {
-            Children = { commands, status, new PaneSplit(browser, new ScrollViewer { Content = details }, "*,1,2*") },
+            new StackPanel { [DockPanel.DockProperty] = Dock.Top, Spacing = Gaps.Normal, Children =
+                { new ToolFlow { Spacing = Gaps.Small, Children = { checkUpdates, upgrade } }, updatesSummary } },
+            updates,
+        } });
+        AddPage("Sources", ScrollPage(new ToolFlow { Spacing = Gaps.Small, Children = { updateSources } }, sourceSummary,
+            FormRows.Of("Repository name", sourceName), FormRows.Of("URL or local directory", sourceLocation), FormRows.Of("Branch", sourceBranch),
+            new ToolFlow { Spacing = Gaps.Small, Children = { addSource, removeSource, applySource } },
+            new ToolFlow { Spacing = Gaps.Small, Children = { addProjectSource, removeProjectSource } }));
+        AddPage("Dependency graph", ScrollPage(readProjectGraph, graphSummary));
+        AddPage("Locking", ScrollPage(lockSummary, enableLock));
+        output.Margin = new Thickness(Gaps.Normal);
+        EmptyState noOutput = new("Package operation output will appear here.");
+        output.PropertyChanged += (_, change) =>
+        {
+            if (change.Property == IsVisibleProperty)
+            {
+                noOutput.IsVisible = !output.IsVisible;
+            }
         };
+        AddPage("Output", new Panel { Children = { output, noOutput } });
+
+        pages.Margin = new Thickness(Gaps.Normal, Gaps.Small);
+        Border pageBar = ToolBars.Top(pages);
+        StackPanel review = new()
+        {
+            Margin = new Thickness(Gaps.Group, Gaps.Small), Spacing = Gaps.Small,
+            Children = { new TextBlock { Text = "Review changes to xmake.lua", Classes = { StyleClasses.PaneTitle } }, preview },
+        };
+        review.Bind(IsVisibleProperty, preview.GetObservable(IsVisibleProperty));
+        apply.Bind(IsVisibleProperty, preview.GetObservable(IsVisibleProperty));
+        DockPanel.SetDock(review, Dock.Bottom);
+        pages.Chosen += (_, page) => SelectPage(page);
+        SelectPage("Discover");
+        Content = DialogFooter.Page(new DockPanel { Children = { pageBar, review, pageHost } },
+            DialogFooter.Bar(DialogFooter.Listed(cancel, apply, restore), status));
         status.Text = "Refresh the catalog to list packages in configured local repositories.";
         WorkspaceChanged(null, EventArgs.Empty);
     }
 
     internal void RevealInstallation(NativePackageInstallation package)
     {
-        installedSection.IsExpanded = true;
+        SelectPage("Installed");
         installedTarget.SelectedItem = package.Target;
         installed.SelectedItem = installed.Items.OfType<NativePackageInstallation>().FirstOrDefault(item =>
             item.Name == package.Name && item.Version == package.Version && PathNames.Same(item.Directory, package.Directory));
-        Opened += (_, _) => installedSection.BringIntoView();
+    }
+
+    private void AddPage(string title, Control content)
+    {
+        pages.Add(title, title);
+        pageContents.Add(title, content);
+    }
+
+    private void SelectPage(string page)
+    {
+        pages.Choice = page;
+        pageHost.Content = pageContents[page];
+    }
+
+    private static ScrollViewer ScrollPage(params Control[] controls)
+    {
+        StackPanel panel = new() { Margin = new Thickness(Gaps.Group), Spacing = Gaps.Normal };
+        panel.Children.AddRange(controls);
+        return new ScrollViewer { Content = panel };
     }
 
     private static Button Button(string name, Func<Task> action)
@@ -349,12 +427,15 @@ internal sealed class NativePackageDialog : IdeWindow
         {
             installed.ItemsSource = null;
             installedSummary.Text = "Wait for the active Xmake configuration.";
+            installedEmpty.IsVisible = false;
             return;
         }
         string? target = installedTarget.SelectedIndex > 0 ? installedTarget.SelectedItem as string : null;
         NativePackageInstallation[] bindings = [.. workspace.InstalledPackages.Where(package => target is null || package.Target == target)
             .OrderBy(package => package.Name, StringComparer.Ordinal).ThenBy(package => package.Target, StringComparer.Ordinal)];
         installed.ItemsSource = bindings;
+        installedEmpty.IsVisible = bindings.Length == 0;
+        installedEmpty.Text = target is null ? "No packages are installed for this project." : "No packages are installed for this target.";
         installedSummary.Text = $"{workspace.Configuration.Mode} · {workspace.Configuration.Platform} / {workspace.Configuration.Architecture}\n" +
             $"{bindings.Length} installed target bindings · {workspace.DeclaredPackages.Length} project declarations";
         if (target is not null && workspace.Targets.FirstOrDefault(item => item.Name == target) is { } consumer)
@@ -392,6 +473,7 @@ internal sealed class NativePackageDialog : IdeWindow
         catalog.IsEnabled = search.IsEnabled = constraint.IsEnabled = options.IsEnabled = targets.IsEnabled = pending is null;
         sourceName.IsEnabled = sourceLocation.IsEnabled = sourceBranch.IsEnabled = pending is null;
         versions.IsEnabled = ready && versions.ItemCount > 0;
+        cancel.IsVisible = pending is not null;
     }
 
     private void Filter()
@@ -408,6 +490,8 @@ internal sealed class NativePackageDialog : IdeWindow
         })];
         catalog.ItemsSource = matches;
         catalogCount.Text = $"{matches.Length} of {packages.Length} packages";
+        catalogEmpty.IsVisible = matches.Length == 0;
+        catalogEmpty.Text = packages.Length == 0 ? "Refresh the catalog to browse packages." : "No packages match your search and filters.";
     }
 
     private void ClearPlan()
@@ -500,7 +584,15 @@ internal sealed class NativePackageDialog : IdeWindow
         inspected = null;
         options.Children.Clear();
         values.Clear();
-        description.Text = string.Empty;
+        NativeCatalogPackage? selected = catalog.SelectedItem as NativeCatalogPackage;
+        packageTitle.Text = selected?.Name;
+        packageSource.Text = selected?.Source.Name;
+        description.Text = selected is null ? null : catalogIndex.Of(selected)?.Description;
+        description.IsVisible = !string.IsNullOrWhiteSpace(description.Text);
+        packageFacts.IsVisible = false;
+        packageDetails.IsVisible = selected is not null;
+        packageEmpty.IsVisible = selected is null;
+        packageConfiguration.IsVisible = false;
         targets.ItemsSource = null;
         ClearPlan();
     }
@@ -582,29 +674,38 @@ internal sealed class NativePackageDialog : IdeWindow
             }
             ClearInspection();
             inspected = operation.Snapshot;
+            packageConfiguration.IsVisible = true;
             versions.ItemsSource = data.AvailableVersions;
+            recipeVersions.IsVisible = versions.ItemCount > 0;
             string consumers = string.Join(", ", operation.Snapshot.Targets.Where(target => target.Packages.Any(package => package.Name == selected.Name))
                 .Select(target => target.Name));
-            description.Text = string.Join("\n", new[]
+            description.Text = string.Join("\n", new[] { data.Description ?? catalogIndex.Of(selected)?.Description, data.Homepage }
+                .Where(line => !string.IsNullOrWhiteSpace(line)));
+            description.IsVisible = !string.IsNullOrEmpty(description.Text);
+            packageFacts.Text = string.Join("\n", new[]
             {
-                data.Description,
-                data.Homepage,
                 $"Resolved {data.ResolvedVersion ?? "unavailable"} · License {data.License ?? "unavailable"}",
                 $"Configuration {data.Platform ?? "unknown"} / {data.Architecture ?? "unknown"}",
                 data.HasFetchInfo ? "Xmake found a usable package for this configuration." : "Xmake did not report installed library information.",
                 consumers.Length == 0 ? null : $"Consuming targets: {consumers}",
-                graph.Packages.Length == 0 ? null : $"Selected package dependency graph\n{FormatGraph(graph)}",
             }.Where(line => !string.IsNullOrWhiteSpace(line)));
+            packageFacts.IsVisible = true;
             string rootScript = Path.Combine(operation.Snapshot.Root, XmakeService.ProjectFile);
             targets.ItemsSource = operation.Snapshot.Targets.Where(target => PathNames.Same(target.Script, rootScript)).Select(target => target.Name).ToArray();
-            StackPanel builtIn = new() { Spacing = FormRows.Between };
+            FormFold builtIn = new() { Title = "Build options" };
             foreach (NativePackageOption option in data.Options.Where(option => !option.ReadOnly))
             {
-                AddOption(option, option.BuiltIn ? builtIn : options);
+                AddOption(option, option.BuiltIn ? builtIn.Rows : options);
             }
-            if (builtIn.Children.Count > 0)
+            if (builtIn.Rows.Children.Count > 0)
             {
-                options.Children.Add(new Expander { Header = "Build options", Content = builtIn });
+                options.Children.AddRange([builtIn.Opener, builtIn.Rows]);
+            }
+            if (!graph.Packages.IsDefaultOrEmpty)
+            {
+                FormFold dependencies = new() { Title = "Package dependencies" };
+                dependencies.Rows.Children.Add(new TextBlock { Text = FormatGraph(graph), TextWrapping = TextWrapping.Wrap });
+                options.Children.AddRange([dependencies.Opener, dependencies.Rows]);
             }
             status.Text = $"Package details from {data.Repository ?? selected.Source.Name}.";
         });
@@ -689,23 +790,15 @@ internal sealed class NativePackageDialog : IdeWindow
         });
     }
 
-    private static string DescribeUpdate(NativePackageUpdate update)
+    private static string DescribeUpdate(NativePackageUpdate update) => update.Status switch
     {
-        string evidence = update.Status switch
-        {
-            NativePackageUpdateStatus.ResolverCandidate => "Xmake resolves a newer version with the same effective configuration",
-            NativePackageUpdateStatus.ConstraintChangeNeeded => "A newer recipe release is outside the current resolution",
-            NativePackageUpdateStatus.CurrentResolution => "The current resolution is unchanged",
-            NativePackageUpdateStatus.RepositoryChanged => "Review a repository change",
-            NativePackageUpdateStatus.ConfigurationChanged => "Review an effective configuration change",
-            _ => "Update availability is unknown",
-        };
-        string targets = update.Targets.IsDefaultOrEmpty ? "no installed target bindings" : string.Join(", ", update.Targets);
-        return $"{update.Declaration.Name} · {update.Repository ?? "source unavailable"} · {targets}\n" +
-            $"Requested {update.Declaration.Constraint ?? "default"} · Installed {update.InstalledVersion ?? "unavailable"} · " +
-            $"Locked {update.LockedVersion ?? "unavailable"}\n" +
-            $"Xmake resolves {update.ResolvedVersion ?? "unavailable"} · Recipe latest {update.RecipeVersion ?? "unavailable"}\n{evidence}";
-    }
+        NativePackageUpdateStatus.ResolverCandidate => "Xmake resolves a newer version with the same effective configuration",
+        NativePackageUpdateStatus.ConstraintChangeNeeded => "A newer recipe release is outside the current resolution",
+        NativePackageUpdateStatus.CurrentResolution => "The current resolution is unchanged",
+        NativePackageUpdateStatus.RepositoryChanged => "Review a repository change",
+        NativePackageUpdateStatus.ConfigurationChanged => "Review an effective configuration change",
+        _ => "Update availability is unknown",
+    };
 
     private static string FormatGraph(NativePackageGraph graph) => string.Join("\n", graph.Packages.Select(node =>
         $"{node.Name} {node.Version} · {(node.IsDirect ? "Direct" : "Transitive")}" +
@@ -725,6 +818,10 @@ internal sealed class NativePackageDialog : IdeWindow
                 output.Text = string.Join("\n", variants.Select(item =>
                     $"{item.Version} · {item.Platform} / {item.Architecture} · {item.Hash}"));
                 output.IsVisible = variants.Length > 0;
+                if (output.IsVisible)
+                {
+                    SelectPage("Output");
+                }
                 status.Text = variants.Length == 0 ? "Xrepo reported no readable cache variants for this package."
                     : $"{variants.Length} cache variants for {selected.Name}.";
             }

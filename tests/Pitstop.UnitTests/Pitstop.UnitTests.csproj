@@ -342,6 +342,11 @@
        project is the app's. -->
   <ItemGroup>
     <Compile Include="../../src/Pitstop.App/CSharp/HoverMarkdown.cs" Link="App/HoverMarkdown.cs" />
+    <Compile Include="../../src/Pitstop.App/CSharp/CppLibraryDocumentation.cs" Link="App/CppLibraryDocumentation.cs" />
+    <Compile Include="../../src/Pitstop.App/CSharp/CppReferenceDocumentation.cs" Link="App/CppReferenceDocumentation.cs" />
+    <Compile Include="../../src/Pitstop.App/CSharp/CppReferenceIndex.cs" Link="App/CppReferenceIndex.cs" />
+    <EmbeddedResource Include="../../src/Pitstop.App/CSharp/CppReference.tsv.gz" LogicalName="CppReference.tsv.gz" />
+    <EmbeddedResource Include="../../src/Pitstop.App/CSharp/CppReference.source.json" LogicalName="CppReference.source.json" />
   </ItemGroup>
 
   <!-- How a language server's messages are followed for the protocol trace, from their bytes alone, how a test host's

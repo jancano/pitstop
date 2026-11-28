@@ -270,6 +270,9 @@ internal interface IHoverCard
     /// <summary>What a language server says of a place.</summary>
     void AddHover(Hover hover, bool csharp = false);
 
+    /// <summary>Documentation from clangd.</summary>
+    void AddCppHover(Hover hover) => AddHover(hover);
+
     /// <summary>A file the code names, previewed: by its words where it cannot be shown.</summary>
     void AddPreview(FilePreview preview) => AddText(preview.Words);
 

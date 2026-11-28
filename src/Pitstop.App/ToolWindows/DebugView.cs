@@ -446,7 +446,7 @@ public sealed class DebugView : DockPanel, IOwnKeys
     private void EditNativeWatch(string expression)
     {
         watchBeingEdited = expression;
-        evaluate.PlaceholderText = "Edit watch and press Enter";
+        evaluate.PlaceholderText = "Edit watch expression";
         evaluate.Text = expression;
         evaluate.SelectAll();
         evaluate.Focus();

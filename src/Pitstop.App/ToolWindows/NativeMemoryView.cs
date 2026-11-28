@@ -6,11 +6,11 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Pitstop.App.Debugging;
 using Pitstop.Core;
 using Pitstop.Dap;
-using Pitstop.Editor;
 using Pitstop.NativeDebug;
 
 namespace Pitstop.App.ToolWindows;
@@ -35,11 +35,11 @@ internal sealed class NativeMemoryView : DockPanel
     {
         IsReadOnly = true,
         AcceptsReturn = true,
-        FontFamily = CodeEditor.CodeFont,
+        Classes = { StyleClasses.Code },
         [AutomationProperties.NameProperty] = "Memory bytes",
     };
-    private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap };
-    private readonly TextBlock decoded = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock status = new() { Classes = { StyleClasses.Muted, StyleClasses.Caption }, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock decoded = new() { Classes = { StyleClasses.Caption }, TextWrapping = TextWrapping.Wrap };
     private readonly CheckBox bigEndian = new() { Content = "Big endian" };
     private readonly Button read;
     private readonly Button previous;
@@ -59,8 +59,9 @@ internal sealed class NativeMemoryView : DockPanel
     {
         this.model = model;
         read = Command("Read Memory", () => Load(0));
-        previous = Command("Previous Page", () => Load(-NativeMemoryPage.Size));
-        next = Command("Next Page", () => Load(NativeMemoryPage.Size));
+        previous = ToolButtons.Glyph(IconKeys.ArrowUp, "Previous Page", () => Load(-NativeMemoryPage.Size));
+        next = ToolButtons.Glyph(IconKeys.ArrowDown, "Next Page", () => Load(NativeMemoryPage.Size));
+        previous.Focusable = next.Focusable = true;
         follow = Command("Follow Pointer", () =>
         {
             if (pointer is > 0)
@@ -84,21 +85,23 @@ internal sealed class NativeMemoryView : DockPanel
                 Describe();
             }
         });
-        Margin = new Thickness(Gaps.Small);
-        reference.SetValue(DockProperty, Dock.Top);
-        Children.Add(reference);
-        Children.Add(new ToolFlow
+        ToolFlow.SetFills(reference, new ToolLayout.Fills(180));
+        ToolFlow navigation = new()
         {
-            [DockProperty] = Dock.Top,
-            Children = { new TextBlock { Text = "Offset" }, offset, read, previous, next, back, save },
-        });
-        status.SetValue(DockProperty, Dock.Top);
-        Children.Add(status);
-        Children.Add(new ToolFlow
+            Spacing = Gaps.Small,
+            Children = { reference, new TextBlock { Text = "Offset", VerticalAlignment = VerticalAlignment.Center }, offset, read, previous, next, back, save },
+        };
+        StackPanel header = new() { Margin = new Thickness(Gaps.Normal, Gaps.Small), Spacing = Gaps.Small, Children = { navigation, status } };
+        Children.Add(ToolBars.Top(header));
+        ToolFlow controls = new()
         {
-            [DockProperty] = Dock.Bottom,
-            Children = { new TextBlock { Text = "Byte index" }, index, bigEndian, follow, decoded },
+            Spacing = Gaps.Small, Children = { new TextBlock { Text = "Byte index", VerticalAlignment = VerticalAlignment.Center }, index, bigEndian, follow },
+        };
+        Children.Add(new StackPanel
+        {
+            [DockProperty] = Dock.Bottom, Margin = new Thickness(Gaps.Normal, Gaps.Small), Spacing = Gaps.Small, Children = { controls, decoded },
         });
+        bytes.Margin = new Thickness(Gaps.Normal, Gaps.Small);
         Children.Add(bytes);
         index.TextChanged += (_, _) => InspectByte();
         bigEndian.IsCheckedChanged += (_, _) => InspectByte();

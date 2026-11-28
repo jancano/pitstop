@@ -1214,6 +1214,19 @@
         <Setter Property="BoxShadow" Value="{DynamicResource Passenger.PopupShadow}" />
     </Style>
 
+    <Style Selector=":is(Border).popup.documentationCard">
+        <Setter Property="BorderBrush" Value="{DynamicResource Passenger.PopupBorder}" />
+        <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector=":is(Border).popup :is(Border).code.documentationSignature">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Padding" Value="0" />
+    </Style>
+    <Style Selector="Border.documentationDivider">
+        <Setter Property="Height" Value="1" />
+        <Setter Property="Background" Value="{DynamicResource Passenger.Separator}" />
+    </Style>
+
     <Style Selector="GridSplitter.hairlineRows">
         <Setter Property="MinHeight" Value="0" />
         <Setter Property="Height" Value="9" />
@@ -1706,8 +1719,8 @@
         <Setter Property="TextElement.FontFamily" Value="{DynamicResource {x:Static editor:CodeFonts.Key}}" />
         <Setter Property="TextElement.FontSize" Value="12" />
     </Style>
-    <!-- A name that stands out in its row: a group's, or what the row is about. -->
-    <Style Selector="TextBlock.strong">
+    <!-- A name that stands out in a row or a selectable documentation card. -->
+    <Style Selector="TextBlock.strong, SelectableTextBlock.strong">
         <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
     <!-- A section's heading in a pane, a popup's title. -->

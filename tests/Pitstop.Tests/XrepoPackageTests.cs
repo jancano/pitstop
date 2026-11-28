@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Media.Imaging;
@@ -133,9 +134,8 @@ public sealed class XrepoPackageTests
             ListBox catalog = List("Xrepo packages");
             Ui.WaitFor(() => catalog.Items.OfType<NativeCatalogPackage>().Any(package => package.Name == "pitstop-probe"), "offline catalog fixture", Limit);
             CaptureView(dialog, "browse");
-            Expander filterPanel = Section("Catalog filters");
-            filterPanel.IsExpanded = true;
-            Ui.Settle();
+            Button filterPanel = Button("Catalog filters");
+            Ui.Click(filterPanel);
             TextBox search = dialog.GetVisualDescendants().OfType<TextBox>().Single(box => box.PlaceholderText == "Search Xrepo packages");
             search.Text = "Configurable fixture";
             ComboBox category = Field("Category");
@@ -146,7 +146,7 @@ public sealed class XrepoPackageTests
             Field("Tag").SelectedItem = "fixture";
             Assert.Equal("pitstop-probe", Assert.Single(catalog.Items.OfType<NativeCatalogPackage>()).Name);
             CaptureView(dialog, "search");
-            filterPanel.IsExpanded = false;
+            Ui.Click(filterPanel);
             NativeCatalogPackage selected = catalog.Items.OfType<NativeCatalogPackage>().Single(package => package.Name == "pitstop-probe");
             catalog.SelectedItem = selected;
             Ui.Click(Button("Read Package Details"));
@@ -200,10 +200,7 @@ public sealed class XrepoPackageTests
             Assert.Equal("[]", File.ReadAllText(userDatabase));
             Ui.WaitFor(() => Status().Text == "Xmake completed the package operation.", "successful package restore", Limit);
             CaptureView(dialog, "success");
-            Expander installed = dialog.GetVisualDescendants().OfType<Expander>()
-                .Single(section => Equals(section.Header, "Installed for this project"));
-            installed.IsExpanded = true;
-            Ui.Settle();
+            Page("Installed");
             ListBox bindings = List("Installed package bindings");
             Ui.WaitFor(() => bindings.Items.OfType<NativePackageInstallation>().Count(package => package.Name == "pitstop-probe") == 2,
                 "both installed target bindings", Limit);
@@ -221,7 +218,7 @@ public sealed class XrepoPackageTests
             Ui.Click(Button("List Installed Files"));
             ListBox files = List("Installed package files");
             Ui.WaitFor(() => files.ItemCount > 0, "files from the manifested installation", Limit);
-            CaptureView(dialog, "installed", installed);
+            CaptureView(dialog, "installed");
             files.SelectedItem = files.Items.Single(file => file?.ToString()?.Contains("pitstop_probe.hpp", StringComparison.Ordinal) == true);
             Ui.Click(Button("Open Package File"));
             Assert.Equal(installedHeader, window.EditorArea.Active!.Path, PathNames.Comparer);
@@ -287,9 +284,7 @@ public sealed class XrepoPackageTests
             catalog = List("Xrepo packages");
             Ui.WaitFor(() => catalog.Items.OfType<NativeCatalogPackage>().Any(package => package.Name == "pitstop-probe"), "catalog after version change", Limit);
             catalog.SelectedItem = catalog.Items.OfType<NativeCatalogPackage>().Single(package => package.Name == "pitstop-probe");
-            Expander updatePanel = Section("Updates");
-            updatePanel.IsExpanded = true;
-            Ui.Settle();
+            Page("Updates");
             Ui.Click(Button("Check for Updates"));
             ListBox offers = List("Package update candidates");
             Ui.WaitFor(() => offers.Items.OfType<NativePackageUpdate>().Any(offer => offer.Declaration.Name == "pitstop-probe"),
@@ -298,20 +293,14 @@ public sealed class XrepoPackageTests
             Assert.Equal(NativePackageUpdateStatus.ConstraintChangeNeeded, offer.Status);
             Assert.Equal("1.1.0", offer.LockedVersion);
             Assert.Equal("1.2.0", offer.RecipeVersion);
-            CaptureView(dialog, "updates", updatePanel);
-            updatePanel.IsExpanded = false;
-            Expander graphPanel = Section("Dependency graph");
-            graphPanel.IsExpanded = true;
-            Ui.Settle();
+            CaptureView(dialog, "updates");
+            Page("Dependency graph");
             Ui.Click(Button("Read Project Dependency Graph"));
             Ui.WaitFor(() => Status().Text?.StartsWith("Xmake reported", StringComparison.Ordinal) == true,
                 "project dependency graph ready", Limit);
-            CaptureView(dialog, "dependency-graph", graphPanel);
-            graphPanel.IsExpanded = false;
-            Expander sourcesPanel = Section("Package sources");
-            sourcesPanel.IsExpanded = true;
-            Ui.Settle();
-            CaptureView(dialog, "sources", sourcesPanel);
+            CaptureView(dialog, "dependency-graph");
+            Page("Sources");
+            CaptureView(dialog, "sources");
             dialog.Close();
             XrepoService xrepo = new();
             string recipePath = Path.Combine(recipe, "xmake.lua");
@@ -374,13 +363,13 @@ public sealed class XrepoPackageTests
 
             Button Button(string title)
             {
-                Button button = dialog.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, title));
+                Button button = dialog.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, title) || AutomationProperties.GetName(button) == title);
                 button.BringIntoView();
                 Ui.Settle();
                 return button;
             }
             ListBox List(string title) => dialog.GetVisualDescendants().OfType<ListBox>().Single(list => AutomationProperties.GetName(list) == title);
-            Expander Section(string title) => dialog.GetVisualDescendants().OfType<Expander>().Single(section => Equals(section.Header, title));
+            void Page(string title) => Ui.Click(dialog.GetVisualDescendants().OfType<ToggleButton>().Single(tab => Equals(tab.Content, title)));
             ComboBox Field(string label) => dialog.GetVisualDescendants().OfType<ComboBox>()
                 .Single(box => AutomationProperties.GetLabeledBy(box) is TextBlock text && text.Text == label);
             TextBlock Status() => dialog.GetVisualDescendants().OfType<TextBlock>()

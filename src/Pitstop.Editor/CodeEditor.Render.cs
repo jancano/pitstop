@@ -264,8 +264,8 @@ public sealed partial class CodeEditor
         DrawShape(context, null, palette.PenOf(palette.SoftWrapSign, 1), sign, left, top);
     }
 
-    /// <summary>The line under an error, a warning or a suggestion, each its own shape as well as its colour
-    /// (<see cref="Underlines"/>); unnecessary code is faded by laying the background over it, half see-through.</summary>
+    /// <summary>Performance findings have a solid underline below diagnostic patterns (<see cref="Underlines"/>).
+    /// Unnecessary code is faded by laying the background over it, half see-through.</summary>
     private void DrawMarkers(DrawingContext context, LineView view, Gap[] gaps, double left, double y, double clipLeft, double clipRight)
     {
         RowSpan span = view.Span;
@@ -290,6 +290,16 @@ public sealed partial class CodeEditor
                 int to = Math.Min(marker.Range.End, span.End) - span.Start;
                 double x1 = left + XWith(view, gaps, from);
                 double x2 = left + XWith(view, gaps, to, afterHints: false);
+                if (performance)
+                {
+                    x1 = Math.Max(x1, clipLeft);
+                    x2 = Math.Min(x2, clipRight);
+                    if (x2 > x1)
+                    {
+                        context.FillRectangle(palette.PerformanceHint, new Rect(x1, y + metrics.LineHeight - 2, x2 - x1, 1));
+                    }
+                    continue;
+                }
                 if (x2 - x1 < metrics.CharWidth / 2)
                 {
                     // A zero-width diagnostic (a missing semicolon) still needs something to see.
@@ -306,7 +316,7 @@ public sealed partial class CodeEditor
                     MarkerKind.Warning => palette.Warning,
                     _ => palette.Info,
                 };
-                DrawUnderline(context, Underlines.Of(marker.Kind), brush, x1, x2, y + metrics.LineHeight - (performance ? 1 : 3), clipLeft, clipRight);
+                DrawUnderline(context, Underlines.Of(marker.Kind), brush, x1, x2, y + metrics.LineHeight - 3, clipLeft, clipRight);
             }
         }
     }
@@ -614,6 +624,7 @@ public sealed partial class CodeEditor
         public IBrush ErrorGround { get; private init; } = None;
         public IBrush InlayHint { get; private init; } = None;
         public IBrush InlayHintBack { get; private init; } = None;
+        public IBrush PerformanceHint { get; private init; } = None;
         public IBrush UsageRead { get; private init; } = None;
         public IBrush UsageWrite { get; private init; } = None;
         public IBrush UsageReadMark { get; private init; } = None;
@@ -704,6 +715,7 @@ public sealed partial class CodeEditor
                 ErrorGround = F(TokenKeys.Editor_ExceptionBack) ?? defaults.ErrorGround,
                 InlayHint = F(TokenKeys.Editor_InlayHint) ?? defaults.InlayHint,
                 InlayHintBack = F(TokenKeys.Editor_InlayHintBack) ?? defaults.InlayHintBack,
+                PerformanceHint = F(TokenKeys.Link) ?? F(TokenKeys.Editor_InlayHint) ?? defaults.PerformanceHint,
                 UsageRead = F(TokenKeys.Editor_UsageRead) ?? defaults.UsageRead,
                 UsageWrite = F(TokenKeys.Editor_UsageWrite) ?? defaults.UsageWrite,
                 UsageReadMark = F(TokenKeys.Editor_UsageReadMark) ?? defaults.UsageReadMark,

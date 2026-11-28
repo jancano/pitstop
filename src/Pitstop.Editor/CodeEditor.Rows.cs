@@ -557,6 +557,16 @@ public sealed partial class CodeEditor
             key.Add(markers[i].Range, start, end);
             key.Add((int)markers[i].Kind);
         }
+        MarkerList performance = decorations.PerformanceMarkers;
+        for (int i = performance.FirstReaching(start); i < performance.Count && performance[i].Range.Start < end; i++)
+        {
+            TextRange range = performance[i].Range;
+            if (range.End > start)
+            {
+                key.Add(range, start, end);
+                key.Add(nameof(DocumentDecorations.PerformanceMarkers));
+            }
+        }
         if (span.IsLast)
         {
             if (FoldedAt(line) is { } fold)

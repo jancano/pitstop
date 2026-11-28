@@ -74,7 +74,7 @@ public sealed class ModuleIntelligenceTests
                     window.ShowModuleGraph(primary);
                     Capture(window, "graph");
                     Button partitionNode = Assert.Single(window.GetVisualDescendants().OfType<Button>(), button =>
-                        button.Content is string words && words.StartsWith("arithmetic:numbers  ·", StringComparison.Ordinal));
+                        Avalonia.Automation.AutomationProperties.GetName(button) == "arithmetic:numbers");
                     Ui.Click(partitionNode);
                     Assert.Equal(partition.Unit.Source, window.EditorArea.Active?.Path);
                     window.NavigateTo(primary.Unit.Source, default(TextPosition));

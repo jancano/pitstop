@@ -143,10 +143,20 @@ internal static class Program
         {
             return Apart(() => Screenshot.Run(options, screenshot));
         }
-        int code = BuildAvaloniaApp()
-            .Checked()
-            .AfterSetup(builder => ApplyTheme(builder.Instance!, options))
-            .StartWithClassicDesktopLifetime(args);
+        using CancellationTokenSource documentation = new();
+        IdeErrors.Observe(CSharp.CppReferenceDocumentation.KeepCurrentAsync(State.StateStore.DefaultRoot, documentation.Token));
+        int code;
+        try
+        {
+            code = BuildAvaloniaApp()
+                .Checked()
+                .AfterSetup(builder => ApplyTheme(builder.Instance!, options))
+                .StartWithClassicDesktopLifetime(args);
+        }
+        finally
+        {
+            documentation.Cancel();
+        }
         // What the windows ended (debuggers, Roslyn's servers) has a moment; then an update made ready installs, last of all.
         PitstopApp.End();
         return code;

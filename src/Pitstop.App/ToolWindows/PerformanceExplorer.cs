@@ -1,8 +1,6 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
-using Avalonia.Controls.Templates;
-using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Pitstop.App.Workspace;
@@ -23,38 +21,47 @@ internal sealed class PerformanceExplorer : DockPanel
     private readonly ComboBox evidence = Picker("Evidence or certainty", ["All evidence", .. Enum.GetNames<PerformanceEffect>(), .. Enum.GetNames<PerformanceEvidence>()]);
     private readonly ComboBox grouping = Picker("Group by", Groups);
     private readonly Button analyze = new() { Content = "Analyze" };
-    private readonly Button cancel = new() { Content = "Cancel", IsEnabled = false };
+    private readonly Button cancel = new() { Content = "Cancel Analysis", IsEnabled = false };
     private readonly Button source = new() { Content = "Go to Source", IsEnabled = false };
     private readonly Button declaration = new() { Content = "Go to Declaration", IsEnabled = false };
-    private readonly ListBox list = new() { Name = "PerformanceFindings" };
+    private readonly ListBox list = new() { Name = "PerformanceFindings", Classes = { StyleClasses.Tree } };
+    private readonly EmptyState empty = new();
+    private readonly PaneSplit findings;
+    private readonly ScrollViewer inspector;
     private readonly TextBlock summary = new() { Classes = { StyleClasses.Muted }, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock detailTitle = new() { Classes = { StyleClasses.PaneTitle }, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock detailContext = new() { Classes = { StyleClasses.Muted, StyleClasses.Caption }, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock detail = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock detailSignature = new() { Classes = { StyleClasses.Code }, TextWrapping = TextWrapping.Wrap };
     private PerformanceWorkspaceSession? session;
     private CancellationTokenSource? running;
     private string? focusedTarget;
     private string? progress;
     private bool binding;
+    private bool updatingRows;
 
     internal PerformanceExplorer()
     {
-        Margin = new Thickness(Gaps.Normal);
         scope.SelectedIndex = 0;
         category.SelectedIndex = 0;
         evidence.SelectedIndex = 0;
         grouping.SelectedIndex = 0;
         subject.IsVisible = false;
-        ToolFlow inputs = new() { Spacing = Gaps.Small, Children = { scope, subject, analyze, cancel } };
+        analyze.Classes.Add(StyleClasses.Primary);
+        ToolFlow inputs = new() { Spacing = Gaps.Small, Children = { scope, subject, ToolFlow.Spring(), analyze, cancel } };
         ToolFlow filters = new() { Spacing = Gaps.Small, Children = { search, category, evidence, grouping } };
-        StackPanel header = new() { Spacing = Gaps.Small, Children = { inputs, filters, summary } };
-        SetDock(header, Dock.Top);
-        Children.Add(header);
+        ToolFlow.SetFills(search, new ToolLayout.Fills(150));
+        StackPanel header = new() { Margin = new Thickness(Gaps.Normal, Gaps.Small), Spacing = Gaps.Small, Children = { inputs, filters, summary } };
+        Children.Add(ToolBars.Top(header));
         ToolFlow actions = new() { Spacing = Gaps.Small, Children = { source, declaration } };
-        StackPanel footer = new() { Spacing = Gaps.Small, Margin = new Thickness(0, Gaps.Small, 0, 0), Children = { detail, actions } };
-        SetDock(footer, Dock.Bottom);
-        Children.Add(footer);
-        list.ItemTemplate = new FuncDataTemplate<Entry>((entry, _) => entry is null ? null : BuildRow(entry));
+        inspector = new ScrollViewer { Content = new StackPanel
+        {
+            Margin = new Thickness(Gaps.Normal), Spacing = Gaps.Small, Children = { detailTitle, detailContext, detail, detailSignature, actions },
+        } };
+        ReusedRows.Use(list, BuildRow);
         AutomationProperties.SetName(list, "Static C++ performance findings");
-        Children.Add(list);
+        findings = new PaneSplit(new Panel { Children = { list, empty } }, null, "3*,1,2*");
+        Children.Add(findings);
         search.TextChanged += (_, _) => Display();
         category.SelectionChanged += (_, _) => Display();
         evidence.SelectionChanged += (_, _) => Display();
@@ -71,9 +78,9 @@ internal sealed class PerformanceExplorer : DockPanel
         subject.SelectionChanged += (_, _) => Display();
         analyze.Click += (_, _) => IdeErrors.Observe(AnalyzeAsync());
         cancel.Click += (_, _) => running?.Cancel();
-        list.SelectionChanged += (_, _) => ShowDetail();
-        list.DoubleTapped += (_, _) => Navigate();
-        list.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Navigate(); e.Handled = true; } };
+        list.SelectionChanged += (_, _) => { if (!updatingRows) { ShowDetail(); } };
+        ListKeys.Act(list, new ListActs { Open = Navigate, Source = Navigate });
+        ListKeys.Search(search, list, Navigate);
         source.Click += (_, _) => Navigate();
         declaration.Click += (_, _) =>
         {
@@ -198,11 +205,18 @@ internal sealed class PerformanceExplorer : DockPanel
             .Select(finding => new Entry(snapshot, finding, Group(snapshot, finding)))
             .Where(entry => query.Length == 0 || entry.Words.Contains(query, StringComparison.OrdinalIgnoreCase))
             .Take(MostRows + 1)).Take(MostRows + 1).OrderBy(entry => entry.Group, StringComparer.OrdinalIgnoreCase).ThenBy(entry => entry.Finding.Range.Start)];
-        Entry? selected = list.SelectedItem as Entry;
-        list.ItemsSource = entries.Take(MostRows).ToArray();
-        list.SelectedItem = selected is not null && entries.Contains(selected) ? selected : null;
+        Entry[] visible = entries.Take(MostRows).ToArray();
+        if (list.ItemsSource is not Entry[] previous || !visible.SequenceEqual(previous))
+        {
+            Entry? selected = list.SelectedItem as Entry;
+            updatingRows = true;
+            list.ItemsSource = visible;
+            list.SelectedItem = selected is null ? null : visible.FirstOrDefault(entry => entry == selected);
+            updatingRows = false;
+        }
         analyze.IsEnabled = running is null && files.Length != 0;
         cancel.IsEnabled = running is not null;
+        cancel.IsVisible = running is not null;
         int unavailable = snapshots.Count(snapshot => snapshot.Status != PerformanceStatus.Ready);
         string result = entries.Length > MostRows ? $"First {Numbers.Said(MostRows)} matching static findings" : $"{Numbers.Said(entries.Length)} static findings";
         if (unavailable > 0)
@@ -211,6 +225,8 @@ internal sealed class PerformanceExplorer : DockPanel
         }
         summary.Text = progress ?? (snapshots.Length == 0 ? session?.Status ?? "Open an evaluated C++ workspace"
             : snapshots is [var only] && only.Detail is { } reason ? $"{result} · {reason}" : result);
+        empty.IsVisible = entries.Length == 0 && running is null;
+        empty.Text = snapshots.Length > 0 ? "No findings match this view." : files.Length > 0 ? "Analyze to inspect this scope." : null;
         ShowDetail();
     }
 
@@ -230,9 +246,12 @@ internal sealed class PerformanceExplorer : DockPanel
         Entry? selected = list.SelectedItem as Entry;
         source.IsEnabled = selected is not null;
         declaration.IsEnabled = selected?.Finding.Declaration is not null;
-        detail.Text = selected is null ? null : PerformanceWords.Explain(selected.Finding) + $"\n{selected.Context}"
-            + (selected.Finding.Signature is { } signature ? $" · {signature}" : "");
-        detail.IsVisible = selected is not null;
+        detailTitle.Text = selected?.Finding.Title;
+        detail.Text = selected?.Finding.Explanation;
+        detailSignature.Text = selected?.Finding.Signature;
+        detailSignature.IsVisible = !string.IsNullOrEmpty(detailSignature.Text);
+        detailContext.Text = selected is null ? null : $"{PerformanceWords.Certainty(selected.Finding)} · {selected.Context}";
+        findings.Second = selected is null ? null : inspector;
     }
 
     private void Navigate()
@@ -243,16 +262,17 @@ internal sealed class PerformanceExplorer : DockPanel
         }
     }
 
-    private static Control BuildRow(Entry entry) => new StackPanel
+    private static Control BuildRow()
     {
-        Spacing = 2,
-        Children =
+        TextBlock title = new() { TextTrimming = TextTrimming.CharacterEllipsis };
+        TextBlock context = new() { TextTrimming = TextTrimming.CharacterEllipsis, Classes = { StyleClasses.Muted, StyleClasses.Caption } };
+        StackPanel row = new() { Spacing = Gaps.Hair, Children = { title, context } };
+        return row.Showing<Entry>(entry =>
         {
-            new TextBlock { Text = entry.Finding.Title, TextTrimming = TextTrimming.CharacterEllipsis },
-            new TextBlock { Text = $"{entry.Place} · {PerformanceWords.Certainty(entry.Finding)}",
-                TextTrimming = TextTrimming.CharacterEllipsis, Classes = { StyleClasses.Muted, StyleClasses.Caption } },
-        },
-    };
+            title.Text = entry.Finding.Title;
+            context.Text = $"{entry.Place} · {PerformanceWords.Certainty(entry.Finding)}";
+        });
+    }
 
     private static ComboBox Picker(string name, string[] items)
     {

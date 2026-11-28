@@ -75,6 +75,7 @@ public sealed class NativeDebuggerIdeTests
             Assert.True(NativeMemoryPage.TryAddress(pointer, out _), $"LLDB did not return a pointer address: {pointer}");
             Ui.Click(window.GetVisualDescendants().OfType<Control>()
                 .Single(control => control is ContentControl { Content: "Memory" } && control is Button or Avalonia.Controls.Primitives.ToggleButton));
+            CheckPager();
             TextBox memory = MemoryBox("Memory bytes");
             MemoryBox("Memory reference").Text = pointer;
             Ui.Click(window.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Read Memory")));
@@ -82,6 +83,7 @@ public sealed class NativeDebuggerIdeTests
             Ui.Click(window.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Save Snapshot")));
             Capture(window, "native-debug-memory");
             ChooseDebuggerTab("Disassembly");
+            CheckPager();
             Ui.Click(window.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Read Instructions")));
             ListBox instructions = window.GetVisualDescendants().OfType<ListBox>()
                 .Single(list => Avalonia.Automation.AutomationProperties.GetName(list) == "Instructions");
@@ -196,6 +198,17 @@ public sealed class NativeDebuggerIdeTests
 
             TextBox MemoryBox(string name) => window.GetVisualDescendants().OfType<TextBox>()
                 .Single(box => Avalonia.Automation.AutomationProperties.GetName(box) == name);
+
+            void CheckPager()
+            {
+                foreach (string name in new[] { "Previous Page", "Next Page" })
+                {
+                    Button button = Assert.Single(window.GetVisualDescendants().OfType<Button>(), item => item.IsEffectivelyVisible
+                        && Avalonia.Automation.AutomationProperties.GetName(item) == name);
+                    Assert.True(button.Focusable);
+                    Assert.NotNull(Assert.IsType<PathIcon>(button.Content).Data);
+                }
+            }
 
             void ChooseDebuggerTab(string name) => Ui.Click(window.GetVisualDescendants().OfType<Control>()
                 .Single(control => control is ContentControl content && Equals(content.Content, name) && control is Avalonia.Controls.Primitives.ToggleButton));

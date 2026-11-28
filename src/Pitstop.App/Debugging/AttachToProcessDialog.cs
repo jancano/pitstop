@@ -120,7 +120,7 @@ public sealed class AttachToProcessDialog : IdeWindow
         ListRow.Headings(rows, item => item is AttachRow { Process: null });
         ListKeys.Act(rows, new ListActs { Open = Attach, Keys = e => ListKeys.Move(rows, e, i => Rows[i].Process is not null) });
         rows.SelectionChanged += (_, _) => attach!.IsEnabled = Chosen is { WhyNot: null };
-        empty = new EmptyState { Text = "Looking for .NET processes…" };
+        empty = new EmptyState(purpose == AttachPurpose.NativeDebugger ? "Looking for native processes…" : "Looking for .NET processes…");
         Border table = new()
         {
             Classes = { StyleClasses.Framed },

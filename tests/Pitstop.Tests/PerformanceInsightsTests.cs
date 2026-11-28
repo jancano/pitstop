@@ -59,6 +59,7 @@ public sealed class PerformanceInsightsTests : McpRig
             long enabling = Stopwatch.GetTimestamp();
             Assert.True(window.Perform(AppActions.TogglePerformanceOverlay));
             WaitFor(() => Current(source)?.Status == PerformanceStatus.Ready && document.Decorations.PerformanceMarkers.Count > 0, "compiler-backed editor decorations");
+            Assert.DoesNotContain(window.EditorArea.CodeEditor.InlayHints, hint => hint.Kind == InlayHintKind.Performance);
             PerformanceSnapshot language = Current(source)!;
             timings["firstEditorSeconds"] = Stopwatch.GetElapsedTime(enabling).TotalSeconds;
             timings["semanticSeconds"] = language.Elapsed.TotalSeconds;
@@ -95,8 +96,13 @@ public sealed class PerformanceInsightsTests : McpRig
             Assert.Empty(document.Decorations.PerformanceMarkers);
 
             window.ApplySettings(window.Settings with { CppPerformance = new(Enabled: true, Presentation: PerformancePresentation.Both) });
-            WaitFor(() => editor.InlayHints.Any(hint => hint.Kind == InlayHintKind.Value) && document.Decorations.PerformanceMarkers.Count > 0, "combined performance hints and marks");
+            WaitFor(() => editor.InlayHints.Any(hint => hint.Kind == InlayHintKind.Performance) && document.Decorations.PerformanceMarkers.Count > 0, "combined performance hints and marks");
             Capture("inline-hints");
+            Assert.True(window.Perform(AppActions.TogglePerformanceOverlay));
+            Assert.NotEmpty(document.Decorations.PerformanceMarkers);
+            Assert.DoesNotContain(editor.InlayHints, hint => hint.Kind == InlayHintKind.Performance);
+            Assert.True(window.Perform(AppActions.TogglePerformanceOverlay));
+            Assert.Contains(editor.InlayHints, hint => hint.Kind == InlayHintKind.Performance);
             if (standard == 23)
             {
                 SettingsDialog settings = window.ShowSettings();
@@ -125,6 +131,8 @@ public sealed class PerformanceInsightsTests : McpRig
             categories.SelectedItem = "Move";
             WaitFor(() => findings.ItemCount > 0 && findings.ItemCount < language.Findings.Length, "filtered performance rows");
             findings.SelectedIndex = 0;
+            WaitFor(() => window.GetVisualDescendants().OfType<Button>().Any(button => Equals(button.Content, "Go to Source") && button.IsEnabled),
+                "selected finding details and navigation");
             Capture("performance-explorer");
             Ui.ClickButton(window, "Go to Source");
             Assert.Equal(source, window.EditorArea.Active?.Path, ignoreCase: true);
@@ -173,6 +181,23 @@ public sealed class PerformanceInsightsTests : McpRig
             Assert.Contains(effects.Findings, item => item.Id == "std.shared.factory");
             Assert.Contains(effects.Findings, item => item is { Id: "std.contiguous.growth", Effect: PerformanceEffect.Conditional });
             Assert.Contains(effects.Findings, item => item is { Id: "std.owner.construct", Category: PerformanceCategory.Ownership });
+            if (standard == 23 && File.Exists(Environment.GetEnvironmentVariable("PITSTOP_CLANGD")))
+            {
+                OpenDocument libraryDocument = window.EditorArea.Active!;
+                WaitFor(() => window.Session.Cpp?.For(libraryDocument) is { Lsp: not null, HasDiagnostics: true }, "clangd to open the library example");
+                Ui.PlaceAfter(editor, "std::real");
+                Point realloc = editor.TranslatePoint(editor.PointOf(editor.Selections.Primary.Caret) + new Point(2, editor.LineHeight / 2), window)!.Value;
+                window.MouseMove(realloc, RawInputModifiers.None);
+                WaitFor(() => window.Assist.HoverText?.Contains("C library reallocation request", StringComparison.Ordinal) == true,
+                    "the clangd documentation and reallocation finding");
+                string hover = window.Assist.HoverText!;
+                Assert.StartsWith("void *realloc(", hover);
+                Assert.Contains("provided by <cstdlib>", hover);
+                Assert.DoesNotContain("###", hover);
+                Assert.DoesNotContain("---", hover);
+                Capture("clangd-allocation-hover");
+                window.MouseMove(new Point(1, 1), RawInputModifiers.None);
+            }
             foreach ((string id, string scene) in new[] { ("std.shared.factory", "hidden-allocation"), ("std.contiguous.growth", "conditional-growth"),
                 ("std.storage.construct", "combined-allocation-copy") })
             {

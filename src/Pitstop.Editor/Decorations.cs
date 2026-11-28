@@ -70,4 +70,7 @@ public enum InlayHintKind
     /// <summary>What the text before it comes to (a compose file's <c>${VAR}</c> as Compose resolves it), which ends that
     /// text as a type does; shown whatever Settings say of the other two.</summary>
     Value,
+
+    /// <summary>A static performance finding shown at the end of a source line.</summary>
+    Performance,
 }

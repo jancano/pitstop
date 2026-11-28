@@ -14,6 +14,7 @@ namespace Pitstop.Editor;
 public sealed partial class CodeEditor
 {
     private TextRunProperties? hintRun;
+    private TextRunProperties? performanceHintRun;
     private bool showParameterHints = true;
     private bool showTypeHints = true;
 
@@ -158,7 +159,12 @@ public sealed partial class CodeEditor
     /// <summary>The room a hint takes on its row, its label padded, and the label.</summary>
     private double HintWidth(InlayHint hint, out TextLine label)
     {
-        label = labels.TryGet((hint.Label, -6), out TextLine? known) ? known : labels.Add((hint.Label, -6), Format(hint.Label, [], hintRun ??= HintRun()));
+        bool performance = hint.Kind == InlayHintKind.Performance;
+        (string, int) key = (hint.Label, performance ? -7 : -6);
+        TextRunProperties properties = performance
+            ? performanceHintRun ??= new GenericTextRunProperties(Typeface, FontSize * 0.88, foregroundBrush: palette.PerformanceHint)
+            : hintRun ??= HintRun();
+        label = labels.TryGet(key, out TextLine? known) ? known : labels.Add(key, Format(hint.Label, [], properties));
         double pad = metrics.CharWidth / 2;
         return label.WidthIncludingTrailingWhitespace + pad + (hint.PadLeft ? pad : 0) + (hint.PadRight ? pad : 0);
     }

@@ -187,14 +187,6 @@ internal sealed class QuickInfo
                 _ => null,
             });
         }
-        if ((over?.File ?? context.Editors.Active) is { } file)
-        {
-            foreach (Marker finding in file.Decorations.PerformanceMarkers.Skip(file.Decorations.PerformanceMarkers.FirstReaching(offset))
-                .TakeWhile(item => item.Range.Start <= offset).Where(item => item.Range.End > offset).Take(3))
-            {
-                hoverCard.AddText(finding.Message);
-            }
-        }
         DebuggerHover? debuggerValue = over is null && DebuggerValue is { } value ? await value(offset, cancel.Token) : null;
         if (cancel.IsCancellationRequested)
         {
@@ -215,6 +207,13 @@ internal sealed class QuickInfo
                 if ((over?.File ?? context.Editors.Active) is { } shown)
                 {
                     await context.Languages.HoverAsync(hoverCard, shown, offset, cancel.Token);
+                    cancel.Token.ThrowIfCancellationRequested();
+                    MarkerList findings = shown.Decorations.PerformanceMarkers;
+                    foreach (Marker finding in findings.Skip(findings.FirstReaching(offset))
+                        .TakeWhile(item => item.Range.Start <= offset).Where(item => item.Range.End > offset).Take(3))
+                    {
+                        hoverCard.AddPerformance(finding.Message);
+                    }
                 }
             }
             catch (OperationCanceledException)
@@ -402,7 +401,7 @@ internal sealed class QuickInfo
         hoverCard.Clear();
         if (hint.Data is Workspace.PerformanceHint performance && !completing())
         {
-            hoverCard.AddText(performance.Details);
+            hoverCard.AddPerformance(performance.Details);
             hoverCard.IsVisible = true;
             TextSnapshot current = Editor.Document.Snapshot;
             int line = current.GetLineStart(current.GetLineFromOffset(Math.Min(hint.Offset, current.Length)));
@@ -506,7 +505,11 @@ internal sealed class QuickInfo
         {
             Hover? hover = await lsp.HoverAsync(offset, cancel);
             cancel.ThrowIfCancellationRequested();
-            if (hover is not null)
+            if (hover is not null && lsp.LanguageId is LanguageIds.Cpp or LanguageIds.C)
+            {
+                card.AddCppHover(hover);
+            }
+            else if (hover is not null)
             {
                 card.AddHover(hover, csharp: lsp.LanguageId == LanguageIds.CSharp);
             }

@@ -30,6 +30,22 @@ public sealed class ColourAloneTests
         ("A tests marks before its run passed failed and running ink different shapes in one colour", A_tests_marks_before_its_run_passed_failed_and_running_ink_different_shapes_in_one_colour),
         ("The stripes added changed conflicted and deleted marks ink different shapes in one colour", The_stripes_added_changed_conflicted_and_deleted_marks_ink_different_shapes_in_one_colour));
 
+    [AvaloniaFact]
+    public void Performance_markers_underline_the_expression_with_a_continuous_line()
+    {
+        EditorRig rig = OneColour(TokenKeys.Editor_Info, TokenKeys.Link);
+        CodeEditor editor = rig.Editor;
+        Point inside = editor.PointOf(2);
+        Rect under = new(inside.X, inside.Y + editor.LineHeight - 4, editor.PointOf(19).X - inside.X, 4);
+        Color[] bare = Seen(rig, under);
+
+        editor.Decorations.SetPerformance([new Marker(new TextRange(1, 19), MarkerKind.Info, "Possible allocation")], []);
+
+        Assert.Contains(Inked(rig, () => under, bare).Split('/'), row => row.Contains('#') && !row.Contains('.'));
+        editor.Decorations.SetPerformance([], []);
+        Assert.Equal(bare, Seen(rig, under));
+    }
+
     private void An_error_a_warning_and_a_suggestion_ink_different_lines_in_one_colour()
     {
         EditorRig rig = OneColour(TokenKeys.Editor_Error, TokenKeys.Editor_Warning, TokenKeys.Editor_Info);
