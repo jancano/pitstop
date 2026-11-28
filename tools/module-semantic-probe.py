@@ -1,14 +1,16 @@
 """Capture compiler and clangd evidence from the bundled module-semantics fixture."""
 
 import argparse
+import importlib.util
 import json
 import os
 from pathlib import Path
 from queue import Empty, Queue
 import shutil
 import subprocess
+import sys
 from threading import Thread
-from time import monotonic
+from time import monotonic, sleep
 
 
 FIXTURE = Path(__file__).resolve().parents[1] / "tests" / "CppWorkspaces" / "module-semantics"
@@ -24,6 +26,7 @@ class Lsp:
         self.inbox = Queue()
         self.trace = []
         self.next_id = 0
+        self.diagnostic_cache = {}
         Thread(target=self.receive, daemon=True).start()
 
     def receive(self):
@@ -51,6 +54,9 @@ class Lsp:
         if isinstance(result, Exception):
             raise result
         self.trace.append({"receive": result})
+        if result.get("method") == "textDocument/publishDiagnostics":
+            params = result["params"]
+            self.diagnostic_cache[(params["uri"], params.get("version"))] = params["diagnostics"]
         if "id" in result and "method" in result:
             self.send({"id": result["id"], "result": None})
         return result
@@ -75,12 +81,9 @@ class Lsp:
     def diagnostics(self, uri, version):
         deadline = monotonic() + 10
         try:
-            while True:
-                message = self.read(deadline)
-                params = message.get("params", {})
-                if (message.get("method") == "textDocument/publishDiagnostics"
-                        and params.get("uri") == uri and params.get("version") == version):
-                    return params["diagnostics"]
+            while (uri, version) not in self.diagnostic_cache:
+                self.read(deadline)
+            return self.diagnostic_cache[(uri, version)]
         except Empty:
             return None
 
@@ -141,8 +144,9 @@ def collect_lsp(lsp, workspace):
     consumer = open_doc("consumer.cpp")
     result["consumerDiagnostics"] = lsp.diagnostics(docs["consumer.cpp"]["uri"], 1)
     evidence = open_doc("evidence.cppm")
-    open_doc("surface.cppm")
-    open_doc("total.cpp")
+    surface = open_doc("surface.cppm")
+    internal = open_doc("internal.cppm")
+    implementation = open_doc("total.cpp")
     result["documentSymbols"] = {file: ask("documentSymbol", file) for file in docs}
     result["workspaceSymbols"] = {query: lsp.request("workspace/symbol", {"query": query})
                                   for query in ("phase.evidence", "overload", "twice", "Record")}
@@ -163,6 +167,38 @@ def collect_lsp(lsp, workspace):
         end = position(text, "twi", 3)
         result[label + "CodeActions"] = ask("codeAction", "consumer.cpp", range={"start": start, "end": end},
                                             context={"diagnostics": diagnostics or []})
+
+    def complete_buffer(file, text, token):
+        change(file, text)
+        return ask("completion", file, position=position(text, token, len(token)))
+
+    result["unsavedScenarios"] = {}
+    scenarios = result["unsavedScenarios"]
+    changes = [
+        ("exportedType", evidence.replace("int value;", "int value; int extra;"),
+         "int probe() { return phase_api::Record{}.ext; }", "ext"),
+        ("addedReexport", evidence.replace("export import :surface;", "export import :surface;\nexport import phase.standalone;"),
+         "int probe() { return sizeof(Siz); }", "Siz"),
+        ("removedExport", evidence.replace("constexpr int marker = 17;", ""),
+         "int probe() { return mar; }", "mar"),
+    ]
+    for label, changed, body, token in changes:
+        change("evidence.cppm", changed)
+        scenarios[label] = complete_buffer("consumer.cpp", "import phase.evidence;\n" + body + "\n", token)
+    change("evidence.cppm", evidence.replace("int read(Record);", "int read(Record, int);"))
+    signature = "import phase.evidence;\nint probe() { return phase_api::read(phase_api::Record{}, ); }\n"
+    change("consumer.cpp", signature)
+    scenarios["changedSignature"] = ask("signatureHelp", "consumer.cpp", position=position(signature, "{}, ", 4))
+    change("evidence.cppm", evidence)
+    change("internal.cppm", internal + "\nnamespace phase_api { constexpr int detail_bonus() { return 9; } }\n")
+    scenarios["internalPartition"] = complete_buffer("total.cpp", implementation.replace("detail_value()", "detail_bo"), "detail_bo")
+    change("internal.cppm", internal)
+    change("total.cpp", implementation)
+    change("surface.cppm", surface + "\nexport namespace phase_api { int tripled(int); }\n")
+    change("evidence.cppm", evidence + "\nexport int phase_probe_other();\n")
+    scenarios["multipleRelatedBuffers"] = complete_buffer("consumer.cpp",
+        "import phase.evidence;\nint probe() { return phase_api::tripl; }\n", "tripl")
+    change("surface.cppm", surface)
 
     overlay = evidence + "\nexport int phase_probe_new();\n"
     change("evidence.cppm", overlay)
@@ -206,12 +242,54 @@ def run_compiler(workspace, report, env):
     write_json(report / "compiler.json", attempts)
 
 
+def run_pitstop(workspace, report, pitstop, llvm, xmake, env):
+    spec = importlib.util.spec_from_file_location("alpha_smoke", Path(__file__).with_name("alpha-package-smoke.py"))
+    smoke = importlib.util.module_from_spec(spec)
+    sys.dont_write_bytecode = True
+    spec.loader.exec_module(smoke)
+    state = report / "pitstop-state"
+    state.mkdir()
+    write_json(state / "trust.json", {"version": 1, "trusted": [str(workspace)]})
+    suffix = ".exe" if os.name == "nt" else ""
+    env = dict(env, PITSTOP_XMAKE=str(xmake), PITSTOP_LLVM_BIN=str(llvm / "bin"),
+               PITSTOP_CLANGD=str(llvm / "bin" / f"clangd{suffix}"),
+               PITSTOP_CLANG_SCAN_DEPS=str(llvm / "bin" / f"clang-scan-deps{suffix}"))
+    tracked = {path: path.read_bytes() for path in workspace.iterdir() if path.is_file()}
+    with (report / "pitstop-mcp.log").open("w", encoding="utf-8") as errors:
+        client = smoke.Client(pitstop, workspace, state, errors, env)
+        try:
+            started = monotonic()
+            client.send("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
+                                       "clientInfo": {"name": "pitstop-module-semantic-probe", "version": "1"}})
+            client.send("notifications/initialized", {}, request=False)
+            while monotonic() < started + 120:
+                api = client.call("module_semantics", name="phase.evidence", query="twice", limit=5)
+                if api.get("symbols"):
+                    break
+                sleep(0.25)
+            else:
+                raise RuntimeError(f"Module source evidence did not arrive: {api}")
+            if not any(item["qualifiedName"] == "phase_api::twice" and item["reexported"] for item in api["symbols"]):
+                raise RuntimeError("The packaged server did not report the re-exported declaration")
+            if len(api["implementations"]) != 2:
+                raise RuntimeError("The packaged server did not confirm both implementation units")
+            plan = client.call("module_rename_plan", name="phase.evidence", newName="phase.portable", limit=2)
+            if plan.get("newName") != "phase.portable" or plan.get("fileCount", 0) < 6:
+                raise RuntimeError(f"The packaged server did not prepare the expected rename: {plan}")
+            write_json(report / "pitstop-mcp.json", {"seconds": monotonic() - started, "api": api, "rename": plan})
+        finally:
+            client.close()
+    if any(path.read_bytes() != original for path, original in tracked.items()):
+        raise RuntimeError("A read-only packaged verification tool wrote to a fixture input")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--llvm", type=Path, required=True)
     parser.add_argument("--xmake", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True, help="New directory for the isolated fixture and protocol evidence")
     parser.add_argument("--standard", choices=("23", "26"), default="23")
+    parser.add_argument("--pitstop", type=Path, help="Also verify module semantics and rename preview over an actual MCP connection")
     args = parser.parse_args()
     llvm, xmake, output = (path.resolve() for path in (args.llvm, args.xmake, args.output))
     output.mkdir(parents=True)
@@ -236,6 +314,8 @@ def main():
         timings[step] = monotonic() - started
     write_json(output / "timings.json", timings)
     run_compiler(workspace, output, env)
+    if args.pitstop:
+        run_pitstop(workspace, output, args.pitstop.resolve(), llvm, xmake, env)
     write_json(output / "lsp.json", run_lsp(workspace, clangd, output))
 
 

@@ -160,6 +160,8 @@ public sealed class ModuleIntelligenceTests
                 && window.Session.Modules.Snapshot?.Problem is not null, "the cyclic workspace to publish a scan error", Limit);
             Assert.Empty(window.Session.Modules!.Snapshot!.Providers);
             Assert.Empty(window.Session.Modules.Snapshot.Dependencies);
+            window.ShowModules();
+            ModuleSemanticIntegrationTests.Capture(window, "cycle-inspection");
         }
         finally
         {

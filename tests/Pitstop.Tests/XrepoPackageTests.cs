@@ -479,6 +479,21 @@ public sealed class XrepoPackageTests
             "the installed package module group", Limit);
         CaptureView(window, "package-modules");
         Assert.True(ReadOnlyFiles.Holds(provider.Unit.Source));
+        Ui.WaitFor(() => window.Session.Modules?.Semantics is not null, "the installed module's source evidence", Limit);
+        ModuleSemantics semantics = window.Session.Modules!.Semantics!;
+        Assert.Contains(semantics.Api(provider), entry => entry.Symbol is { Name: "answer", Visibility: ModuleSymbolVisibility.Exported });
+        Assert.Null(window.OpenFile(provider.Unit.Source));
+        Assert.True(window.Perform(AppActions.InspectModuleApi));
+        Window api = Assert.Single(window.OwnedWindows, owned => owned.Title?.StartsWith("Module API", StringComparison.Ordinal) == true);
+        CaptureView(api, "package-module-api");
+        api.Close();
+        Assert.True(window.Perform(AppActions.ModulePackage));
+        Window revealed = Assert.Single(window.OwnedWindows, owned => owned.Title == "Xrepo Package Manager");
+        ListBox selectedBinding = Assert.Single(revealed.GetVisualDescendants().OfType<ListBox>(),
+            list => AutomationProperties.GetName(list) == "Installed package bindings");
+        Assert.Equal("pitstop-probe-module", Assert.IsType<NativePackageInstallation>(selectedBinding.SelectedItem).Name);
+        revealed.Close();
+        Assert.False(window.Perform(AppActions.RenameModule));
         Assert.Null(window.OpenFile(consumer));
         OpenDocument document = window.EditorArea.Active!;
         Ui.WaitFor(() => window.Session.Cpp?.For(document) is { Lsp: not null, HasDiagnostics: true },
@@ -491,6 +506,16 @@ public sealed class XrepoPackageTests
         CaptureView(window, "import-completion", whileBusy: true);
         Ui.Press(window, "Escape", settle: false);
         window.EditorArea.CodeEditor.ApplyEdits([new TextEdit(suffix, 0, "probe;")]);
+        TextSnapshot original = document.Text.Snapshot;
+        int include = original.GetLineStart(1);
+        int symbol = original.ToString().IndexOf("answer", StringComparison.Ordinal);
+        window.EditorArea.CodeEditor.ApplyEdits([new TextEdit(0, include, ""), new TextEdit(symbol, "answer".Length, "answ")]);
+        window.EditorArea.CodeEditor.GoTo(document.Text.Snapshot.GetPosition(symbol - include + "answ".Length));
+        Ui.Run(window, AppActions.Complete, settle: false);
+        Ui.PumpUntil(() => window.Assist.CompletionLabels.Contains("answer"), "the verified Xrepo module symbol completion", Limit);
+        CaptureView(window, "package-symbol-autoimport", whileBusy: true);
+        Ui.Press(window, "Enter", settle: false);
+        Ui.PumpUntil(() => document.Text.Snapshot.ToString() == original.ToString(), "the verified package import edits", Limit);
     }
 
     private static void Capture(Window window) => CaptureView(window, "preview");

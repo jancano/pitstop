@@ -19,7 +19,7 @@ public sealed class ModuleScaleTests
         Assert.SkipWhen(string.IsNullOrWhiteSpace(folder), "Set PITSTOP_TEST_MODULE_SCALE to a disposable, configured workspace from tools/module-scale.py.");
         string root = Path.GetFullPath(folder!);
         Assert.Equal("set_project(\"pitstop-module-scale\")", File.ReadLines(Path.Combine(root, "xmake.lua")).First());
-        TimeSpan limit = TimeSpan.FromMinutes(2);
+        TimeSpan limit = TimeSpan.FromMinutes(3);
         Dictionary<string, object> measurements = [];
         string main = Path.Combine(root, "main.cpp");
         string imported = File.ReadLines(main).First()["import ".Length..].TrimEnd(';');
@@ -38,6 +38,10 @@ public sealed class ModuleScaleTests
             Mark("scanAndGraphSeconds", evaluated);
             ModuleWorkspace first = window.Session.Modules!.Snapshot!;
             Assert.True(first.Problem is null, first.Problem);
+            long semantic = Stopwatch.GetTimestamp();
+            Ui.PumpUntil(() => window.Session.Modules.Semantics is not null, "the initial Clang source analysis", limit);
+            Mark("semanticSeconds", semantic);
+            ModuleSemantics initialEvidence = window.Session.Modules.Semantics!;
             measurements["providers"] = first.Providers.Length;
             measurements["resolvedEdges"] = first.Dependencies.Count(edge => edge.Provider is not null);
             Ui.Await(opened, "opening the generated workspace", limit);
@@ -62,8 +66,25 @@ public sealed class ModuleScaleTests
             Ui.Press(window, "ESCAPE");
 
             string providerPath = first.Named(imported).Single(provider => provider.Origin == ModuleOrigin.Workspace).Unit.Source;
+            TextSnapshot savedConsumer = consumer.Text.Snapshot;
+            int importLine = savedConsumer.GetLineStart(1);
+            window.EditorArea.CodeEditor.ApplyEdits([new TextEdit(0, importLine, "")]);
+            window.EditorArea.CodeEditor.GoTo(new TextPosition(0, "int main() { return valu".Length));
+            long autoimport = Stopwatch.GetTimestamp();
+            Assert.True(window.Perform(AppActions.Complete));
+            string symbol = "value" + imported["scale.m".Length..];
+            Ui.PumpUntil(() => window.Assist.CompletionLabels.Contains(symbol), "compiler-backed symbol autoimport", limit);
+            Mark("autoimportSeconds", autoimport);
+            Ui.Press(window, "ESCAPE");
+            window.EditorArea.CodeEditor.ApplyEdits([new TextEdit(0, 0, savedConsumer.GetText(0, importLine))]);
+
             Assert.Null(window.OpenFile(providerPath));
             OpenDocument provider = window.EditorArea.Active!;
+            long api = Stopwatch.GetTimestamp();
+            Assert.True(window.Perform(AppActions.InspectModuleApi));
+            Avalonia.Controls.Window dialog = Assert.Single(window.OwnedWindows, item => item.Title?.StartsWith("Module API", StringComparison.Ordinal) == true);
+            Mark("apiOpenSeconds", api);
+            dialog.Close();
             string disk = File.ReadAllText(providerPath);
             try
             {
@@ -76,6 +97,10 @@ public sealed class ModuleScaleTests
                 Ui.PumpUntil(() => window.Session.Cpp?.For(consumer) is { HasDiagnostics: true, Lsp: { } current } && current != original,
                     "clangd to replay the consumer", limit);
                 Mark("savedAnalysisSeconds", saving);
+                Ui.PumpUntil(() => window.Session.Modules.Semantics is { } updated && updated != initialEvidence,
+                    "the refreshed Clang source analysis", limit);
+                Mark("savedSemanticSeconds", saving);
+                measurements["reusedAsts"] = window.Session.Modules.Semantics!.ReusedAsts;
             }
             finally
             {

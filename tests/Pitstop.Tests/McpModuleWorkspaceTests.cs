@@ -5,6 +5,7 @@ using Avalonia.Headless.XUnit;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using Pitstop.App;
+using Pitstop.App.Explorer;
 using Pitstop.App.Mcp;
 using Pitstop.Core;
 using Pitstop.Tests.Debugging.Helpers;
@@ -115,6 +116,11 @@ public sealed class McpModuleWorkspaceTests : McpRig
             Assert.Equal("Ambiguous", resolutions["shared"]);
             Assert.Equal("Unresolved", resolutions["absent"]);
             Assert.True(window.Session.Modules.Snapshot.Dependencies.All(edge => edge.Provider is null));
+            window.ShowModules();
+            ExplorerTree tree = window.ExplorerView.Tree;
+            ExplorerNode unresolved = Assert.Single(tree.Rows, row => row.Name == "Unresolved or missing");
+            tree.Expand(unresolved);
+            ModuleSemanticIntegrationTests.Capture(window, "ambiguous-providers-injected-evaluation");
         }
         finally
         {

@@ -68,6 +68,11 @@ public sealed class CppLanguageTests
         Assert.Equal(LanguageIds.Cpp, context.HeaderLanguage(header, LanguageIds.C));
         Assert.Equal(raw, File.ReadAllText(file));
         Assert.NotEqual(file, context.Database);
+        Assert.Equal(new[] { "alpha", "zeta" }, context.AnalysisContextsFor(source).Select(choice => choice.Target).Order(StringComparer.Ordinal));
+        CppCompilation alternate = await CppCompilation.ReadAsync(snapshot, new Dictionary<string, string>(PathNames.Comparer) { [source] = "zeta" },
+            TestContext.Current.CancellationToken);
+        Assert.Equal("zeta", Assert.Single(alternate.CommandsFor(source)).Target);
+        Assert.Equal(raw, File.ReadAllText(file));
     }
 
     [AvaloniaFact]

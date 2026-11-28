@@ -14,7 +14,7 @@ end
 
 target("evidence")
     set_kind("static")
-    add_files("evidence.cppm", "surface.cppm", {public = true})
+    add_files("evidence.cppm", "surface.cppm", "standalone.cppm", {public = true})
     add_files("internal.cppm", "read.cpp", "total.cpp")
     add_defines("PITSTOP_EXTRA=1")
 
