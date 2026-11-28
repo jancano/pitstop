@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Media;
+using Pitstop.App.Workspace;
 using Pitstop.Core;
 using Pitstop.Host;
 using Pitstop.Vcs;
@@ -1155,13 +1156,14 @@ public sealed class ExplorerNode : Observable, ITreeRow
     /// <summary>Why Rename, Delete, Cut and a drag leave the row where it is: a folder the SDK reads by its name, or a file
     /// or folder of a NuGet package, every project's copy; null for every other row.</summary>
     public string? Kept => SdkFolder is { } read ? Refusals.ReadBySdk(read, Name)
-        : Kind is NodeKind.File or NodeKind.Folder && Path is { } path && Packages.PackageFolders.PackageOf(path) is { } package
+        : Kind is NodeKind.File or NodeKind.Folder && Path is { } path &&
+            (ReadOnlyFiles.PackageOf(path) ?? (Kind == NodeKind.Folder ? Packages.NativePackageFiles.PackageBelow(path) : null)) is { } package
             ? Refusals.OfPackage(Name, package, Kind == NodeKind.Folder)
         : null;
 
     /// <summary>Why nothing is pasted, dropped or made new in a folder on disk: a NuGet package's, every project's copy;
     /// null where it may be.</summary>
-    public static string? KeptOut(string folder) => Packages.PackageFolders.PackageIn(folder) is { } package
+    public static string? KeptOut(string folder) => (Packages.NativePackageFiles.PackageOf(folder) ?? Packages.PackageFolders.PackageIn(folder)) is { } package
         ? Refusals.OfPackage(System.IO.Path.GetFileName(folder), package, folder: true)
         : null;
 

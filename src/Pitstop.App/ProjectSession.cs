@@ -296,6 +296,13 @@ public sealed class ProjectSession : IAsyncDisposable
                 if (!session.IsEnded && configured != native.Snapshot)
                 {
                     configured = native.Snapshot;
+                    if (configured is { } snapshot && NativePackageFiles.Learn(snapshot))
+                    {
+                        foreach (OpenDocument document in setup.Editors.Documents)
+                        {
+                            document.FollowPackageFolders();
+                        }
+                    }
                     session.Configurations.Configure(session.Projects);
                 }
             };

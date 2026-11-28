@@ -24,12 +24,15 @@ internal static partial class ModuleEditor
         bool reexport = input.Groups["export"].Success;
         HashSet<ModuleIdentity> imported = [.. snapshot.Dependencies.Where(edge => edge.Consumer.Context.Target == target)
             .Select(edge => edge.Provider).OfType<ModuleProvider>().Select(provider => provider.Identity)];
+        HashSet<string> installed = snapshot.Workspace.InstalledPackages.Where(package => package.Target == target)
+            .Select(package => package.Directory).ToHashSet(PathNames.Comparer);
         List<CompletionItem> items = [];
         foreach (IGrouping<string, ModuleProvider> group in snapshot.Providers.Where(provider => relative
             ? owner is not null && provider.PrimaryName == owner && provider.Unit.Context.Target == target
                 && (provider.Kind == ModuleUnitKind.InterfacePartition || !reexport && provider.Kind == ModuleUnitKind.InternalPartition)
                 && !PathNames.Same(provider.Unit.Source, path)
-            : provider.Kind == ModuleUnitKind.PrimaryInterface && (provider.Unit.Context.Target == target || imported.Contains(provider.Identity)))
+            : provider.Kind == ModuleUnitKind.PrimaryInterface && (provider.Unit.Context.Target == target || imported.Contains(provider.Identity)
+                || (provider.Package is { } package && installed.Contains(package.Directory))))
             .GroupBy(provider => provider.Name, StringComparer.Ordinal))
         {
             if (group.Take(2).Count() != 1)

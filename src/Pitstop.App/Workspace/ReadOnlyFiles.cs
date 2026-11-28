@@ -12,16 +12,19 @@ public static class ReadOnlyFiles
 {
     /// <summary>Whether a file (a canonical path) is read-only by where it lies.</summary>
     public static bool Holds(string path) => OpenDocument.Decompiled(path) || Product.Carries(path) || Updates.ReleaseNotes.VersionOf(path) is not null
-        || MSBuild.MSBuildFiles.IsInstalled(path) || Packages.PackageFolders.Holds(path) || Containers.ContainerFilesPane.IsCopy(path)
+        || MSBuild.MSBuildFiles.IsInstalled(path) || Packages.PackageFolders.Holds(path) || Packages.NativePackageFiles.PackageOf(path) is not null
+        || Containers.ContainerFilesPane.IsCopy(path)
         || Endpoints.RequestLog.IsCommandCopy(path) || CSharp.GeneratedCode.IsCopy(path) || Web.RemoteStylesheets.IsCopy(path);
 
     /// <summary>Why a file (a canonical path) read-only by where it lies is left as it was, said after its name where a list
     /// of such files names each ("Kit.cs (…)"): a package's naming the package; null for one that may be written.</summary>
-    public static string? Why(string path) => Packages.PackageFolders.PackageOf(path) is { } package ? Refusals.PackagesOwn(package)
+    public static string? Why(string path) => PackageOf(path) is { } package ? Refusals.PackagesOwn(package)
         : Holds(path) ? FileSearch.ReadOnlyWhy : null;
 
     /// <summary>A change of a file (a canonical path) read-only by where it lies refused, the file called <paramref name="name"/>:
     /// a package's naming the package (<see cref="Refusals.OfPackage"/>); null for one that may be written.</summary>
-    public static string? Refused(string path, string name) => Packages.PackageFolders.PackageOf(path) is { } package ? Refusals.OfPackage(name, package)
+    public static string? Refused(string path, string name) => PackageOf(path) is { } package ? Refusals.OfPackage(name, package)
         : Holds(path) ? Refusals.ReadOnly(name) : null;
+
+    internal static string? PackageOf(string path) => Packages.NativePackageFiles.PackageOf(path) ?? Packages.PackageFolders.PackageOf(path);
 }

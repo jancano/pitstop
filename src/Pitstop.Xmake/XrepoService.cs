@@ -31,11 +31,19 @@ public sealed class XrepoService
         import("core.base.json")
         import("core.project.config")
         import("core.package.package")
+        import("core.base.semver")
 
         function main(name, directory, plat, arch)
             config.load()
             local recipe = package.load_from_repository(name, directory, {plat = plat, arch = arch})
-            print(json.encode({versions = json.mark_as_array(recipe:versions()), homepage = recipe:get("homepage")}))
+            local versions = recipe:versions()
+            local latest
+            for _, version in ipairs(versions) do
+                if semver.is_valid(version) and (not latest or semver.compare(version, latest) > 0) then
+                    latest = version
+                end
+            end
+            print(json.encode({versions = json.mark_as_array(versions), homepage = recipe:get("homepage"), latest = latest}))
         end
         """;
 
@@ -171,6 +179,91 @@ public sealed class XrepoService
         HashSet<string> direct = workspace.DeclaredPackages.Select(declaration => declaration.Name).ToHashSet(StringComparer.Ordinal);
         return new NativePackageGraph([.. graph.Roots], [.. graph.Packages.Select(node =>
             new NativePackageGraphNode(node.Name, node.Version, [.. node.Dependencies]) { IsDirect = direct.Contains(node.Name) })]);
+    }
+
+    public async Task<ImmutableArray<NativePackageUpdate>> InspectUpdatesAsync(XmakeWorkspace workspace,
+        NativeCatalogPackage? selectedRecipe, CancellationToken cancel)
+    {
+        if (workspace.DeclaredPackages.IsDefaultOrEmpty)
+        {
+            return [];
+        }
+        Details[] current = XmakeJson.ReadCommand<Details[]>(await ProjectAsync(workspace,
+            ["require", "--info", "--format=json"], "reading current package resolutions", cancel).ConfigureAwait(false));
+        Details[] candidates = XmakeJson.ReadCommand<Details[]>(await ProjectAsync(workspace,
+            ["require", "--info", "--format=json", "--upgrade"], "checking Xmake upgrade candidates", cancel).ConfigureAwait(false));
+
+        Recipe? recipe = selectedRecipe is null ? null : await ReadRecipeAsync(workspace, selectedRecipe, cancel).ConfigureAwait(false);
+        List<NativePackageUpdate> updates = [];
+        foreach (NativePackageDeclaration declaration in workspace.DeclaredPackages.Distinct())
+        {
+            cancel.ThrowIfCancellationRequested();
+            string requirement = declaration.Repository is { } repository ? $"{repository}@{declaration.Name}" : declaration.Name;
+            if (declaration.Constraint is { } constraint)
+            {
+                requirement += " " + constraint;
+            }
+            Details? before = Find(current, requirement);
+            Details? after = Find(candidates, requirement);
+            NativePackageInstallation[] bindings = [.. workspace.InstalledPackages.Where(item =>
+                item.Name == declaration.Name && (item.Requirement == requirement ||
+                    item.Requirement is null && workspace.DeclaredPackages.Count(entry => entry.Name == declaration.Name) == 1))];
+            string? installed = OneVersion(bindings.Select(item => item.Version));
+            string? locked = workspace.PackageLockEnabled ? OneVersion(workspace.PackageLocks
+                .Where(item => item.Key.StartsWith(requirement + "#", StringComparison.Ordinal)).Select(item => item.Version)) : null;
+            string? available = selectedRecipe is not null && selectedRecipe.Name == declaration.Name &&
+                selectedRecipe.Source.Name == before?.Repository?.Name ? recipe?.LatestVersion : null;
+            string? baseline = installed ?? locked;
+            NativePackageUpdateStatus status = Classify(before, after, baseline, available);
+            updates.Add(new(declaration, installed, locked, after?.Version, available, after?.Repository?.Name, status,
+                [.. bindings.Select(item => item.Target).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)]));
+        }
+        return [.. updates];
+
+        static Details? Find(Details[] entries, string requirement) =>
+            entries.Where(entry => entry.Requirement == requirement).Take(2).ToArray() is [Details found] ? found : null;
+
+        static string? OneVersion(IEnumerable<string?> versions) =>
+            versions.OfType<string>().Distinct(StringComparer.Ordinal).Take(2).ToArray() is [string version] ? version : null;
+    }
+
+    private static NativePackageUpdateStatus Classify(Details? before, Details? after, string? baseline, string? available)
+    {
+        if (before?.Requires is not { } saved || after?.Requires is not { } candidate || baseline is null || after.Version is null)
+        {
+            return NativePackageUpdateStatus.Unknown;
+        }
+        if (before.Repository?.Name != after.Repository?.Name || before.Repository?.Branch != after.Repository?.Branch ||
+            before.Repository?.Url != after.Repository?.Url)
+        {
+            return NativePackageUpdateStatus.RepositoryChanged;
+        }
+        if (saved.Platform != candidate.Platform || saved.Architecture != candidate.Architecture ||
+            !SameConfiguration(saved.Configuration, candidate.Configuration))
+        {
+            return NativePackageUpdateStatus.ConfigurationChanged;
+        }
+        if (baseline == after.Version)
+        {
+            return Newer(available, baseline) ? NativePackageUpdateStatus.ConstraintChangeNeeded : NativePackageUpdateStatus.CurrentResolution;
+        }
+        if (after.Platforms?.Any(platform => platform == "all" || platform == candidate.Platform ||
+            platform == $"{candidate.Platform}|{candidate.Architecture}") != true)
+        {
+            return NativePackageUpdateStatus.Unknown;
+        }
+        return Newer(after.Version, baseline) ? NativePackageUpdateStatus.ResolverCandidate : NativePackageUpdateStatus.Unknown;
+
+        static bool SameConfiguration(ImmutableDictionary<string, JsonElement>? left, ImmutableDictionary<string, JsonElement>? right)
+        {
+            left ??= ImmutableDictionary<string, JsonElement>.Empty;
+            right ??= ImmutableDictionary<string, JsonElement>.Empty;
+            return left.Count == right.Count && left.All(entry => right.TryGetValue(entry.Key, out JsonElement value) &&
+                JsonElement.DeepEquals(entry.Value, value));
+        }
+
+        static bool Newer(string? first, string second) =>
+            Version.TryParse(first?.TrimStart('v'), out Version? a) && Version.TryParse(second.TrimStart('v'), out Version? b) && a > b;
     }
 
     public async Task<ImmutableArray<NativeCachedPackageVariant>> ReadCacheAsync(XmakeWorkspace workspace, NativeCatalogPackage package,
@@ -368,9 +461,11 @@ public sealed class XrepoService
         [property: JsonPropertyName("platforms")] string[]? Platforms, [property: JsonPropertyName("configs")] Option[]? Options,
         [property: JsonPropertyName("builtin_configs")] Option[]? BuiltInOptions);
 
-    private sealed record Repository([property: JsonPropertyName("name")] string Name);
+    private sealed record Repository([property: JsonPropertyName("name")] string Name,
+        [property: JsonPropertyName("branch")] string? Branch, [property: JsonPropertyName("url")] string? Url);
     private sealed record Recipe([property: JsonPropertyName("versions")] string[]? Versions,
-        [property: JsonPropertyName("homepage")] string? Homepage);
+        [property: JsonPropertyName("homepage")] string? Homepage,
+        [property: JsonPropertyName("latest")] string? LatestVersion);
 
     private sealed record Requires([property: JsonPropertyName("plat")] string? Platform,
         [property: JsonPropertyName("arch")] string? Architecture,

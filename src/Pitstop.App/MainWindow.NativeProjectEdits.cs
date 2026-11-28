@@ -69,7 +69,11 @@ public partial class MainWindow
     {
         if (session.Xmake is { WhyNotOperate: null } native)
         {
-            NativePackageDialog dialog = new(native, HasUnsavedScriptChanges);
+            NativePackageDialog dialog = new(native, HasUnsavedScriptChanges)
+            {
+                CatalogStateFolder = StateFolder,
+                OpenInstalledFile = path => OpenFile(path),
+            };
             IdeErrors.Observe(dialog.ShowDialog(this));
         }
     }

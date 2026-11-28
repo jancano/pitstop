@@ -71,9 +71,13 @@ internal sealed partial class CSharpAssist(AssistContext context, PopupPlacement
             if (lsp.Supports("completionProvider"))
             {
                 string? path = context.Editors.Active?.Path;
-                await completion.ServerListAsync(lsp, trigger, incomplete, null, (text, caret, cancel) =>
-                    Task.FromResult(path is null || cancel.IsCancellationRequested ? null : ModuleEditor.Complete(context.Modules?.Invoke()?.Snapshot,
-                        path, context.Cpp?.Invoke()?.TargetFor(path), text, caret)));
+                CodeCompletion.OwnItems? modules = path is null ? null : ModuleEditor.Complete(context.Modules?.Invoke()?.Snapshot,
+                    path, context.Cpp?.Invoke()?.TargetFor(path), lsp.Text.Snapshot, context.Caret);
+                if (modules is { } verified)
+                {
+                    completion.ShowOwn(lsp, verified);
+                }
+                await completion.ServerListAsync(lsp, trigger, incomplete, null, (_, _, _) => Task.FromResult(modules));
             }
             return true;
         }

@@ -478,6 +478,13 @@ internal sealed partial class CodeCompletion
     /// <summary>A label as its name alone: <c>get_tree()</c>, <c>emit(…)</c> as get_tree, emit.</summary>
     private static string NameOf(string label) => label.EndsWith(')') && label.IndexOf('(', StringComparison.Ordinal) is > 0 and int open ? label[..open] : label;
 
+    internal void ShowOwn(LspDocument lsp, OwnItems items)
+    {
+        Asking();
+        Made(lsp, list: null, [[]], items, web: null, Editor.Document.Snapshot, Editor.Selections.Primary.Caret,
+            incomplete: false, before: null);
+    }
+
     /// <summary>The language server's list at the caret: a language's own items first (<paramref name="own"/>), unless
     /// <paramref name="first"/> lists its own alone; then the server's, the live templates that may go here (not in a web
     /// file) and the postfix templates.</summary>
