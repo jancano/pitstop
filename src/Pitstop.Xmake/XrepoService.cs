@@ -109,8 +109,12 @@ public sealed class XrepoService
         string request = Requirement(package, constraint);
         string output = await ProjectAsync(workspace, ["require", "--info", "--format=json", request], "reading package details", cancel)
             .ConfigureAwait(false);
-        Details info = XmakeJson.ReadCommand<Details[]>(output).SingleOrDefault()
-            ?? throw new XmakeException("Xmake did not report metadata for the selected package.");
+        Details[] matches = XmakeJson.ReadCommand<Details[]>(output)
+            .Where(entry => entry.Requirement == request).Take(2).ToArray();
+        if (matches is not [Details info])
+        {
+            throw new XmakeException("Xmake did not report a unique metadata match for the selected package requirement.");
+        }
         Recipe? recipe = await ReadRecipeAsync(workspace, package, cancel).ConfigureAwait(false);
         return new NativePackageDetails(request, info.Version, info.Description, info.License, info.Repository?.Name,
             info.Requires?.Platform, info.Requires?.Architecture, info.InstallationDirectory,
@@ -152,7 +156,7 @@ public sealed class XrepoService
             "reading the package dependency graph", cancel).ConfigureAwait(false);
         Graph graph = XmakeJson.ReadCommand<Graph>(output);
         return new NativePackageGraph([.. graph.Roots], [.. graph.Packages.Select(node =>
-            new NativePackageGraphNode(node.Name, node.Version, [.. node.Dependencies]))]);
+            new NativePackageGraphNode(node.Name, node.Version, [.. node.Dependencies]) { IsDirect = node.Name == package.Name })]);
     }
 
     public async Task<NativePackageGraph> ReadProjectGraphAsync(XmakeWorkspace workspace, CancellationToken cancel)
@@ -164,8 +168,9 @@ public sealed class XrepoService
         string output = await ProjectAsync(workspace, ["require", "--depgraph", "--format=json"], "reading project package dependencies", cancel)
             .ConfigureAwait(false);
         Graph graph = XmakeJson.ReadCommand<Graph>(output);
+        HashSet<string> direct = workspace.DeclaredPackages.Select(declaration => declaration.Name).ToHashSet(StringComparer.Ordinal);
         return new NativePackageGraph([.. graph.Roots], [.. graph.Packages.Select(node =>
-            new NativePackageGraphNode(node.Name, node.Version, [.. node.Dependencies]))]);
+            new NativePackageGraphNode(node.Name, node.Version, [.. node.Dependencies]) { IsDirect = direct.Contains(node.Name) })]);
     }
 
     public async Task<ImmutableArray<NativeCachedPackageVariant>> ReadCacheAsync(XmakeWorkspace workspace, NativeCatalogPackage package,
@@ -355,7 +360,8 @@ public sealed class XrepoService
         [property: JsonPropertyName("directory")] string Directory, [property: JsonPropertyName("global")] bool Global,
         [property: JsonPropertyName("branch")] string? Branch, [property: JsonPropertyName("url")] string? Url);
 
-    private sealed record Details([property: JsonPropertyName("version")] string? Version,
+    private sealed record Details([property: JsonPropertyName("require")] string? Requirement,
+        [property: JsonPropertyName("version")] string? Version,
         [property: JsonPropertyName("description")] string? Description, [property: JsonPropertyName("license")] string? License,
         [property: JsonPropertyName("repo")] Repository? Repository, [property: JsonPropertyName("requires")] Requires? Requires,
         [property: JsonPropertyName("installdir")] string? InstallationDirectory, [property: JsonPropertyName("fetchinfo")] JsonElement FetchInfo,

@@ -14,9 +14,9 @@ import time
 
 
 class Client:
-    def __init__(self, executable, folder, state, errors):
+    def __init__(self, executable, folder, state, errors, environment=None):
         self.process = subprocess.Popen([str(executable), '--mcp', str(folder)], cwd=folder,
-                                        env=dict(os.environ, PITSTOP_SETTINGS=str(state)),
+                                        env=dict(os.environ if environment is None else environment, PITSTOP_SETTINGS=str(state)),
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors,
                                         text=True, encoding='utf-8', creationflags=subprocess.CREATE_NO_WINDOW)
         self.messages = Queue()
@@ -51,11 +51,11 @@ class Client:
                     return reply['result']
             raise TimeoutError(method)
 
-    def call(self, name, **arguments):
-        answer = self.send('tools/call', {'name': name, 'arguments': arguments})
+    def call(self, tool, **arguments):
+        answer = self.send('tools/call', {'name': tool, 'arguments': arguments})
         text = '\n'.join(item['text'] for item in answer['content'] if item['type'] == 'text')
         if answer.get('isError'):
-            raise RuntimeError(f'{name}: {text}')
+            raise RuntimeError(f'{tool}: {text}')
         try:
             return json.loads(text)
         except ValueError:

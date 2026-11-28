@@ -27,6 +27,8 @@ Choose **New Project** from the welcome screen or **File → New Project**. Pick
 3. Open **View → Show Modules in Explorer** and **View → Module Dependencies**. Open `greetings.cppm` and invoke completion after `export import :` to see its interface partition.
 4. With Xmake in Debug mode, set a breakpoint in `greetings-implementation.cpp` and press **F5** on the Visual Studio keymap. Inspect the stopped frame in **Debug**. [Hello Modules debugging tutorial](docs/architecture/native-debugging.md#debug-hello-modules)
 
+To add a native dependency, open a trusted Xmake project and choose **Tools → Manage Xrepo Packages**. Refresh the catalog, select a package, read its details, and choose the consuming targets. Review the proposed `xmake.lua` changes before applying them and restoring the package. [Xrepo package tutorial](docs/architecture/xrepo-package-management.md#package-manager)
+
 ## What Pitstop supports
 
 - Xmake targets, source membership, dependencies, and active build configuration in the Explorer.
@@ -34,6 +36,8 @@ Choose **New Project** from the welcome screen or **File → New Project**. Pick
 - A Module Explorer and dependency graph built from compiler evidence. Follow providers, navigate partitions, inspect direct consumers and potential transitive impact, and create module source files with an editable Xmake membership suggestion when needed.
 - Native build, rebuild, clean, cancellation, and run with compiler diagnostics, executable arguments, environment, working directory, console input and output, stop, and rerun.
 - Native LLDB debugging on the Windows x64 reference profile with persistent breakpoints, stepping across modules, stack frames, lazy STL inspection, interactive terminal input and local attach and detach. [Debugger capabilities](docs/architecture/native-debugging.md)
+- Memory, registers, disassembly, loaded images, and instruction and data breakpoints in native debugging sessions on the reference profile. [Advanced debugger guide](docs/architecture/advanced-native-debugging.md)
+- A target-aware Xrepo Package Manager with recipe options, reviewed project edits, installed bindings, repository management, and Xmake lockfile inspection. [Package management](docs/architecture/xrepo-package-management.md)
 - An HTTP client for workspace request files. Use **Tools → Endpoints** to send requests from `.http` or `.rest` files and inspect responses. **Generate Requests from OpenAPI** adds requests from an open OpenAPI JSON document so you can review and send them from the editor.
 - Optional Discord Rich Presence. Set `PITSTOP_DISCORD_APPLICATION_ID` to a Discord application's numeric ID and choose in **Settings → Discord** whether to include workspace or file names. [Application and asset setup](docs/architecture/codebase-consolidation.md#discord-rich-presence).
 - Read-only module intelligence for MCP clients. Enable MCP in Pitstop and configure a client to run `Pitstop.exe --mcp-attach`. The `module_workspace` tool queries the current trusted snapshot and accepts optional module name, target and result limit filters.
@@ -43,7 +47,7 @@ The editor, Git, terminal and shared debugger infrastructure come from Passenger
 
 ## Known limitations and roadmap
 
-The Xrepo package installation UI and advanced debugger views are future work. The alpha validates the reference Windows x64 profile. Other Windows toolchains and Linux and macOS native workflows remain unverified. Native debugging supports evaluated default Xmake run behavior. Targets with custom run hooks require a different strategy. Unsaved edits remain in the editor, but propagation of unsaved changes between C++ modules is unverified. The module index reports missing and ambiguous dependencies, and P1689 leaves some implementation-unit relationships and re-exports unknown. The graph's potential impact shows dependency reachability. Xmake controls which units actually rebuild. [Debugger roadmap](docs/architecture/native-debugging.md#phase-95-follow-up)
+The alpha validates the reference Windows x64 profile. Other Windows toolchains and Linux and macOS native workflows remain unverified. Native debugging supports evaluated default Xmake run behavior. Targets with custom run hooks require a different strategy. Propagation of unsaved changes between C++ modules is unverified. The module index reports missing and ambiguous dependencies, and P1689 leaves some implementation-unit relationships and re-exports unknown. The graph's potential impact shows dependency reachability. Xmake controls which units actually rebuild. Included or hand-written package bindings need direct Lua edits. [Debugger limitations](docs/architecture/advanced-native-debugging.md) · [Package manager limitations](docs/architecture/xrepo-package-management.md#mcp-and-remaining-scope)
 
 Report problems with the Pitstop version, toolchain versions, and a small reproducer in [GitHub Issues](https://github.com/jancano/pitstop/issues).
 

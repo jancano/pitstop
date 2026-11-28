@@ -51,6 +51,10 @@ internal sealed class NativePackageDialog : IdeWindow
     private readonly List<(NativePackageOption Option, Func<JsonElement> Read)> values = [];
     private readonly TextBlock sourceSummary = new() { TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock installedSummary = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly ComboBox installedTarget = new FormDropDown { SelectedIndex = 0 };
+    private readonly ListBox installed = new() { Classes = { StyleClasses.Tree }, MaxHeight = 180,
+        [AutomationProperties.NameProperty] = "Installed package bindings" };
+    private readonly TextBlock installationPath = new() { TextWrapping = TextWrapping.Wrap };
     private readonly TextBox sourceName = new();
     private readonly TextBox sourceLocation = new();
     private readonly TextBox sourceBranch = new();
@@ -62,6 +66,7 @@ internal sealed class NativePackageDialog : IdeWindow
     private readonly Button enableLock;
     private readonly TextBlock lockSummary = new() { TextWrapping = TextWrapping.Wrap };
     private readonly Button readProjectGraph;
+    private readonly Button openInstallation;
     private readonly TextBlock graphSummary = new() { TextWrapping = TextWrapping.Wrap };
     private (string Name, string? Location, string? Branch)? sourceChange;
     private ImmutableArray<NativeCatalogPackage> packages = [];
@@ -83,6 +88,26 @@ internal sealed class NativePackageDialog : IdeWindow
         updateSources = Button("Update Repositories", () => RefreshAsync(update: true));
         inspect = Button("Read Package Details", InspectAsync);
         cache = Button("Inspect Cache Variants", InspectCacheAsync);
+        openInstallation = Button($"Show in {FileManager.Name}", () =>
+        {
+            if (installed.SelectedItem is NativePackageInstallation item && Directory.Exists(item.Directory))
+            {
+                FileManager.Show(this, item.Directory);
+            }
+            return Task.CompletedTask;
+        });
+        ReusedRows.Use(installed, () =>
+        {
+            TextBlock item = new() { TextTrimming = TextTrimming.CharacterEllipsis };
+            return item.Showing<NativePackageInstallation>(binding => item.Text =
+                $"{binding.Name} {binding.Version ?? "version unavailable"} · {binding.Target}");
+        });
+        installedTarget.SelectionChanged += (_, _) => RenderInstalled();
+        installed.SelectionChanged += (_, _) =>
+        {
+            installationPath.Text = (installed.SelectedItem as NativePackageInstallation)?.Directory;
+            UpdateActions();
+        };
         planButton = Button("Preview Add", () => { Preview(removing: false); return Task.CompletedTask; });
         remove = Button("Preview Remove Bindings", () => { Preview(removing: true); return Task.CompletedTask; });
         changeConstraint = Button("Preview Change Constraint", PreviewConstraintAsync);
@@ -158,7 +183,18 @@ internal sealed class NativePackageDialog : IdeWindow
                 new ToolFlow { Children = { addProjectSource, removeProjectSource } },
             } },
         });
-        details.Children.Add(new Expander { Header = "Installed for this project", Content = installedSummary });
+        details.Children.Add(new Expander
+        {
+            Header = "Installed for this project",
+            Content = new StackPanel { Spacing = FormRows.Between, Children =
+            {
+                FormRows.Of("Target filter", installedTarget),
+                installedSummary,
+                installed,
+                installationPath,
+                openInstallation,
+            } },
+        });
         details.Children.Add(new Expander
         {
             Header = "Dependency graph",
@@ -207,11 +243,11 @@ internal sealed class NativePackageDialog : IdeWindow
         {
             graphSummary.Text = "";
         }
-        installedSummary.Text = session.Snapshot is { InstalledPackages.Count: > 0 } workspace
-            ? string.Join("\n", workspace.InstalledPackages.Select(package =>
-                $"{package.Name} {package.Version ?? "version unavailable"} · {package.Target}" +
-                (package.Modules.IsDefaultOrEmpty ? "" : $" · {string.Join(", ", package.Modules.Select(module => module.Name))}")))
-            : "Xmake reported no installed package bindings for the active configuration.";
+        string? previousTarget = installedTarget.SelectedIndex > 0 ? installedTarget.SelectedItem as string : null;
+        string[] installedTargets = ["All targets", .. session.Snapshot?.Targets.Select(target => target.Name) ?? []];
+        installedTarget.ItemsSource = installedTargets;
+        installedTarget.SelectedIndex = previousTarget is null ? 0 : Math.Max(0, Array.IndexOf(installedTargets, previousTarget));
+        RenderInstalled();
         lockSummary.Text = session.Snapshot is { } snapshot
             ? $"{(snapshot.PackageLockEnabled ? "Package locking enabled" : "Package locking disabled")} · " +
                 $"{snapshot.Configuration.Platform} / {snapshot.Configuration.Architecture}\n" +
@@ -221,6 +257,32 @@ internal sealed class NativePackageDialog : IdeWindow
                         (package.Revision is { } revision ? $" · {revision}" : ""))))
             : "Wait for Xmake to evaluate the active project.";
         UpdateActions();
+    }
+
+    private void RenderInstalled()
+    {
+        XmakeWorkspace? workspace = session.Snapshot;
+        if (workspace is null)
+        {
+            installed.ItemsSource = null;
+            installedSummary.Text = "Wait for the active Xmake configuration.";
+            return;
+        }
+        string? target = installedTarget.SelectedIndex > 0 ? installedTarget.SelectedItem as string : null;
+        NativePackageInstallation[] bindings = [.. workspace.InstalledPackages.Where(package => target is null || package.Target == target)
+            .OrderBy(package => package.Name, StringComparer.Ordinal).ThenBy(package => package.Target, StringComparer.Ordinal)];
+        installed.ItemsSource = bindings;
+        installedSummary.Text = $"{workspace.Configuration.Mode} · {workspace.Configuration.Platform} / {workspace.Configuration.Architecture}\n" +
+            $"{bindings.Length} installed target bindings · {workspace.DeclaredPackages.Length} project declarations";
+        if (target is not null && workspace.Targets.FirstOrDefault(item => item.Name == target) is { } consumer)
+        {
+            string[] unavailable = consumer.Packages.Where(package => !bindings.Any(binding => binding.Name == package.Name))
+                .Select(package => package.Name).ToArray();
+            if (unavailable.Length > 0)
+            {
+                installedSummary.Text += $"\nInstallation files unavailable for {string.Join(", ", unavailable)}.";
+            }
+        }
     }
 
     private void UpdateActions()
@@ -236,6 +298,7 @@ internal sealed class NativePackageDialog : IdeWindow
         addSource.IsEnabled = removeSource.IsEnabled = ready;
         addProjectSource.IsEnabled = removeProjectSource.IsEnabled = ready;
         readProjectGraph.IsEnabled = ready;
+        openInstallation.IsEnabled = ready && installed.SelectedItem is NativePackageInstallation;
         enableLock.IsEnabled = ready && session.Snapshot is { PackageLockEnabled: false };
         applySource.IsEnabled = ready && sourceChange is not null;
         cancel.IsEnabled = pending is not null;
@@ -422,7 +485,7 @@ internal sealed class NativePackageDialog : IdeWindow
     });
 
     private static string FormatGraph(NativePackageGraph graph) => string.Join("\n", graph.Packages.Select(node =>
-        $"{node.Name} {node.Version} · {(graph.Roots.Contains(node.Name) ? "Direct" : "Transitive")}" +
+        $"{node.Name} {node.Version} · {(node.IsDirect ? "Direct" : "Transitive")}" +
         (node.Dependencies.IsDefaultOrEmpty ? "" : $" → {string.Join(", ", node.Dependencies)}")));
 
     private Task InspectCacheAsync()
@@ -590,13 +653,26 @@ internal sealed class NativePackageDialog : IdeWindow
         }
     }
 
-    private Progress<string> ProgressFor(CancellationToken token) => new(stage =>
+    private Progress<string> ProgressFor(CancellationToken token)
     {
-        if (!closed && !token.IsCancellationRequested && pending?.Token == token)
+        output.Text = "";
+        output.IsVisible = false;
+        Queue<string> messages = new();
+        return new Progress<string>(stage =>
         {
-            status.Text = stage;
-        }
-    });
+            if (!closed && !token.IsCancellationRequested && pending?.Token == token)
+            {
+                if (messages.Count == 100)
+                {
+                    messages.Dequeue();
+                }
+                messages.Enqueue(stage);
+                status.Text = stage;
+                output.Text = string.Join(Environment.NewLine, messages);
+                output.IsVisible = true;
+            }
+        });
+    }
 
     private async Task WithWorkspaceAsync(Func<XmakeWorkspaceSession.Operation, CancellationToken, Task> work)
     {

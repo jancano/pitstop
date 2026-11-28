@@ -23,7 +23,10 @@ public sealed record NativePackageDetails(string Requested, string? ResolvedVers
 
 public sealed record NativePackageGraph(ImmutableArray<string> Roots, ImmutableArray<NativePackageGraphNode> Packages);
 
-public sealed record NativePackageGraphNode(string Name, string? Version, ImmutableArray<string> Dependencies);
+public sealed record NativePackageGraphNode(string Name, string? Version, ImmutableArray<string> Dependencies)
+{
+    public bool IsDirect { get; init; }
+}
 
 public sealed record NativePackageModuleSource(string Name, string Path);
 

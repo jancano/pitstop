@@ -4,6 +4,8 @@
 
 Xmake owns its `.objs` and `.gens` output conventions and its authoritative export. Clangd reads the source-oriented database and selects one target for a shared source. Module scanning reads both databases and preserves provider and configuration identity in its compilation contexts. The exported Xmake target models still carry package, script and toolchain details. Xmake workspace discovery, evaluation, edit previews and build and run currently remain in the existing Xmake integration.
 
+The workspace also exposes installed package bindings. A binding includes its evaluated target and installation directory, and it can include reported package module sources. The module scanner joins that evidence with compiler providers for the same target. Xmake-specific catalog queries, dependency resolution and reviewed Lua edits stay in the Xmake provider. [Native package management](xrepo-package-management.md)
+
 ## Verification
 
 Locked restore and the complete solution build passed with zero warnings and errors. The focused module suite recorded five passes and skipped its opt-in scale benchmark. A synthetic provider resolved target ownership from its own output layout. Four focused headless checks passed, covering deterministic command selection, module navigation and saved-interface refresh with clangd, and real module scanning across Xmake configurations. These are focused checks for this boundary change.
