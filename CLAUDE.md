@@ -12,6 +12,8 @@ The solution is `Pitstop.slnx`. Migrate inherited project and namespace names in
 
 The advanced module index ties active Clang directives and AST evidence to the dependency snapshot. The desktop and MCP share that generation. Module edits use the existing workspace history and check source versions before applying a plan. [Advanced module intelligence](docs/architecture/advanced-module-intelligence.md)
 
+C++ Performance Insights replays bounded Clang analysis with the authoritative compilation row and optional private source overlay. The editor, explorer and MCP share the workspace's current findings. [Performance Insights](docs/architecture/cpp-performance-insights.md)
+
 Windows packaging publishes with `PitstopManagedPayload=false` and checks that the dedicated managed tool payloads are absent. Source builds keep the managed regression profile. Its discovery tasks must already be complete in a native session when their work was never scheduled.
 
 Native debugging uses the provider's evaluated launch plan and the same Xmake operation gate as Build and Run. `Pitstop.NativeDebug` owns the LLDB DAP session and launched process family. `DebugController` and `DebugSession` adapt that session into the existing editor and debugger tool windows. The desktop and MCP share one native session and breakpoint store. Automatic native watches and hover read the current frame's reported values. Explicit evaluation and execution go through the native control boundary.

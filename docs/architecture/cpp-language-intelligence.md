@@ -51,3 +51,5 @@ Native tests report why they skip if the reference installation is missing. They
 The captured frames show the actual completion popup, the caret in the exported partition, and the clangd error in both the editor and Problems.
 
 Phase 11 adds an analysis target selector for shared translation units and navigation backed by verified implementation evidence. Validation outside the reference Windows profile remains open. [Advanced module intelligence](advanced-module-intelligence.md)
+
+C++ Performance Insights follows the selected target for static Clang findings. Its marks and optional hints are separate from clangd diagnostics and keep the current editor version. [C++ Performance Insights](cpp-performance-insights.md)

@@ -1,5 +1,7 @@
 # C++ toolchain for Hello Modules
 
+C++ Performance Insights uses the verified LLVM-MinGW 23.1.6 Windows x64 compiler and its libc++ headers through the active Xmake compilation context. [Performance Insights and toolchain limits](cpp-performance-insights.md)
+
 Phase 1 validates native tools in standalone fixtures on Windows x64. The probe in `tools/Pitstop.CppProbe` reuses the existing process and LSP libraries. The IDE does not load the fixtures.
 
 ## First alpha

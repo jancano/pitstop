@@ -37,6 +37,8 @@ Open a trusted Xmake workspace, choose **View → Show Modules in Explorer** and
 
 **Find Module Re-exporters** opens the module graph with **Re-exports only** enabled. The regular graph shows compilation dependencies, direct consumers and potential transitive impact. Potential impact is compilation reachability.
 
+**Inspect Performance** opens the named module's source scope in Performance Insights. Confirmed ownership from the current module snapshot attributes findings to their interface, partition, implementation unit or installed package. [C++ Performance Insights](cpp-performance-insights.md)
+
 ### Autoimport a symbol
 
 Use completion for a symbol from a module tied to the active target or its installed package bindings. A verified suggestion shows the proposed import. Accepting it applies the symbol and import as one editor edit. Placement uses the supported preamble and existing import block. Ambiguous conditional placement is refused. Existing imports through re-exports count when checking visibility. clangd still supplies ordinary completion and header insertion.
