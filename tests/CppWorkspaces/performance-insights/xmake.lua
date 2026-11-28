@@ -10,7 +10,7 @@ target("performance-modules")
 target("performance-app")
     set_kind("binary")
     add_deps("performance-modules")
-    add_files("semantic.cpp", "library.cpp", "consumer.cpp", "shared.cpp")
+    add_files("semantic.cpp", "library.cpp", "consumer.cpp", "shared.cpp", "coroutine.cpp", "std-import.cpp")
     add_defines("INSIGHTS_VALUE=1")
 
 target("other-context")

@@ -85,7 +85,7 @@ def main():
     measure('run', xmake, 'run', 'performance-app')
     measure('compile-database', xmake, 'project', '-k', 'compile_commands', '.')
     database = json.loads((fixture / 'compile_commands.json').read_text(encoding='utf-8'))
-    names = ('semantic.cpp', 'library.cpp', 'partition.cppm', 'implementation.cpp', 'shared.cpp')
+    names = ('semantic.cpp', 'library.cpp', 'partition.cppm', 'implementation.cpp', 'shared.cpp', 'coroutine.cpp', 'std-import.cpp')
     for index, row in enumerate(database):
         source = Path(row['file'])
         if source.name not in names:
@@ -111,6 +111,10 @@ def main():
                     '--', *flags, required=False)
             measure('optimization-remarks', clang, '--no-default-config', '-stdlib=libc++', *flags, '-O2', '-Rpass=.*',
                     '-S', '-emit-llvm', '-o', os.devnull, '--', str(source), required=False)
+        if source.name == 'shared.cpp' and '-DINSIGHTS_VALUE=1' in flags:
+            for level in (0, 2):
+                measure(f'shared-O{level}.ll', clang, '--no-default-config', '-stdlib=libc++', *flags,
+                        f'-O{level}', '-S', '-emit-llvm', '-o', '-', '--', str(source))
     (output / 'timings.json').write_text(json.dumps(timings, indent=2))
 
 

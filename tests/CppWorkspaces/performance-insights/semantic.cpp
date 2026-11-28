@@ -75,3 +75,27 @@ int language_operations() {
     auto captures = [copied_again, &alias, transfer = std::move(copied)] { return copied_again.value + alias.value + transfer.value; };
     return captures() + extended.value + cast_only.value + trivial_copy.value;
 }
+
+struct Forwarded {
+    Forwarded() = default;
+    Forwarded(const Forwarded&) = default;
+    template<class T> Forwarded(T&) {}
+};
+struct alignas(64) OverAligned { int value; };
+
+namespace unrelated {
+Record&& move(Record& record) { return static_cast<Record&&>(record); }
+}
+
+int negative_cases() {
+    Forwarded first;
+    Forwarded by_template(first);
+    (void)by_template;
+    (void)sizeof(new int);
+    Record record;
+    Record&& alias = unrelated::move(record);
+    auto* aligned = new OverAligned{3};
+    int result = aligned->value + alias.value;
+    delete aligned;
+    return result;
+}

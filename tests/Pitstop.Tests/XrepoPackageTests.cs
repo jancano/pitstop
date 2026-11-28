@@ -14,6 +14,7 @@ using Pitstop.Core;
 using Pitstop.Editor;
 using Pitstop.Lsp;
 using Pitstop.Modules;
+using Pitstop.Modules.Performance;
 using Pitstop.ProjectSystem;
 using Pitstop.Text;
 using Pitstop.Xmake;
@@ -433,7 +434,7 @@ public sealed class XrepoPackageTests
                 set_kind("library", {headeronly = true})
                 on_install(function (package)
                     local destination = path.join(package:installdir("modules"), "answer")
-                    io.writefile(path.join(destination, "answer.cppm"), "export module pitstop.probe;\nexport constexpr int answer() { return 7; }")
+                    io.writefile(path.join(destination, "answer.cppm"), "export module pitstop.probe;\nexport constexpr int answer() { return 7; }\nexport int* service_buffer() { return new int(1); }")
                     io.writefile(path.join(destination, "answer.meta-info"), [[{"file":"answer/answer.cppm","name":"pitstop.probe"}]])
                 end)
             package_end()
@@ -486,7 +487,15 @@ public sealed class XrepoPackageTests
         Assert.True(window.Perform(AppActions.InspectModuleApi));
         Window api = Assert.Single(window.OwnedWindows, owned => owned.Title?.StartsWith("Module API", StringComparison.Ordinal) == true);
         CaptureView(api, "package-module-api");
-        api.Close();
+        Ui.ClickButton(api, "Inspect Performance");
+        Ui.WaitFor(() => window.GetVisualDescendants().OfType<ListBox>().Any(list => list.Name == "PerformanceFindings"), "the package module's performance scope", Limit);
+        Ui.ClickButton(window, "Analyze");
+        Ui.WaitFor(() => window.Session.Performance?.Snapshots.Any(snapshot => snapshot.Context.Package == "pitstop-probe-module"
+            && snapshot.Context.Module == "pitstop.probe" && snapshot.Findings.Any(finding => finding.Id == "clang.new")) == true,
+            "confirmed package-module ownership of a static allocation request", Limit);
+        PerformanceSnapshot performance = Assert.Single(window.Session.Performance!.Snapshots, snapshot => snapshot.Context.Package == "pitstop-probe-module");
+        Assert.Equal(provider.Package!.Version, performance.Context.PackageVersion);
+        CaptureView(window, "package-module-performance");
         Assert.True(window.Perform(AppActions.ModulePackage));
         Window revealed = Assert.Single(window.OwnedWindows, owned => owned.Title == "Xrepo Package Manager");
         ListBox selectedBinding = Assert.Single(revealed.GetVisualDescendants().OfType<ListBox>(),
