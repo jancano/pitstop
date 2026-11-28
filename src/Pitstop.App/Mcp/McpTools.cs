@@ -35,6 +35,7 @@ public static class McpTools
     public const string ModuleWorkspace = "module_workspace";
     public const string ModuleSemantics = "module_semantics";
     public const string ModuleRenamePlan = "module_rename_plan";
+    public const string CppPerformance = "cpp_performance_insights";
     public const string NativeDebugInspect = "native_debug_inspect";
     public const string NativeDebugControl = "native_debug_control";
     public const string NativePackages = "native_packages";
