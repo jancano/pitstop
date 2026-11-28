@@ -31,4 +31,8 @@ public enum PerformanceStatus { Ready, Unavailable, Failed, Limited }
 public sealed record PerformanceSnapshot(Guid Generation, DateTimeOffset CreatedAt, int? DocumentVersion, string SourceDigest,
     PerformanceContext Context, PerformanceStatus Status, string? Detail, ImmutableArray<PerformanceFinding> Findings, TimeSpan Elapsed);
 
-public sealed record PerformanceRequest(string Source, string? Target, string? Output = null, string? Buffer = null, int? DocumentVersion = null);
+public sealed record PerformanceRequest(string Source, string? Target, string? Output = null, string? Buffer = null, int? DocumentVersion = null)
+{
+    public string? ConfiguredLlvmBin { get; init; }
+    public bool BufferExceedsLimit { get; init; }
+}

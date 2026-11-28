@@ -249,7 +249,7 @@ internal sealed class PerformanceExplorer : DockPanel
         Children =
         {
             new TextBlock { Text = entry.Finding.Title, TextTrimming = TextTrimming.CharacterEllipsis },
-            new TextBlock { Text = $"{entry.Group} · {Path.GetFileName(entry.Snapshot.Context.File)} · {PerformanceWords.Certainty(entry.Finding)}",
+            new TextBlock { Text = $"{entry.Place} · {PerformanceWords.Certainty(entry.Finding)}",
                 TextTrimming = TextTrimming.CharacterEllipsis, Classes = { StyleClasses.Muted, StyleClasses.Caption } },
         },
     };
@@ -263,6 +263,7 @@ internal sealed class PerformanceExplorer : DockPanel
 
     private sealed record Entry(PerformanceSnapshot Snapshot, PerformanceFinding Finding, string Group)
     {
+        internal string Place => Path.GetFileName(Snapshot.Context.File) is { } file && file == Group ? Group : $"{Group} · {Path.GetFileName(Snapshot.Context.File)}";
         internal string Context => $"{Snapshot.Context.Target} · {Snapshot.Context.Configuration.Mode} · {Snapshot.Context.Configuration.Architecture} · {Snapshot.Context.Standard}"
             + (Snapshot.Context.Module is { } module ? $" · {module}" : "") + (Snapshot.Context.Package is { } package ? $" · {package} {Snapshot.Context.PackageVersion}" : "");
         internal string Words => $"{Finding.Title} {Finding.Explanation} {Finding.Type} {Finding.Function} {Group} {Context} {Path.GetFileName(Snapshot.Context.File)}";

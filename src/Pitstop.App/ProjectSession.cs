@@ -286,7 +286,10 @@ public sealed class ProjectSession : IAsyncDisposable
                 return new Pitstop.Modules.ModuleScanner(paths.ScanDeps, paths.LlvmBin);
             },
         };
-        session.Performance = new(session.Xmake!, session.Cpp, session.Modules, setup.Editors, setup.StateFolder, setup.Settings().CppPerformance);
+        session.Performance = new(session.Xmake!, session.Cpp, session.Modules, setup.Editors, setup.StateFolder, setup.Settings().CppPerformance)
+        {
+            ConfiguredLlvmBin = () => setup.Settings().NativeTools.LlvmBin,
+        };
         session.Configurations.Xmake = session.Xmake;
         if (session.Xmake is { } native)
         {

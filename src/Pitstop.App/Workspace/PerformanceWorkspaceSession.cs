@@ -58,6 +58,7 @@ public sealed class PerformanceWorkspaceSession
     public bool IsReady => !closed && workspace is { } value && WorkspaceTrust.Trusts(value.Root);
     public string Status { get; private set; } = "Waiting for an evaluated C++ workspace";
     internal event EventHandler? Changed;
+    internal Func<string?>? ConfiguredLlvmBin { get; init; }
     public IEnumerable<PerformanceSnapshot> Snapshots => IsReady ? snapshots.Values : [];
     internal IEnumerable<string> TargetNames => workspace?.Targets.Select(target => target.Name) ?? [];
     internal IEnumerable<string> ModuleNames => semantics?.Dependencies.Providers.Select(provider => provider.Name).Distinct(StringComparer.Ordinal) ?? [];
@@ -174,7 +175,8 @@ public sealed class PerformanceWorkspaceSession
         (string Path, string Target) key = (path, request.Target ?? "");
         OpenDocument? document = editors.Find(path) is { } found && open.ContainsKey(found) ? found : null;
         int? version = document?.Text.Version;
-        string? buffer = document?.Text.Snapshot.ToString();
+        TextSnapshot? openText = document?.Text.Snapshot;
+        bool tooLarge = openText is { Length: > 512 * 1024 };
         if (!force && snapshots.GetValueOrDefault(key) is { } existing && existing.DocumentVersion == version && existing.Status == PerformanceStatus.Ready)
         {
             return existing;
@@ -186,8 +188,12 @@ public sealed class PerformanceWorkspaceSession
         using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(generation.Token, cancel);
         requests[key] = stop;
         ModuleSemantics? known = ReferenceEquals(semantics?.Dependencies.Workspace, current) ? semantics : null;
-        Task<PerformanceSnapshot> worker = BackgroundWork.Run(() => analyzer.InspectPerformanceAsync(current,
-            request with { Buffer = buffer, DocumentVersion = version }, state, known, stop.Token), stop.Token);
+        PerformanceRequest input = request with
+        {
+            Buffer = tooLarge ? null : openText?.ToString(), BufferExceedsLimit = tooLarge, DocumentVersion = version,
+            ConfiguredLlvmBin = ConfiguredLlvmBin?.Invoke(),
+        };
+        Task<PerformanceSnapshot> worker = BackgroundWork.Run(() => analyzer.InspectPerformanceAsync(current, input, state, known, stop.Token), stop.Token);
         workers.Add(worker);
         Say("Analyzing C++ performance…");
         try
@@ -242,8 +248,11 @@ public sealed class PerformanceWorkspaceSession
         string revised = text[..rewrite.Range.Start] + rewrite.Replacement + text[rewrite.Range.End..];
         CancellationToken cancel = generation.Token;
         ModuleSemantics? known = semantics;
-        Task<PerformanceSnapshot> worker = BackgroundWork.Run(() => analyzer.InspectPerformanceAsync(current,
-            new(document.Path, snapshot.Context.Target, Buffer: revised, DocumentVersion: snapshot.DocumentVersion), state, known, cancel), cancel);
+        PerformanceRequest input = new(document.Path, snapshot.Context.Target, Buffer: revised, DocumentVersion: snapshot.DocumentVersion)
+        {
+            ConfiguredLlvmBin = ConfiguredLlvmBin?.Invoke(),
+        };
+        Task<PerformanceSnapshot> worker = BackgroundWork.Run(() => analyzer.InspectPerformanceAsync(current, input, state, known, cancel), cancel);
         workers.Add(worker);
         try
         {
@@ -418,7 +427,7 @@ public sealed class PerformanceWorkspaceSession
             {
                 PerformanceFinding primary = selected[0];
                 LineSpan lineText = document.Text.Snapshot.GetLine(line.Key);
-                hints.Add(new(Math.Min(primary.Range.End, lineText.Start + lineText.Length), PerformanceWords.Short(primary),
+                hints.Add(new(Math.Min(primary.Range.End, lineText.End), PerformanceWords.Short(primary),
                     PadLeft: true, Kind: InlayHintKind.Value, Data: new PerformanceHint(string.Join('\n', selected.Select(PerformanceWords.Explain)))));
             }
         }
