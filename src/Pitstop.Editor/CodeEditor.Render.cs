@@ -269,40 +269,45 @@ public sealed partial class CodeEditor
     private void DrawMarkers(DrawingContext context, LineView view, Gap[] gaps, double left, double y, double clipLeft, double clipRight)
     {
         RowSpan span = view.Span;
-        MarkerList markers = decorations.Markers;
-        for (int i = markers.FirstReaching(span.Start); i < markers.Count; i++)
+        DrawLayer(decorations.PerformanceMarkers, performance: true);
+        DrawLayer(decorations.Markers, performance: false);
+
+        void DrawLayer(MarkerList markers, bool performance)
         {
-            Marker marker = markers[i];
-            // One starting where a row wraps is the next row's.
-            if (marker.Range.Start > span.End || (!span.IsLast && marker.Range.Start == span.End))
+            for (int i = markers.FirstReaching(span.Start); i < markers.Count; i++)
             {
-                break;
+                Marker marker = markers[i];
+                // One starting where a row wraps is the next row's.
+                if (marker.Range.Start > span.End || (!span.IsLast && marker.Range.Start == span.End))
+                {
+                    break;
+                }
+                if (marker.Range.End < span.Start)
+                {
+                    continue;
+                }
+                int from = Math.Max(marker.Range.Start, span.Start) - span.Start;
+                int to = Math.Min(marker.Range.End, span.End) - span.Start;
+                double x1 = left + XWith(view, gaps, from);
+                double x2 = left + XWith(view, gaps, to, afterHints: false);
+                if (x2 - x1 < metrics.CharWidth / 2)
+                {
+                    // A zero-width diagnostic (a missing semicolon) still needs something to see.
+                    x2 = x1 + metrics.CharWidth;
+                }
+                if (marker.Kind == MarkerKind.Unnecessary)
+                {
+                    context.FillRectangle(palette.Faded, new Rect(x1, y, x2 - x1, metrics.LineHeight));
+                    continue;
+                }
+                IBrush brush = marker.Kind switch
+                {
+                    MarkerKind.Error => palette.Error,
+                    MarkerKind.Warning => palette.Warning,
+                    _ => palette.Info,
+                };
+                DrawUnderline(context, Underlines.Of(marker.Kind), brush, x1, x2, y + metrics.LineHeight - (performance ? 1 : 3), clipLeft, clipRight);
             }
-            if (marker.Range.End < span.Start)
-            {
-                continue;
-            }
-            int from = Math.Max(marker.Range.Start, span.Start) - span.Start;
-            int to = Math.Min(marker.Range.End, span.End) - span.Start;
-            double x1 = left + XWith(view, gaps, from);
-            double x2 = left + XWith(view, gaps, to, afterHints: false);
-            if (x2 - x1 < metrics.CharWidth / 2)
-            {
-                // A zero-width diagnostic (a missing semicolon) still needs something to see.
-                x2 = x1 + metrics.CharWidth;
-            }
-            if (marker.Kind == MarkerKind.Unnecessary)
-            {
-                context.FillRectangle(palette.Faded, new Rect(x1, y, x2 - x1, metrics.LineHeight));
-                continue;
-            }
-            IBrush brush = marker.Kind switch
-            {
-                MarkerKind.Error => palette.Error,
-                MarkerKind.Warning => palette.Warning,
-                _ => palette.Info,
-            };
-            DrawUnderline(context, Underlines.Of(marker.Kind), brush, x1, x2, y + metrics.LineHeight - 3, clipLeft, clipRight);
         }
     }
 

@@ -20,6 +20,8 @@ public sealed record AppSettings : IStateDocument<AppSettings>
     /// <summary>The names that soft-wrap at first.</summary>
     public const string DefaultSoftWrapFiles = "*.md; *.txt; *.rst; *.adoc";
 
+    public PerformancePreferences CppPerformance { get; init; } = new();
+
     /// <summary>Dark or light, or as the system is.</summary>
     public ThemeChoice Theme { get; init; } = ThemeChoice.System;
 

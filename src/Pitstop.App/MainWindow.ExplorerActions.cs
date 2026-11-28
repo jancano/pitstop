@@ -364,7 +364,7 @@ public partial class MainWindow
         }
         if (node.ModuleProvider is not null)
         {
-            return Made([Item(A.InspectModuleApi), Item(A.ModuleReexporters), Item(A.ModulePackage),
+            return Made([Item(A.InspectModuleApi), Item(A.ModulePerformance), Item(A.ModuleReexporters), Item(A.ModulePackage),
                 new MenuEntry(null), Item(A.RenameModule), Item(A.RenamePartition)]);
         }
         bool onDisk = node.Kind is NodeKind.File or NodeKind.Folder or NodeKind.Project;

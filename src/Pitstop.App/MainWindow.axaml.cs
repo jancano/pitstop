@@ -134,6 +134,7 @@ public partial class MainWindow : IdeWindow
         AddSwitcher();
         AddHierarchy();
         AddModules();
+        AddPerformanceInsights();
         AddFileOperations();
         AcceptDrops(this);
         AddFileProperties();
@@ -196,6 +197,7 @@ public partial class MainWindow : IdeWindow
         Editors.ActiveChanged += (_, _) => UpdateStatus();
         Editors.ActiveChanged += (_, _) => session.CSharp?.FollowIndent(Editors.Active);
         Editors.ActiveChanged += (_, _) => session.CSharp?.Shown(Editors.Active);
+        Editors.ActiveChanged += (_, _) => session.Performance?.Show(Editors.Active);
         // The indent widget and the line break follow a file's .editorconfig changed, or its save; the context widget, its contexts.
         Editors.Opened += (_, document) => document.PropertyChanged += (_, e) =>
         {
@@ -302,6 +304,7 @@ public partial class MainWindow : IdeWindow
         assist = new CodeAssist(Editors, Editors.AssistLayer, () => session.CSharp)
         {
             Xaml = () => session.Xaml, MSBuild = () => session.MSBuild, Web = () => session.Web, Cpp = () => session.Cpp, Modules = () => session.Modules, GodotScenes = () => session.GodotScenes,
+            Performance = () => session.Performance,
             GodotShaders = () => session.GodotShaders,
             GodotScriptTypes = () => session.GodotScriptTypes,
             Stylesheets = () => session.Stylesheets,

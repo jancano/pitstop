@@ -14,6 +14,7 @@ public enum DecorationKind
     ChangeMarks,
     Bookmarks,
     Links,
+    Performance,
 }
 
 /// <summary>What is drawn on one document's text for whoever shows it: its markers, inlay hints, folds, line-end
@@ -33,6 +34,7 @@ public sealed class DocumentDecorations
 
     /// <summary>The document's version the hints and folds were last carried to.</summary>
     private int carried;
+    private HintList performanceHints = HintList.Empty;
 
     public DocumentDecorations(TextDocument text)
     {
@@ -50,11 +52,15 @@ public sealed class DocumentDecorations
     /// <summary>The language service's markers, in the order of their starts.</summary>
     public MarkerList Markers { get; private set; } = MarkerList.Empty;
 
+    public MarkerList PerformanceMarkers { get; private set; } = MarkerList.Empty;
+
     /// <summary>How many of the markers are errors and how many warnings.</summary>
     public (int Errors, int Warnings) Problems => Markers.Problems;
 
     /// <summary>The hints, in offset order.</summary>
     public HintList InlayHints { get; private set; } = HintList.Empty;
+
+    public HintList LanguageHints { get; private set; } = HintList.Empty;
 
     /// <summary>The regions that fold, in offset order, each saying whether it is folded.</summary>
     public IReadOnlyList<FoldRegion> FoldRegions { get; private set; } = [];
@@ -109,13 +115,34 @@ public sealed class DocumentDecorations
     public void SetInlayHints(IReadOnlyList<InlayHint> hints)
     {
         HintList list = HintList.Of(hints);
-        if (ReferenceEquals(list, InlayHints))
+        if (ReferenceEquals(list, LanguageHints))
         {
             return;
         }
-        InlayHints = list;
+        LanguageHints = list;
+        MergeHints();
         Changed?.Invoke(this, DecorationKind.InlayHints);
     }
+
+    public void SetPerformance(IReadOnlyList<Marker> markers, IReadOnlyList<InlayHint> hints)
+    {
+        MarkerList layer = MarkerList.Of(markers, out _);
+        HintList inline = HintList.Of(hints);
+        bool changedHints = !ReferenceEquals(performanceHints, inline);
+        if (!changedHints && ReferenceEquals(layer, PerformanceMarkers))
+        {
+            return;
+        }
+        PerformanceMarkers = layer;
+        performanceHints = inline;
+        if (changedHints)
+        {
+            MergeHints();
+        }
+        Changed?.Invoke(this, changedHints ? DecorationKind.InlayHints : DecorationKind.Performance);
+    }
+
+    private void MergeHints() => InlayHints = performanceHints.Count == 0 ? LanguageHints : HintList.Of([.. LanguageHints, .. performanceHints]);
 
     /// <summary>Sets the regions that fold and which of them are folded, for the text as it stands.</summary>
     public void SetFoldRegions(IReadOnlyList<FoldRegion> regions)
@@ -195,10 +222,14 @@ public sealed class DocumentDecorations
         {
             Markers = Markers.Through(change.Edits);
         }
-        if (InlayHints.Count > 0)
+        if (LanguageHints.Count > 0)
         {
-            InlayHints = InlayHints.Through(change.Edits);
+            LanguageHints = LanguageHints.Through(change.Edits);
         }
+        // Performance offsets describe a compiler result for the previous version.
+        PerformanceMarkers = MarkerList.Empty;
+        performanceHints = HintList.Empty;
+        MergeHints();
         if (FoldRegions.Count > 0)
         {
             FoldRegions = FoldList.Of(FoldRegions).Through(change.Edits);

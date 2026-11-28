@@ -236,6 +236,32 @@ public static class Declared
     public static readonly ToggleSetting TypeHints = new(s => s.TypeHints, (s, v) => s with { TypeHints = v },
         new(D.EditorPage, "Show type name hints", "inlay hints type names var lambda parameters new inferred"));
 
+    public static readonly ToggleSetting CppPerformanceEnabled = new(s => s.CppPerformance.Enabled,
+        (s, value) => s with { CppPerformance = s.CppPerformance with { Enabled = value } },
+        new(D.CppPerformancePage, "Analyze the active C++ editor", "native clang allocation copies moves overlay",
+            "Show static Clang findings in verified native contexts as the active editor settles."));
+
+    public static readonly ChoiceSetting<PerformancePresentation> CppPerformancePresentation = new(s => s.CppPerformance.Presentation,
+        (s, value) => s with { CppPerformance = s.CppPerformance with { Presentation = value } },
+        [(PerformancePresentation.Underlines, "Underlines"), (PerformancePresentation.InlineHints, "Inline hints"),
+         (PerformancePresentation.Both, "Underlines and inline hints"), (PerformancePresentation.ExplorerOnly, "Explorer only")],
+        new(D.CppPerformancePage, "Editor presentation", "underlines inlay hints presentation overlay"));
+
+    public static readonly ToggleSetting CppPerformanceAllocations = PerformanceGroup(PerformanceGroups.Allocation, "Allocation and growth");
+    public static readonly ToggleSetting CppPerformanceCopies = PerformanceGroup(PerformanceGroups.CopyMove, "Copies, moves and ineffective moves");
+    public static readonly ToggleSetting CppPerformanceElision = PerformanceGroup(PerformanceGroups.Elision, "Direct construction and elision");
+    public static readonly ToggleSetting CppPerformanceOwnership = PerformanceGroup(PerformanceGroups.Ownership, "Ownership and reference counting");
+    public static readonly ToggleSetting CppPerformanceStorage = PerformanceGroup(PerformanceGroups.StorageLifetime, "Storage, references and lifetime");
+    public static readonly ToggleSetting CppPerformanceDispatch = PerformanceGroup(PerformanceGroups.Dispatch, "Dispatch and dynamic casts");
+
+    public static readonly ToggleSetting CppPerformanceDetails = new(s => s.CppPerformance.ShowDetails,
+        (s, value) => s with { CppPerformance = s.CppPerformance with { ShowDetails = value } },
+        new(D.CppPerformancePage, "Include low-impact details", "trivial copies automatic storage duration reference bindings cleanup"));
+
+    private static ToggleSetting PerformanceGroup(PerformanceGroups group, string label) => new(s => s.CppPerformance.Groups.HasFlag(group),
+        (s, value) => s with { CppPerformance = s.CppPerformance with { Groups = value ? s.CppPerformance.Groups | group : s.CppPerformance.Groups & ~group } },
+        new(D.CppPerformancePage, label, "static performance inspection category"));
+
     public static readonly ToggleSetting SoftWrapIndent = new(s => s.SoftWrapIndent, (s, v) => s with { SoftWrapIndent = v },
         new(D.EditorPage, "Use the original line's indent for wrapped fragments", "soft wrap wrapped indent indentation fragments"));
 

@@ -286,6 +286,7 @@ public sealed class ProjectSession : IAsyncDisposable
                 return new Pitstop.Modules.ModuleScanner(paths.ScanDeps, paths.LlvmBin);
             },
         };
+        session.Performance = new(session.Xmake!, session.Cpp, session.Modules, setup.Editors, setup.StateFolder, setup.Settings().CppPerformance);
         session.Configurations.Xmake = session.Xmake;
         if (session.Xmake is { } native)
         {
@@ -371,6 +372,8 @@ public sealed class ProjectSession : IAsyncDisposable
     public ModuleWorkspaceSession? Modules { get; private set; }
 
     public CppLanguageService? Cpp { get; private set; }
+
+    public PerformanceWorkspaceSession? Performance { get; private set; }
 
     /// <summary>Whether the folder is trusted (<see cref="WorkspaceTrust"/>), as it was as it opened or once trusted since
     /// (<see cref="Trust"/>). Untrusted, the session runs none of its code: no evaluation or design-time build of its
@@ -1834,6 +1837,7 @@ public sealed class ProjectSession : IAsyncDisposable
     public void Attach(OpenDocument document)
     {
         Cpp?.Attach(document);
+        Performance?.Attach(document);
         CSharp?.Attach(document);
         Web?.Attach(document);
         Xaml.Attach(document);
@@ -1881,6 +1885,7 @@ public sealed class ProjectSession : IAsyncDisposable
     public void Detach(OpenDocument document)
     {
         Cpp?.Detach(document);
+        Performance?.Detach(document);
         CSharp?.Detach(document);
         Web?.Detach(document);
         Xaml.Detach(document);
@@ -2097,6 +2102,7 @@ public sealed class ProjectSession : IAsyncDisposable
         Cpp?.FilesChanged(changes);
         Xmake?.FilesChanged(changes);
         Modules?.FilesChanged(changes);
+        Performance?.FilesChanged(changes);
         programArrivals?.Heard(changes.Paths);
         if (CSharp is { } csharp)
         {
@@ -2256,6 +2262,10 @@ public sealed class ProjectSession : IAsyncDisposable
         Models.Close();
         DesignTimeBuilds.Close();
         Watcher?.Dispose();
+        if (Performance is { } performance)
+        {
+            parts.Add(("C++ Performance Insights", performance.CloseAsync()));
+        }
         if (Modules is { } modules)
         {
             parts.Add(("the C++ module scanner", modules.CloseAsync()));

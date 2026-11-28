@@ -704,7 +704,7 @@ public sealed class OpenDocument : Observable
     /// decorations' <see cref="HintList"/>, which the text carries through each edit.</summary>
     public IReadOnlyList<InlayHint> InlayHints
     {
-        get => Decorations.InlayHints;
+        get => Decorations.LanguageHints;
         set => Decorations.SetInlayHints(value);
     }
 

@@ -60,6 +60,16 @@ internal sealed class ModuleApiDialog : IdeWindow
         DockPanel main = new() { Margin = new Thickness(Gaps.Normal), Children = { header, list } };
         DockPanel.SetDock(header, Dock.Top);
         StackPanel actions = new() { Orientation = Orientation.Horizontal, Spacing = Gaps.Small, Children = { declaration, definition } };
+        Button performance = new() { Content = "Inspect Performance" };
+        performance.Click += (_, _) =>
+        {
+            if (Current)
+            {
+                Close();
+                PerformanceRequested?.Invoke(this, EventArgs.Empty);
+            }
+        };
+        actions.Children.Add(performance);
         if (ModuleApiChanges.Compare(session.PreviousSemantics, semantics, provider) is { HasChanges: true } changes)
         {
             Button impact = new() { Content = "Observed API Changes" };
@@ -83,6 +93,8 @@ internal sealed class ModuleApiDialog : IdeWindow
     }
 
     private void Changed(object? sender, EventArgs e) => Filter();
+
+    internal event EventHandler? PerformanceRequested;
 
     private bool Current => ReferenceEquals(session.Semantics, semantics) && WorkspaceTrust.Trusts(semantics.Dependencies.Workspace.Root);
 

@@ -24,6 +24,7 @@ internal sealed class AssistContext(EditorArea editors, Func<CSharpService?> ser
     public Func<WebLanguages?>? Web { get; set; }
     public Func<CppLanguageService?>? Cpp { get; set; }
     public Func<ModuleWorkspaceSession?>? Modules { get; set; }
+    public Func<PerformanceWorkspaceSession?>? Performance { get; set; }
 
     /// <summary>The window's XAML, for a XAML file shown.</summary>
     public Func<XamlService?>? Xaml { get; set; }

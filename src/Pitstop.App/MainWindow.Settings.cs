@@ -135,6 +135,7 @@ public partial class MainWindow
             FollowTerminalLook(panel, next, visualSettings);
         }
         session.CSharp?.Hints = (next.ParameterHints, next.TypeHints);
+        session.Performance?.SetPreferences(next.CppPerformance);
         visualSettings = next;
     }
 
@@ -166,6 +167,7 @@ public partial class MainWindow
     {
         AppSettings before = settings;
         settings = next;
+        session.Performance?.SetPreferences(next.CppPerformance);
         NativeToolPaths tools = next.NativeTools;
         NativeToolPaths previousTools = before.NativeTools;
         if ((tools.Xmake, tools.LlvmBin, tools.Clangd) != (previousTools.Xmake, previousTools.LlvmBin, previousTools.Clangd)

@@ -134,6 +134,7 @@ public partial class MainWindow
         ModuleApiDialog dialog = new(modules, provider, semantics, NavigateModuleEvidence,
             source => owner != session || Editors.Find(source.Unit.Source) is { HoldsText: true } file
                 && ModuleSemanticAnalyzer.Digest(file.Text.Snapshot.ToString()) != source.SourceDigest);
+        dialog.PerformanceRequested += (_, _) => ShowPerformanceExplorer(provider);
         IdeErrors.Observe(dialog.ShowDialog(this));
     }
 

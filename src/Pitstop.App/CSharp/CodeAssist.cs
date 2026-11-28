@@ -448,6 +448,12 @@ public sealed class CodeAssist
         set => context.Modules = value;
     }
 
+    internal Func<PerformanceWorkspaceSession?>? Performance
+    {
+        get => context.Performance;
+        set => context.Performance = value;
+    }
+
     internal void CppContextChanged()
     {
         completion.Close();

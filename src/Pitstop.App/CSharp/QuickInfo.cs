@@ -187,6 +187,14 @@ internal sealed class QuickInfo
                 _ => null,
             });
         }
+        if ((over?.File ?? context.Editors.Active) is { } file)
+        {
+            foreach (Marker finding in file.Decorations.PerformanceMarkers.Skip(file.Decorations.PerformanceMarkers.FirstReaching(offset))
+                .TakeWhile(item => item.Range.Start <= offset).Where(item => item.Range.End > offset).Take(3))
+            {
+                hoverCard.AddText(finding.Message);
+            }
+        }
         DebuggerHover? debuggerValue = over is null && DebuggerValue is { } value ? await value(offset, cancel.Token) : null;
         if (cancel.IsCancellationRequested)
         {
@@ -392,6 +400,15 @@ internal sealed class QuickInfo
         hovering = cancel;
         ForgetValues();
         hoverCard.Clear();
+        if (hint.Data is Workspace.PerformanceHint performance && !completing())
+        {
+            hoverCard.AddText(performance.Details);
+            hoverCard.IsVisible = true;
+            TextSnapshot current = Editor.Document.Snapshot;
+            int line = current.GetLineStart(current.GetLineFromOffset(Math.Min(hint.Offset, current.Length)));
+            popups.Place(hoverCard, new Point(point.X, Editor.PointOf(line).Y), above: false);
+            return;
+        }
         if (hint.Data is not LspInlayHint server || context.Current?.Lsp is not { } lsp)
         {
             hoverCard.IsVisible = false;

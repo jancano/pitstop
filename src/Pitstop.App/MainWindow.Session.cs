@@ -314,6 +314,8 @@ public partial class MainWindow
     private void Bind(ProjectSession next)
     {
         session = next;
+        next.Performance?.Show(Editors.Active);
+        performanceExplorer?.Bind(next.Performance);
         Explorer.BindXmake(next.Xmake);
         Explorer.Modules = next.Modules;
         if (next.Modules is { } modules)
