@@ -36,7 +36,7 @@ public sealed partial class ExplorerTree
         foreach (IGrouping<string, ModuleProvider> group in snapshot.Providers.GroupBy(provider => provider.Origin switch
         {
             ModuleOrigin.StandardLibrary => "Standard Library",
-            ModuleOrigin.External => "External Modules",
+            ModuleOrigin.External => provider.Package is { } package ? $"Package: {package.Name}" : "External Modules",
             _ => provider.Unit.Context.Target ?? "Unknown target",
         }))
         {

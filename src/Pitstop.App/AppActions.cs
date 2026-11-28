@@ -346,6 +346,7 @@ public static class AppActions
     public const string AddCppSource = "app.native.addCppSource";
     public const string AddNativeHeader = "app.native.addHeader";
     public const string NativeTargetDependencies = "app.native.targetDependencies";
+    public const string NativePackages = "app.native.packages";
     public const string RebuildSolution = "app.build.rebuildSolution";
     public const string CleanSolution = "app.build.cleanSolution";
     public const string BuildSelected = "app.build.selected";

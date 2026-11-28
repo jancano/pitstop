@@ -38,6 +38,7 @@ public sealed partial class PitstopTools
         var modules = Bounded(providers.Where(provider => target is null || provider.Unit.Context.Target == target)).Select(provider => new
         {
             provider.Name, provider.Kind, provider.Origin, target = provider.Unit.Context.Target, provider.Unit.Context.TargetEvidence, source = PathOf(provider.Unit.Source),
+            package = provider.Package is { } package ? new { name = package.Name, version = package.Version } : null,
             dependencies = name is null ? null : Bounded(graph.Imports(provider.Unit)).Select(edge => new
             {
                 edge.Name, edge.Resolution, edge.Evidence,

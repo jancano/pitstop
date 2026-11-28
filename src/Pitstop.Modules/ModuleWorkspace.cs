@@ -22,6 +22,7 @@ public sealed record TranslationUnit(int Id, string Source, string Output, Modul
 
 public sealed record ModuleProvider(ModuleIdentity Identity, TranslationUnit Unit, ModuleUnitKind Kind, ModuleOrigin Origin)
 {
+    public NativePackageInstallation? Package { get; init; }
     public string Name => Identity.Name;
     public string PrimaryName => Name.Split(':', 2)[0];
 }

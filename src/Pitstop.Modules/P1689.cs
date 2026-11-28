@@ -125,6 +125,13 @@ internal static class P1689
         ModuleOrigin origin = PathNames.Within(command.Unit.Source, workspace.Root) ? ModuleOrigin.Workspace
             : entry.Name is "std" or "std.compat" && sdk is not null && PathNames.Within(command.Unit.Source, Path.Combine(sdk, "share", "libc++"))
                 ? ModuleOrigin.StandardLibrary : ModuleOrigin.External;
-        return new(new(entry.Name, command.Unit.Context), command.Unit, kind, origin);
+        NativePackageInstallation[] owners = origin == ModuleOrigin.StandardLibrary ? []
+            : [.. workspace.InstalledPackages.Where(package => (command.Unit.Context.Target is null || package.Target == command.Unit.Context.Target) &&
+                package.Modules.Any(module => module.Name == entry.Name && PathNames.Same(module.Path, command.Unit.Source)))
+                .DistinctBy(package => package.Directory, PathNames.Comparer).Take(2)];
+        return new(new(entry.Name, command.Unit.Context), command.Unit, kind, owners.Length == 1 ? ModuleOrigin.External : origin)
+        {
+            Package = owners.Length == 1 ? owners[0] : null,
+        };
     }
 }

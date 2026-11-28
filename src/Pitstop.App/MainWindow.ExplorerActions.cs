@@ -349,7 +349,7 @@ public partial class MainWindow
         if (node.Kind == NodeKind.XmakeWorkspace)
         {
             return Made([Item(A.Build), Item(A.RebuildSolution), Item(A.CleanSolution), new MenuEntry(null), Item(A.AddNativeTarget),
-                Item(A.NewFolder), Item(A.ShowModules), Item(A.ModuleGraph), Item(A.NewModule)]);
+                Item(A.NewFolder), Item(A.ShowModules), Item(A.ModuleGraph), Item(A.NewModule), Item(A.NativePackages)]);
         }
         if (node.NativeTarget is { } native)
         {
@@ -359,7 +359,7 @@ public partial class MainWindow
                 items.Add(Item(A.RunHere));
             }
             items.AddRange([new MenuEntry(null), Item(A.AddCSource), Item(A.AddCppSource), Item(A.AddNativeHeader), Item(A.NewModule),
-                Item(A.NewPartition), Item(A.NewModuleImplementation), Item(A.NativeTargetDependencies)]);
+                Item(A.NewPartition), Item(A.NewModuleImplementation), Item(A.NativeTargetDependencies), Item(A.NativePackages)]);
             return Made(items);
         }
         bool onDisk = node.Kind is NodeKind.File or NodeKind.Folder or NodeKind.Project;

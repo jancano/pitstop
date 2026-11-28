@@ -80,7 +80,9 @@ public sealed partial class ExplorerTree
     {
         List<ExplorerNode> rows = [];
         IEnumerable<(string Name, string Kind)> dependencies = snapshot.Graph.DependenciesOf(target.Name)
-            .Select(name => (name, "target")).Concat(target.Packages.Select(p => (p.Name, "package")));
+            .Select(name => (name, "target")).Concat(target.Packages.Select(package =>
+                (package.Name, target.InstalledPackages.FirstOrDefault(installed => installed.Name == package.Name)?.Version is { } version
+                    ? $"package · {version}" : "package")));
         (string Name, string Kind)[] items = [.. dependencies];
         if (items.Length > 0)
         {

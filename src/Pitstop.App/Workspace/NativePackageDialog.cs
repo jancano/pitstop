@@ -1,0 +1,635 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Text.Json;
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Media;
+using Pitstop.App.ToolWindows;
+using Pitstop.Core;
+using Pitstop.ProjectSystem;
+using Pitstop.Xmake;
+
+namespace Pitstop.App.Workspace;
+
+internal sealed class NativePackageDialog : IdeWindow
+{
+    private readonly XmakeWorkspaceSession session;
+    private readonly Func<string, bool> hasUnsavedChanges;
+    private readonly XrepoService service = new();
+    private readonly TextBox search = SearchBox.Of("Search Xrepo packages");
+    private readonly ListBox catalog = new() { Classes = { StyleClasses.Tree }, [AutomationProperties.NameProperty] = "Xrepo packages" };
+    private readonly ListBox targets = new() { SelectionMode = SelectionMode.Multiple, MaxHeight = 120,
+        [AutomationProperties.NameProperty] = "Consuming targets" };
+    private readonly TextBox constraint = new() { PlaceholderText = "Latest" };
+    private readonly ComboBox versions = new FormDropDown();
+    private readonly TextBlock description = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly TextBox preview = new()
+    {
+        AcceptsReturn = true, IsReadOnly = true, IsVisible = false, MinHeight = 100, Classes = { StyleClasses.Code },
+        TextWrapping = TextWrapping.Wrap,
+        [AutomationProperties.NameProperty] = "Xmake package change preview",
+    };
+    private readonly TextBox output = new()
+    {
+        AcceptsReturn = true, IsReadOnly = true, IsVisible = false, MaxHeight = 150, Classes = { StyleClasses.Code },
+        [AutomationProperties.NameProperty] = "Package operation output",
+    };
+    private readonly StackPanel options = new() { Spacing = FormRows.Between };
+    private readonly Button refresh;
+    private readonly Button updateSources;
+    private readonly Button inspect;
+    private readonly Button cache;
+    private readonly Button planButton;
+    private readonly Button remove;
+    private readonly Button changeConstraint;
+    private readonly Button apply;
+    private readonly Button restore;
+    private readonly Button upgrade;
+    private readonly Button cancel;
+    private readonly List<(NativePackageOption Option, Func<JsonElement> Read)> values = [];
+    private readonly TextBlock sourceSummary = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock installedSummary = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly TextBox sourceName = new();
+    private readonly TextBox sourceLocation = new();
+    private readonly TextBox sourceBranch = new();
+    private readonly Button addSource;
+    private readonly Button removeSource;
+    private readonly Button applySource;
+    private readonly Button addProjectSource;
+    private readonly Button removeProjectSource;
+    private readonly Button enableLock;
+    private readonly TextBlock lockSummary = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly Button readProjectGraph;
+    private readonly TextBlock graphSummary = new() { TextWrapping = TextWrapping.Wrap };
+    private (string Name, string? Location, string? Branch)? sourceChange;
+    private ImmutableArray<NativeCatalogPackage> packages = [];
+    private XmakeWorkspace? inspected;
+    private (XmakeWorkspace Workspace, XmakeScriptEdit Edit)? plan;
+    private CancellationTokenSource? pending;
+    private bool closed;
+
+    public NativePackageDialog(XmakeWorkspaceSession session, Func<string, bool> hasUnsavedChanges)
+    {
+        this.session = session;
+        this.hasUnsavedChanges = hasUnsavedChanges;
+        Title = "Xrepo Package Manager";
+        Width = 940;
+        Height = 650;
+        FormRows.Scope(this);
+
+        refresh = Button("Refresh Catalog", () => RefreshAsync(update: false));
+        updateSources = Button("Update Repositories", () => RefreshAsync(update: true));
+        inspect = Button("Read Package Details", InspectAsync);
+        cache = Button("Inspect Cache Variants", InspectCacheAsync);
+        planButton = Button("Preview Add", () => { Preview(removing: false); return Task.CompletedTask; });
+        remove = Button("Preview Remove Bindings", () => { Preview(removing: true); return Task.CompletedTask; });
+        changeConstraint = Button("Preview Change Constraint", PreviewConstraintAsync);
+        apply = Button("Apply and Restore", ApplyAsync);
+        restore = Button("Restore Project Packages", () => RestoreAsync(upgrading: false));
+        upgrade = Button("Upgrade Within Constraints", () => RestoreAsync(upgrading: true));
+        readProjectGraph = Button("Read Project Dependency Graph", ReadProjectGraphAsync);
+        cancel = Button("Cancel Operation", () => { pending?.Cancel(); return Task.CompletedTask; });
+        addSource = Button("Preview Add Global Repository", () => { PreviewSource(removing: false); return Task.CompletedTask; });
+        removeSource = Button("Preview Remove Global Repository", () => { PreviewSource(removing: true); return Task.CompletedTask; });
+        applySource = Button("Apply Global Source Change", ApplySourceAsync);
+        addProjectSource = Button("Preview Add Project Repository", () => PreviewProjectSourceAsync(removing: false));
+        removeProjectSource = Button("Preview Remove Project Repository", () => PreviewProjectSourceAsync(removing: true));
+        enableLock = Button("Preview Enable Package Locking", () => WithWorkspaceAsync((operation, _) =>
+        {
+            XmakeWorkspace workspace = operation.Snapshot;
+            ShowProjectChange(workspace, XmakeProjectEdits.EnablePackageLock(workspace));
+            return Task.CompletedTask;
+        }));
+        sourceName.TextChanged += (_, _) => ClearSource();
+        sourceLocation.TextChanged += (_, _) => ClearSource();
+        sourceBranch.TextChanged += (_, _) => ClearSource();
+        ReusedRows.Use(catalog, () =>
+        {
+            TextBlock item = new() { TextTrimming = TextTrimming.CharacterEllipsis };
+            return item.Showing<NativeCatalogPackage>(package => item.Text = $"{package.Name}  ·  {package.Source.Name}");
+        });
+        search.TextChanged += (_, _) => Filter();
+        catalog.SelectionChanged += (_, _) =>
+        {
+            versions.ItemsSource = null;
+            ClearInspection();
+        };
+        versions.SelectionChanged += (_, _) =>
+        {
+            if (versions.SelectedItem is string version)
+            {
+                constraint.Text = version;
+            }
+        };
+        constraint.TextChanged += (_, _) => ClearInspection();
+        targets.SelectionChanged += (_, _) => ClearPlan();
+        session.Changed += WorkspaceChanged;
+        Closed += (_, _) =>
+        {
+            closed = true;
+            pending?.Cancel();
+            session.Changed -= WorkspaceChanged;
+        };
+
+        DockPanel browser = new() { Margin = new Thickness(Gaps.Normal), Children = { search, catalog } };
+        DockPanel.SetDock(search, Dock.Top);
+        StackPanel details = new() { Margin = new Thickness(Gaps.Normal), Spacing = FormRows.Between };
+        details.Children.Add(FormRows.Of("Version constraint", constraint));
+        details.Children.Add(FormRows.Of("Recipe versions", versions));
+        details.Children.Add(new ToolFlow { Children = { inspect, cache } });
+        details.Children.Add(description);
+        details.Children.Add(options);
+        details.Children.Add(FormRows.Of("Targets", targets));
+        details.Children.Add(new ToolFlow { Children = { planButton, remove, changeConstraint, apply } });
+        details.Children.Add(preview);
+        details.Children.Add(output);
+        details.Children.Add(new Expander
+        {
+            Header = "Package sources",
+            Content = new StackPanel { Spacing = FormRows.Between, Children =
+            {
+                sourceSummary,
+                FormRows.Of("Repository name", sourceName),
+                FormRows.Of("URL or local directory", sourceLocation),
+                FormRows.Of("Branch", sourceBranch),
+                new ToolFlow { Children = { addSource, removeSource, applySource } },
+                new ToolFlow { Children = { addProjectSource, removeProjectSource } },
+            } },
+        });
+        details.Children.Add(new Expander { Header = "Installed for this project", Content = installedSummary });
+        details.Children.Add(new Expander
+        {
+            Header = "Dependency graph",
+            Content = new StackPanel { Spacing = FormRows.Between, Children = { readProjectGraph, graphSummary } },
+        });
+        details.Children.Add(new Expander
+        {
+            Header = "Updates",
+            Content = new StackPanel { Spacing = FormRows.Between, Children =
+            {
+                new TextBlock { Text = "Ask Xmake to update all project packages within their saved requirements.", TextWrapping = TextWrapping.Wrap },
+                upgrade,
+            } },
+        });
+        details.Children.Add(new Expander
+        {
+            Header = "Package locking",
+            Content = new StackPanel { Spacing = FormRows.Between, Children = { lockSummary, enableLock } },
+        });
+        ToolFlow commands = new() { Margin = new Thickness(Gaps.Normal), Children = { refresh, updateSources, restore, cancel } };
+        DockPanel.SetDock(commands, Dock.Top);
+        DockPanel.SetDock(status, Dock.Bottom);
+        status.Margin = new Thickness(Gaps.Normal);
+        Content = new DockPanel
+        {
+            Children = { commands, status, new PaneSplit(browser, new ScrollViewer { Content = details }, "*,1,2*") },
+        };
+        status.Text = "Refresh the catalog to list packages in configured local repositories.";
+        WorkspaceChanged(null, EventArgs.Empty);
+    }
+
+    private static Button Button(string name, Func<Task> action)
+    {
+        Button button = new() { Content = name };
+        button.Click += (_, _) => IdeErrors.Observe(action());
+        return button;
+    }
+
+    private void WorkspaceChanged(object? sender, EventArgs args)
+    {
+        if (inspected != session.Snapshot || session.IsEvaluating)
+        {
+            ClearInspection();
+        }
+        if (session.IsEvaluating)
+        {
+            graphSummary.Text = "";
+        }
+        installedSummary.Text = session.Snapshot is { InstalledPackages.Count: > 0 } workspace
+            ? string.Join("\n", workspace.InstalledPackages.Select(package =>
+                $"{package.Name} {package.Version ?? "version unavailable"} · {package.Target}" +
+                (package.Modules.IsDefaultOrEmpty ? "" : $" · {string.Join(", ", package.Modules.Select(module => module.Name))}")))
+            : "Xmake reported no installed package bindings for the active configuration.";
+        lockSummary.Text = session.Snapshot is { } snapshot
+            ? $"{(snapshot.PackageLockEnabled ? "Package locking enabled" : "Package locking disabled")} · " +
+                $"{snapshot.Configuration.Platform} / {snapshot.Configuration.Architecture}\n" +
+                (snapshot.PackageLocks.IsDefaultOrEmpty ? "No locked entries reported." :
+                    string.Join("\n", snapshot.PackageLocks.Select(package =>
+                        $"{package.Key} · {package.Version ?? package.Branch ?? "version unavailable"}" +
+                        (package.Revision is { } revision ? $" · {revision}" : ""))))
+            : "Wait for Xmake to evaluate the active project.";
+        UpdateActions();
+    }
+
+    private void UpdateActions()
+    {
+        bool ready = !closed && pending is null && session.WhyNotOperate is null;
+        refresh.IsEnabled = updateSources.IsEnabled = restore.IsEnabled = upgrade.IsEnabled = ready;
+        inspect.IsEnabled = ready && catalog.SelectedItem is NativeCatalogPackage;
+        cache.IsEnabled = inspect.IsEnabled;
+        planButton.IsEnabled = inspect.IsEnabled && inspected is not null && targets.SelectedItems?.Count > 0;
+        remove.IsEnabled = planButton.IsEnabled;
+        changeConstraint.IsEnabled = planButton.IsEnabled && targets.SelectedItems?.Count == 1;
+        apply.IsEnabled = ready && plan is not null;
+        addSource.IsEnabled = removeSource.IsEnabled = ready;
+        addProjectSource.IsEnabled = removeProjectSource.IsEnabled = ready;
+        readProjectGraph.IsEnabled = ready;
+        enableLock.IsEnabled = ready && session.Snapshot is { PackageLockEnabled: false };
+        applySource.IsEnabled = ready && sourceChange is not null;
+        cancel.IsEnabled = pending is not null;
+        catalog.IsEnabled = search.IsEnabled = constraint.IsEnabled = options.IsEnabled = targets.IsEnabled = pending is null;
+        sourceName.IsEnabled = sourceLocation.IsEnabled = sourceBranch.IsEnabled = pending is null;
+        versions.IsEnabled = ready && versions.ItemCount > 0;
+    }
+
+    private void Filter()
+    {
+        string key = search.Text?.Trim() ?? string.Empty;
+        catalog.ItemsSource = key.Length == 0 ? packages : packages.Where(package =>
+            package.Name.Contains(key, StringComparison.OrdinalIgnoreCase) || package.Source.Name.Contains(key, StringComparison.OrdinalIgnoreCase)).ToArray();
+    }
+
+    private void ClearPlan()
+    {
+        plan = null;
+        preview.IsVisible = false;
+        UpdateActions();
+    }
+
+    private void ClearSource()
+    {
+        sourceChange = null;
+        ClearPlan();
+    }
+
+    private Task PreviewProjectSourceAsync(bool removing)
+    {
+        string name = sourceName.Text?.Trim() ?? "";
+        string? location = removing ? null : sourceLocation.Text?.Trim() ?? "";
+        string? branch = removing ? null : sourceBranch.Text?.Trim();
+        return WithWorkspaceAsync(async (operation, token) =>
+        {
+            XmakeWorkspace workspace = operation.Snapshot;
+            if (!removing && (await service.ReadSourcesAsync(workspace, token)).Any(source =>
+                !source.Global && source.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new ArgumentException("A project repository already uses this name.");
+            }
+            if (operation.IsCurrent && !closed)
+            {
+                ShowProjectChange(workspace, XmakeProjectEdits.EditPackageRepository(workspace, name, location, branch));
+            }
+        });
+    }
+
+    private void ShowProjectChange(XmakeWorkspace workspace, XmakeScriptEdit edit)
+    {
+        plan = (workspace, edit);
+        preview.Text = edit.Removed is { } removed
+            ? $"Before\n{removed}\nAfter\n{(edit.Addition.Length == 0 ? "(block removed)" : edit.Addition)}"
+            : edit.Addition;
+        preview.IsVisible = true;
+        preview.BringIntoView();
+        status.Text = "Review the change to xmake.lua. Applying also runs Xmake's package restore.";
+        UpdateActions();
+    }
+
+    private void PreviewSource(bool removing)
+    {
+        string name = sourceName.Text?.Trim() ?? "";
+        string? location = removing ? null : sourceLocation.Text?.Trim() ?? "";
+        string? branch = removing ? null : sourceBranch.Text?.Trim();
+        try
+        {
+            XrepoService.ValidateGlobalSource(name, location, branch);
+            sourceChange = (name, location, branch);
+            status.Text = $"{(removing ? "Remove" : "Add")} the global Xmake repository {name}. This affects every Xmake project using this installation.";
+        }
+        catch (ArgumentException error)
+        {
+            sourceChange = null;
+            status.Text = error.Message;
+        }
+        UpdateActions();
+    }
+
+    private Task ApplySourceAsync() => WithWorkspaceAsync(async (operation, token) =>
+    {
+        if (sourceChange is not { } source || !operation.IsCurrent)
+        {
+            return;
+        }
+        ClearSource();
+        if (source.Location is { } location)
+        {
+            await service.AddGlobalSourceAsync(operation.Snapshot, source.Name, location, source.Branch, token);
+        }
+        else
+        {
+            await service.RemoveGlobalSourceAsync(operation.Snapshot, source.Name, token);
+        }
+        if (!closed)
+        {
+            status.Text = "Xmake changed the global source. Refresh the catalog to read its current sources.";
+        }
+    });
+
+    private void ClearInspection()
+    {
+        inspected = null;
+        options.Children.Clear();
+        values.Clear();
+        description.Text = string.Empty;
+        targets.ItemsSource = null;
+        ClearPlan();
+    }
+
+    private Task RefreshAsync(bool update) => WithWorkspaceAsync(async (operation, token) =>
+    {
+        string version = await service.ValidateAsync(operation.Snapshot, token);
+        if (update)
+        {
+            await service.RefreshRepositoriesAsync(operation.Snapshot, token);
+        }
+        ImmutableArray<NativePackageSource> sources = await service.ReadSourcesAsync(operation.Snapshot, token);
+        ImmutableArray<NativeCatalogPackage> found = await BackgroundWork.Run(() => XrepoService.ReadLocalCatalog(sources, token), token);
+        if (operation.IsCurrent && !closed)
+        {
+            packages = found;
+            Filter();
+            sourceSummary.Text = string.Join("\n", sources.Select(source =>
+                $"{source.Name} · {(source.Global ? "Global" : "Project")} · {source.Branch ?? "Branch unavailable"} · " +
+                $"{source.Location ?? source.Directory} · {(Directory.Exists(source.Directory) ? "Local files available" : "Local files unavailable")}"));
+            status.Text = $"{found.Length} packages in {sources.Length} configured sources · Xrepo {version}";
+        }
+    });
+
+    private Task InspectAsync()
+    {
+        if (catalog.SelectedItem is not NativeCatalogPackage selected)
+        {
+            return Task.CompletedTask;
+        }
+        string? requested = constraint.Text;
+        return WithWorkspaceAsync(async (operation, token) =>
+        {
+            NativePackageDetails data = await service.ReadDetailsAsync(operation.Snapshot, selected, requested, token);
+            NativePackageGraph graph = await service.ReadGraphAsync(operation.Snapshot, selected, requested, token);
+            if (!operation.IsCurrent || closed)
+            {
+                return;
+            }
+            ClearInspection();
+            inspected = operation.Snapshot;
+            versions.ItemsSource = data.AvailableVersions;
+            string consumers = string.Join(", ", operation.Snapshot.Targets.Where(target => target.Packages.Any(package => package.Name == selected.Name))
+                .Select(target => target.Name));
+            description.Text = string.Join("\n", new[]
+            {
+                data.Description,
+                data.Homepage,
+                $"Resolved {data.ResolvedVersion ?? "unavailable"} · License {data.License ?? "unavailable"}",
+                $"Configuration {data.Platform ?? "unknown"} / {data.Architecture ?? "unknown"}",
+                data.HasFetchInfo ? "Xmake found a usable package for this configuration." : "Xmake did not report installed library information.",
+                consumers.Length == 0 ? null : $"Consuming targets: {consumers}",
+                graph.Packages.Length == 0 ? null : $"Selected package dependency graph\n{FormatGraph(graph)}",
+            }.Where(line => !string.IsNullOrWhiteSpace(line)));
+            string rootScript = Path.Combine(operation.Snapshot.Root, XmakeService.ProjectFile);
+            targets.ItemsSource = operation.Snapshot.Targets.Where(target => PathNames.Same(target.Script, rootScript)).Select(target => target.Name).ToArray();
+            StackPanel builtIn = new() { Spacing = FormRows.Between };
+            foreach (NativePackageOption option in data.Options.Where(option => !option.ReadOnly))
+            {
+                AddOption(option, option.BuiltIn ? builtIn : options);
+            }
+            if (builtIn.Children.Count > 0)
+            {
+                options.Children.Add(new Expander { Header = "Build options", Content = builtIn });
+            }
+            status.Text = $"Package details from {data.Repository ?? selected.Source.Name}.";
+        });
+    }
+
+    private Task ReadProjectGraphAsync() => WithWorkspaceAsync(async (operation, token) =>
+    {
+        NativePackageGraph graph = await service.ReadProjectGraphAsync(operation.Snapshot, token);
+        if (operation.IsCurrent && !closed)
+        {
+            graphSummary.Text = graph.Packages.Length == 0 ? "No project dependencies reported." : FormatGraph(graph);
+            status.Text = $"Xmake reported {graph.Packages.Length} dependency graph entries.";
+        }
+    });
+
+    private static string FormatGraph(NativePackageGraph graph) => string.Join("\n", graph.Packages.Select(node =>
+        $"{node.Name} {node.Version} · {(graph.Roots.Contains(node.Name) ? "Direct" : "Transitive")}" +
+        (node.Dependencies.IsDefaultOrEmpty ? "" : $" → {string.Join(", ", node.Dependencies)}")));
+
+    private Task InspectCacheAsync()
+    {
+        if (catalog.SelectedItem is not NativeCatalogPackage selected)
+        {
+            return Task.CompletedTask;
+        }
+        return WithWorkspaceAsync(async (operation, token) =>
+        {
+            ImmutableArray<NativeCachedPackageVariant> variants = await service.ReadCacheAsync(operation.Snapshot, selected, token);
+            if (operation.IsCurrent && !closed)
+            {
+                output.Text = string.Join("\n", variants.Select(item =>
+                    $"{item.Version} · {item.Platform} / {item.Architecture} · {item.Hash}"));
+                output.IsVisible = variants.Length > 0;
+                status.Text = variants.Length == 0 ? "Xrepo reported no readable cache variants for this package."
+                    : $"{variants.Length} cache variants for {selected.Name}.";
+            }
+        });
+    }
+
+    private void AddOption(NativePackageOption option, StackPanel panel)
+    {
+        ImmutableArray<JsonElement> choices = option.Choices;
+        if (option.Type == "boolean" && choices.IsDefaultOrEmpty)
+        {
+            choices = [JsonSerializer.SerializeToElement(true), JsonSerializer.SerializeToElement(false)];
+        }
+        string fallback = option.Default.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null
+            ? "Use recipe default" : $"Default: {option.Default}";
+        Control editor;
+        Func<JsonElement> read;
+        if (!choices.IsDefaultOrEmpty)
+        {
+            ComboBox choice = new FormDropDown { ItemsSource = new[] { fallback }.Concat(choices.Select(value => value.ToString())).ToArray(), SelectedIndex = 0 };
+            choice.SelectionChanged += (_, _) => ClearPlan();
+            read = () => choice.SelectedIndex > 0 ? choices[choice.SelectedIndex - 1] : default;
+            editor = choice;
+        }
+        else if (option.Type is "string" or "integer" or "number")
+        {
+            TextBox text = new() { PlaceholderText = fallback };
+            text.TextChanged += (_, _) => ClearPlan();
+            read = () => string.IsNullOrEmpty(text.Text) ? default
+                : option.Type == "string" ? JsonSerializer.SerializeToElement(text.Text)
+                : long.TryParse(text.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out long number)
+                    ? JsonSerializer.SerializeToElement(number) : throw new ArgumentException($"{option.Name} requires an integer.");
+            editor = text;
+        }
+        else
+        {
+            return;
+        }
+        ToolTip.SetTip(editor, option.Description);
+        panel.Children.Add(FormRows.Of(option.Name, editor));
+        values.Add((option, read));
+    }
+
+    private void Preview(bool removing)
+    {
+        if (catalog.SelectedItem is not NativeCatalogPackage selected || inspected is not { } workspace ||
+            workspace != session.Snapshot)
+        {
+            return;
+        }
+        try
+        {
+            Dictionary<string, JsonElement> settings = values.Select(value => (value.Option.Name, Value: value.Read()))
+                .Where(value => value.Value.ValueKind != JsonValueKind.Undefined).ToDictionary(value => value.Name, value => value.Value);
+            XmakeTarget[] consuming = workspace.Targets.Where(target => targets.SelectedItems?.Contains(target.Name) == true).ToArray();
+            XmakeScriptEdit edit = removing ? XmakeProjectEdits.RemovePackageBindings(workspace, selected, consuming)
+                : XmakeProjectEdits.AddPackage(workspace, selected, constraint.Text, consuming, settings);
+            plan = (workspace, edit);
+            preview.Text = edit.Removed is { } removed
+                ? $"Before\n{removed}\nAfter\n{(edit.Addition.Length == 0 ? "(block removed)" : edit.Addition)}"
+                : edit.Addition;
+            preview.IsVisible = true;
+            status.Text = removing ? "Review the bindings to remove from xmake.lua. Applying refreshes Xmake's project packages."
+                : "Review the text to append to xmake.lua. Applying also runs Xmake's package restore.";
+            UpdateActions();
+        }
+        catch (Exception error) when (error is IOException or ArgumentException or UnauthorizedAccessException or UntrustedFolderException)
+        {
+            status.Text = error.Message;
+        }
+    }
+
+    private Task PreviewConstraintAsync()
+    {
+        if (catalog.SelectedItem is not NativeCatalogPackage package || inspected is not { } reviewed ||
+            targets.SelectedItems?.Count != 1 || targets.SelectedItem is not string target)
+        {
+            return Task.CompletedTask;
+        }
+        string? requested = constraint.Text;
+        return WithWorkspaceAsync((operation, _) =>
+        {
+            if (reviewed == operation.Snapshot)
+            {
+                XmakeTarget consumer = reviewed.Targets.Single(item => item.Name == target);
+                XmakeScriptEdit edit = XmakeProjectEdits.ChangePackageConstraint(reviewed, package, requested, consumer);
+                ShowProjectChange(reviewed, edit);
+                status.Text = "Review the package requirement change for all its consuming targets. Applying runs Xmake's package restore.";
+            }
+            return Task.CompletedTask;
+        });
+    }
+
+    private Task ApplyAsync()
+    {
+        if (plan is not { } reviewed)
+        {
+            return Task.CompletedTask;
+        }
+        return WithWorkspaceAsync(async (operation, token) =>
+        {
+            if (reviewed.Workspace != operation.Snapshot || !operation.IsCurrent || operation.Snapshot.ProjectFiles.Any(hasUnsavedChanges))
+            {
+                status.Text = "Review the current saved xmake.lua before applying a package change.";
+                return;
+            }
+            reviewed.Edit.Apply(reviewed.Edit.Addition);
+            ClearPlan();
+            try
+            {
+                Report(await service.RestoreAsync(operation.Snapshot, token, ProgressFor(token)));
+            }
+            catch (XmakeException error)
+            {
+                throw new XmakeException($"The reviewed project change was saved. {error.Message}", error);
+            }
+            finally
+            {
+                session.Refresh();
+            }
+        });
+    }
+
+    private Task RestoreAsync(bool upgrading) => WithWorkspaceAsync(async (operation, token) =>
+    {
+        if (operation.Snapshot.ProjectFiles.Any(hasUnsavedChanges))
+        {
+            status.Text = "Save modified Xmake project scripts before resolving packages.";
+            return;
+        }
+        try
+        {
+            IProgress<string> progress = ProgressFor(token);
+            Report(upgrading ? await service.UpgradeAsync(operation.Snapshot, token, progress) : await service.RestoreAsync(operation.Snapshot, token, progress));
+        }
+        finally
+        {
+            session.Refresh();
+        }
+    });
+
+    private void Report(string text)
+    {
+        if (!closed)
+        {
+            output.Text = text;
+            output.IsVisible = text.Length != 0;
+            status.Text = "Xmake completed the package operation.";
+        }
+    }
+
+    private Progress<string> ProgressFor(CancellationToken token) => new(stage =>
+    {
+        if (!closed && !token.IsCancellationRequested && pending?.Token == token)
+        {
+            status.Text = stage;
+        }
+    });
+
+    private async Task WithWorkspaceAsync(Func<XmakeWorkspaceSession.Operation, CancellationToken, Task> work)
+    {
+        if (pending is not null || session.BeginOperation() is not { } operation)
+        {
+            status.Text = session.WhyNotOperate ?? "Wait for the current project evaluation.";
+            return;
+        }
+        using (operation)
+        using (CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(operation.Stopping))
+        using (BackgroundWork.Scope())
+        {
+            pending = stop;
+            status.Text = "Xmake is working…";
+            UpdateActions();
+            try
+            {
+                await work(operation, stop.Token);
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested)
+            {
+                status.Text = "The package operation was canceled.";
+            }
+            catch (Exception error) when (error is XmakeException or ArgumentException or InvalidOperationException or IOException
+                or UnauthorizedAccessException or UntrustedFolderException or JsonException or TimeoutException)
+            {
+                status.Text = error.Message;
+            }
+            finally
+            {
+                pending = null;
+            }
+        }
+        UpdateActions();
+    }
+}

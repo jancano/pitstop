@@ -15,6 +15,11 @@ public partial class MainWindow
         AddEdit(AppActions.AddCppSource, "Add C++ Source File…", NativeEditKind.CppSource);
         AddEdit(AppActions.AddNativeHeader, "Add Header…", NativeEditKind.Header);
         AddEdit(AppActions.NativeTargetDependencies, "Manage Target Dependencies…", NativeEditKind.Dependency);
+        actions!.Add(new IdeAction(AppActions.NativePackages, "Manage Xrepo Packages…", ExplorerGroup, _ => ShowNativePackages())
+        {
+            WhyNot = context => NativeEditRefusal(context, needsTarget: false),
+            Menus = [new MenuPlace("Tools", 0, 5)],
+        });
         AddUnit(AppActions.NewPartition, "Add Module Partition…", ModuleUnitKind.InterfacePartition);
         AddUnit(AppActions.NewModuleImplementation, "Add Module Implementation Unit…", ModuleUnitKind.Implementation);
 
@@ -59,4 +64,13 @@ public partial class MainWindow
     }
 
     private bool HasUnsavedScriptChanges(string path) => Editors.Find(path)?.IsModified == true;
+
+    private void ShowNativePackages()
+    {
+        if (session.Xmake is { WhyNotOperate: null } native)
+        {
+            NativePackageDialog dialog = new(native, HasUnsavedScriptChanges);
+            IdeErrors.Observe(dialog.ShowDialog(this));
+        }
+    }
 }
