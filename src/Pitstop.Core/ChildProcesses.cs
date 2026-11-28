@@ -21,6 +21,7 @@ namespace Pitstop.Core;
 public static class ChildProcesses
 {
     private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
+    private static readonly ConditionalWeakTable<ProcessStartInfo, string> PrivateLabels = new();
 
     /// <summary>What a git hook exports to point git at its own repository: a child (git, or tests run from a hook) would
     /// otherwise take it for its folder's.</summary>
@@ -72,6 +73,15 @@ public static class ChildProcesses
     /// <summary><see cref="Command(string, IEnumerable{string}, string?)"/> given these variables (<see cref="WithVariables"/>).</summary>
     public static ProcessStartInfo Command(string program, IEnumerable<string> arguments, string? folder, IEnumerable<KeyValuePair<string, string>>? variables) =>
         WithVariables(Command(program, arguments, folder), variables);
+
+    /// <summary>Logs a fixed operation label in place of the private command and working directory.</summary>
+    public static ProcessStartInfo WithoutLoggedArguments(ProcessStartInfo start, string operation)
+    {
+        PrivateLabels.AddOrUpdate(start, operation);
+        return start;
+    }
+
+    internal static string? PrivateLabel(ProcessStartInfo? start) => start is not null && PrivateLabels.TryGetValue(start, out string? label) ? label : null;
 
     /// <summary>A start given these variables over what it has, each in turn, so a later one of a name stands; none for null.</summary>
     public static ProcessStartInfo WithVariables(ProcessStartInfo start, IEnumerable<KeyValuePair<string, string>>? variables)
@@ -589,12 +599,17 @@ public static class ChildProcesses
         using Process process = await StartOffAsync(start, answers);
         started?.Invoke(process);
         using CancellationTokenSource ending = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-        Reading errors = new(Errors(process));
+        string? privateLabel = PrivateLabel(start);
+        Reading errors = new(Errors(process), privateLabel is null ? null : 128 * 1024, ending);
         Task<T> output = ReadThroughAsync(process, read);
         await RunToEndAsync(process, Task.WhenAll(output, errors.Done), input, ending, cancel);
+        if (errors.Overran)
+        {
+            throw new ChildOutputException($"{privateLabel} exceeded its diagnostic output limit");
+        }
         if (!output.IsCompleted)
         {
-            throw new IOException($"{Shown(start)} exited, but what it left running held its output open");
+            throw new IOException($"{privateLabel ?? Shown(start)} exited, but what it left running held its output open");
         }
         return new ChildRead<T>(process.ExitCode, await output, errors.Text);
     }
@@ -1201,7 +1216,7 @@ public sealed record ChildStart(int ProcessId, string Command, string Folder)
     /// <summary>What it was started from, for the words of its command line.</summary>
     public ProcessStartInfo? Start { get; init; }
 
-    public override string ToString() =>
+    public override string ToString() => ChildProcesses.PrivateLabel(Start) is { } operation ? $"Process {ProcessId} started: {operation}" :
         $"Process {ProcessId} started{(Folder.Length > 0 ? $" in {Folder}" : string.Empty)}: {(Start is { } start ? ChildProcesses.Shown(start) : Command)}";
 }
 
@@ -1218,5 +1233,6 @@ public sealed record ChildEnd(int ProcessId, string Command, int ExitCode, TimeS
     public bool Notable => !EndedByIde && ((ExitCode != 0 && !Answered) || Time >= TimeSpan.FromSeconds(1));
 
     public override string ToString() =>
-        $"Process {ProcessId} {(EndedByIde ? "ended by the IDE, " : string.Empty)}exited with code {ExitCode} after {Durations.Said(Time)}: {(Start is { } start ? ChildProcesses.Shown(start) : Command)}";
+        $"Process {ProcessId} {(EndedByIde ? "ended by the IDE, " : string.Empty)}exited with code {ExitCode} after {Durations.Said(Time)}: "
+        + (ChildProcesses.PrivateLabel(Start) ?? (Start is { } start ? ChildProcesses.Shown(start) : Command));
 }

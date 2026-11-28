@@ -97,7 +97,7 @@ internal static class ClangModuleSymbols
         }
     }
 
-    private static int[] ByteOffsets(string text)
+    internal static int[] ByteOffsets(string text)
     {
         int[] offsets = new int[Encoding.UTF8.GetByteCount(text) + 1];
         Array.Fill(offsets, -1);
