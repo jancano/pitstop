@@ -28,6 +28,7 @@ public interface INativeWorkspace
     IReadOnlyList<INativeTarget> Targets { get; }
     NativeCompilationDatabases? CompilationDatabases { get; }
     string? CompilationDatabaseProblem { get; }
+    IReadOnlyList<NativePackageInstallation> InstalledPackages => [];
     ImmutableArray<string> DependenciesOf(string target);
     string? MatchOutputTarget(string? output, IReadOnlyCollection<string> candidates);
 }

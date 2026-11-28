@@ -1,6 +1,8 @@
 using System.Collections.Immutable;
 using System.Diagnostics;
+using System.Text.Json;
 using Pitstop.Core;
+using Pitstop.ProjectSystem;
 using Pitstop.Xmake;
 using Xunit;
 
@@ -30,6 +32,24 @@ public sealed class XmakeOperationsTests
             Assert.Contains("\r\n    set_kind", edit.Addition, StringComparison.Ordinal);
             File.AppendAllText(script, "-- edited while the preview was open\r\n");
             Assert.Throws<IOException>(() => edit.Apply(edit.Addition));
+            NativeCatalogPackage package = new("probe", new("xrepo", "fixture", root, false, null));
+            XmakeScriptEdit dependency = XmakeProjectEdits.AddPackage(workspace, package, ">=1.0 <2.0", [binary, library],
+                new Dictionary<string, JsonElement> { ["small"] = JsonSerializer.SerializeToElement(true) });
+            Assert.Contains("fixture@probe >=1.0 <2.0", dependency.Addition, StringComparison.Ordinal);
+            Assert.Contains("alias = [=[probe]=]", dependency.Addition, StringComparison.Ordinal);
+            dependency.Apply(dependency.Addition);
+            string added = File.ReadAllText(script);
+            File.WriteAllText(script, added.Replace("= true", "= false", StringComparison.Ordinal));
+            Assert.Throws<ArgumentException>(() => XmakeProjectEdits.RemovePackageBindings(workspace, package, [binary]));
+            File.WriteAllText(script, added);
+            XmakeScriptEdit remove = XmakeProjectEdits.RemovePackageBindings(workspace, package, [binary]);
+            File.AppendAllText(script, "-- keep this later edit\r\n");
+            Assert.Throws<IOException>(() => remove.Apply(remove.Addition));
+            remove = XmakeProjectEdits.RemovePackageBindings(workspace, package, [binary]);
+            remove.Apply(remove.Addition);
+            Assert.Contains("target([=[library]=])", File.ReadAllText(script), StringComparison.Ordinal);
+            Assert.EndsWith("-- keep this later edit\r\n", File.ReadAllText(script), StringComparison.Ordinal);
+            Assert.Throws<ArgumentException>(() => XrepoService.ValidateGlobalSource("valid", "https://person:secret@example.invalid/repo.git", null));
             XmakeScriptEdit valid = XmakeProjectEdits.AddTarget(workspace, "other", "binary");
             WorkspaceTrust.TakeBack(root);
             Assert.Throws<UntrustedFolderException>(() => valid.Apply(valid.Addition));

@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Pitstop.Core;
+using Pitstop.ProjectSystem;
 
 namespace Pitstop.Xmake;
 
@@ -59,7 +60,18 @@ internal static class XmakeJson
             FullPaths(root, evaluated.Sources), FullPaths(root, evaluated.Headers),
             [.. (info.Packages ?? []).Select(p => new XmakePackage(p.Name))],
             new([.. evaluated.Toolchains], [.. (info.Compilers ?? []).Select(c => new XmakeCompiler(c.SourceKind, c.Program, c.Flags, c.TargetFlags))],
-                info.Linker is { } linker ? new XmakeLinker(linker.Kind, linker.Program, linker.Flags, linker.TargetFlags) : null));
+                info.Linker is { } linker ? new XmakeLinker(linker.Kind, linker.Program, linker.Flags, linker.TargetFlags) : null))
+        {
+            InstalledPackages = [.. (evaluated.InstalledPackages ?? []).Select(package =>
+            {
+                string directory = FullPath(root, package.Directory);
+                string moduleRoot = Path.Combine(directory, "modules");
+                return new NativePackageInstallation(package.Name, name, package.Requirement, package.Version, directory,
+                    [.. package.Modules.Where(module => module.Name.Length > 0 && Path.IsPathFullyQualified(module.Path))
+                        .Select(module => new NativePackageModuleSource(module.Name, FullPath(root, module.Path)))
+                        .Where(module => PathNames.IsUnder(module.Path, moduleRoot) && File.Exists(module.Path))]);
+            })],
+        };
 
     internal static ImmutableArray<string> FullPaths(string root, IEnumerable<string> paths) =>
         [.. paths.Select(path => FullPath(root, path)).Distinct(PathNames.Comparer)];
@@ -111,11 +123,25 @@ internal static class XmakeJson
         [property: JsonPropertyName("configuration_file")] string ConfigurationFile,
         [property: JsonPropertyName("toolchain")] string? Toolchain,
         [property: JsonPropertyName("project_files")] string[] ProjectFiles,
-        [property: JsonPropertyName("targets")] EvaluatedTarget[] Targets);
+        [property: JsonPropertyName("targets")] EvaluatedTarget[] Targets,
+        [property: JsonPropertyName("package_lock_enabled")] bool PackageLockEnabled = false,
+        [property: JsonPropertyName("package_locks")] XmakeLockedPackage[]? PackageLocks = null,
+        [property: JsonPropertyName("package_declarations")] EvaluatedDeclaration[]? PackageDeclarations = null);
+
+    internal sealed record EvaluatedDeclaration([property: JsonPropertyName("name")] string Name,
+        [property: JsonPropertyName("repository")] string? Repository, [property: JsonPropertyName("alias")] string? Alias,
+        [property: JsonPropertyName("constraint")] string? Constraint);
 
     internal sealed record EvaluatedTarget(
         [property: JsonPropertyName("name")] string Name,
         [property: JsonPropertyName("sources")] string[] Sources,
         [property: JsonPropertyName("headers")] string[] Headers,
-        [property: JsonPropertyName("toolchains")] string[] Toolchains);
+        [property: JsonPropertyName("toolchains")] string[] Toolchains,
+        [property: JsonPropertyName("installed_packages")] EvaluatedPackage[]? InstalledPackages = null);
+
+    internal sealed record EvaluatedPackage([property: JsonPropertyName("name")] string Name,
+        [property: JsonPropertyName("requirement")] string? Requirement, [property: JsonPropertyName("version")] string? Version,
+        [property: JsonPropertyName("directory")] string Directory, [property: JsonPropertyName("modules")] EvaluatedPackageModule[] Modules);
+
+    internal sealed record EvaluatedPackageModule([property: JsonPropertyName("name")] string Name, [property: JsonPropertyName("path")] string Path);
 }

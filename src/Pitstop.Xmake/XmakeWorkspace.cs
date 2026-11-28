@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text.Json.Serialization;
 using Pitstop.ProjectSystem;
 
 namespace Pitstop.Xmake;
@@ -16,9 +17,15 @@ public sealed record XmakeLinker(string Kind, string Program, string? Flags, str
 
 public sealed record XmakePackage(string Name);
 
+public sealed record XmakeLockedPackage([property: JsonPropertyName("key")] string Key,
+    [property: JsonPropertyName("version")] string? Version, [property: JsonPropertyName("branch")] string? Branch,
+    [property: JsonPropertyName("revision")] string? Revision);
+
 public sealed record XmakeTarget(string Name, string Kind, string Script, string? Output,
     ImmutableArray<string> SourceFiles, ImmutableArray<string> HeaderFiles, ImmutableArray<XmakePackage> Packages, XmakeToolchain Toolchain) : INativeTarget
 {
+    public ImmutableArray<NativePackageInstallation> InstalledPackages { get; init; } = [];
+
     IEnumerable<NativeLanguage> INativeTarget.CompilerLanguages => Toolchain.Compilers.Select(compiler => compiler.SourceKind switch
     {
         "cc" => NativeLanguage.C,
@@ -39,6 +46,11 @@ public sealed record XmakeWorkspace(string Root, XmakeInstallation Installation,
     ImmutableArray<XmakeTarget> Targets, XmakeTargetGraph Graph, ImmutableArray<XmakePackage> Packages,
     ImmutableArray<string> ProjectFiles, XmakeCompilationDatabases? CompilationDatabases, string? CompilationDatabaseProblem) : INativeWorkspace
 {
+    public IReadOnlyList<NativePackageInstallation> InstalledPackages { get; init; } = [];
+    public ImmutableArray<NativePackageDeclaration> DeclaredPackages { get; init; } = [];
+    public bool PackageLockEnabled { get; init; }
+    public ImmutableArray<XmakeLockedPackage> PackageLocks { get; init; } = [];
+
     string INativeWorkspace.ProviderId => "xmake";
     string INativeWorkspace.ProviderName => "Xmake";
     NativeConfiguration INativeWorkspace.Configuration => new(Configuration.Mode, Configuration.Platform, Configuration.Architecture, Configuration.Toolchain);

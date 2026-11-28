@@ -1,9 +1,11 @@
+using System.Collections.Immutable;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Pitstop.Core;
+using Pitstop.ProjectSystem;
 
 namespace Pitstop.Xmake;
 
@@ -113,7 +115,14 @@ public sealed class XmakeService(string? executable = null)
         cancel.ThrowIfCancellationRequested();
         WorkspaceTrust.Check(root);
         return new(root, installation, XmakeJson.Configuration(root, info, evaluated), [.. targets], graph,
-            [.. targets.SelectMany(t => t.Packages).Distinct()], XmakeJson.FullPaths(root, [projectFile, .. evaluated.ProjectFiles]), databases, databaseProblem);
+            [.. targets.SelectMany(t => t.Packages).Distinct()], XmakeJson.FullPaths(root, [projectFile, .. evaluated.ProjectFiles]), databases, databaseProblem)
+        {
+            InstalledPackages = targets.SelectMany(target => target.InstalledPackages).ToImmutableArray(),
+            DeclaredPackages = [.. (evaluated.PackageDeclarations ?? []).Select(entry =>
+                new NativePackageDeclaration(entry.Name, entry.Repository, entry.Alias, entry.Constraint))],
+            PackageLockEnabled = evaluated.PackageLockEnabled,
+            PackageLocks = [.. (evaluated.PackageLocks ?? []).OrderBy(entry => entry.Key, StringComparer.Ordinal)],
+        };
     }
 
     private static async Task<XmakeCompilationDatabases> WriteSemanticDatabaseAsync(string directory, CancellationToken cancel)
