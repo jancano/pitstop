@@ -339,7 +339,8 @@ public partial class MainWindow
                 if (session == next && Editors.Active?.Language.Service == Languages.LanguageService.Clangd)
                 {
                     assist.CppContextChanged();
-                    status.ShowLanguage(LanguageLabel());
+                    UpdateStatus();
+                    FollowModuleGraph();
                     structure?.FollowServer();
                 }
             };
@@ -367,10 +368,17 @@ public partial class MainWindow
         buildRun = new BuildRunController(next, BuildRunParts());
         buildRun.BuildFinished += (_, built) =>
         {
-            if (session == next && built.Succeeded && next.Modules?.Snapshot is { } index
-                && index.Missing.Any(path => Path.IsPathFullyQualified(path) && File.Exists(path)))
+            if (session != next || !built.Succeeded || next.Modules?.Snapshot is not { } index)
+            {
+                return;
+            }
+            if (index.Missing.Any(path => Path.IsPathFullyQualified(path) && File.Exists(path)))
             {
                 next.Xmake?.Refresh();
+            }
+            else if (next.Modules.Semantics?.Units.Any(unit => unit.Problem is not null && index.Imports(unit.Unit).Any()) == true)
+            {
+                next.Modules.RefreshSourceAnalysis();
             }
         };
         BuildRunController runs = buildRun;

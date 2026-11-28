@@ -362,6 +362,11 @@ public partial class MainWindow
                 Item(A.NewPartition), Item(A.NewModuleImplementation), Item(A.NativeTargetDependencies), Item(A.NativePackages)]);
             return Made(items);
         }
+        if (node.ModuleProvider is not null)
+        {
+            return Made([Item(A.InspectModuleApi), Item(A.ModuleReexporters), Item(A.ModulePackage),
+                new MenuEntry(null), Item(A.RenameModule), Item(A.RenamePartition)]);
+        }
         bool onDisk = node.Kind is NodeKind.File or NodeKind.Folder or NodeKind.Project;
         bool holds = node.Kind is NodeKind.Folder or NodeKind.Project or NodeKind.Solution or NodeKind.File && !node.IsSolutionItem;
         bool solutionFolder = node.Kind == NodeKind.SolutionFolder;

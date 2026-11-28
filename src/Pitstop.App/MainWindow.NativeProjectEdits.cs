@@ -2,6 +2,7 @@ using Pitstop.App.Explorer;
 using Pitstop.App.Workspace;
 using Pitstop.Core;
 using Pitstop.Modules;
+using Pitstop.ProjectSystem;
 using Pitstop.Xmake;
 
 namespace Pitstop.App;
@@ -65,7 +66,9 @@ public partial class MainWindow
 
     private bool HasUnsavedScriptChanges(string path) => Editors.Find(path)?.IsModified == true;
 
-    private void ShowNativePackages()
+    private void ShowNativePackages() => ShowNativePackageInstallation(null);
+
+    private void ShowNativePackageInstallation(NativePackageInstallation? package)
     {
         if (session.Xmake is { WhyNotOperate: null } native)
         {
@@ -74,6 +77,10 @@ public partial class MainWindow
                 CatalogStateFolder = StateFolder,
                 OpenInstalledFile = path => OpenFile(path),
             };
+            if (package is not null)
+            {
+                dialog.RevealInstallation(package);
+            }
             IdeErrors.Observe(dialog.ShowDialog(this));
         }
     }

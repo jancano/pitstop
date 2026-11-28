@@ -70,9 +70,13 @@ internal sealed partial class CSharpAssist(AssistContext context, PopupPlacement
         {
             if (lsp.Supports("completionProvider"))
             {
-                string? path = context.Editors.Active?.Path;
-                CodeCompletion.OwnItems? modules = path is null ? null : ModuleEditor.Complete(context.Modules?.Invoke()?.Snapshot,
-                    path, context.Cpp?.Invoke()?.TargetFor(path), lsp.Text.Snapshot, context.Caret);
+                OpenDocument? file = context.Editors.Active;
+                string? path = file?.Path;
+                ModuleWorkspaceSession? workspace = context.Modules?.Invoke();
+                string? target = path is null ? null : context.Cpp?.Invoke()?.TargetFor(path);
+                CodeCompletion.OwnItems? modules = path is null ? null : ModuleEditor.Complete(workspace?.Snapshot,
+                    path, target, lsp.Text.Snapshot, context.Caret) ?? (file is not null && ModuleEditor.IsCode(file, context.Caret)
+                        ? ModuleEditor.Autoimport(workspace, path, target, lsp.Text.Snapshot, context.Caret) : null);
                 if (modules is { } verified)
                 {
                     completion.ShowOwn(lsp, verified);

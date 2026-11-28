@@ -473,6 +473,7 @@ internal sealed partial class CodeCompletion
         /// <summary>Whether a server's item is the same as one of these by its name alone, its label's call parentheses
         /// (Godot's <c>get_tree()</c>, <c>emit(…)</c>) taken off.</summary>
         public bool ByName { get; init; }
+        internal Func<CompletionItem, TextSnapshot, bool>? Accept { get; init; }
     }
 
     /// <summary>A label as its name alone: <c>get_tree()</c>, <c>emit(…)</c> as get_tree, emit.</summary>
@@ -618,6 +619,7 @@ internal sealed partial class CodeCompletion
             WordCharacters = named?.WordCharacters ?? string.Empty,
             Lead = lead,
             Coming = before is null && list?.Later is not null,
+            Accept = named?.Accept,
         };
         Filter();
         return open;
@@ -883,6 +885,12 @@ internal sealed partial class CodeCompletion
         }
         int start = open.Start;
         string tail = open.Tail;
+        if (open.Accept?.Invoke(row.Item, Editor.Document.Snapshot) == false)
+        {
+            Close();
+            context.Say("The source or analysis context changed. Request completion again.");
+            return;
+        }
         Close(committed: true);
         CompletionItem item = row.Item;
         if (templatesOffered.TryGetValue(item, out LiveTemplate? chosen))
@@ -1258,6 +1266,7 @@ internal sealed partial class CodeCompletion
         /// <summary>The text before the caret a web server's items replace, from <see cref="Start"/>, as it stood when the
         /// list was asked for (TypeScript's member dot, a JSON string's opening quote); empty for none.</summary>
         public string Lead { get; init; } = string.Empty;
+        internal Func<CompletionItem, TextSnapshot, bool>? Accept { get; init; }
     }
 
     /// <summary>The text after the caret a list's items replace, by the first item's range past the caret.</summary>

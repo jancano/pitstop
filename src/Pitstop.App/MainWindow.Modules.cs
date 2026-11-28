@@ -1,9 +1,13 @@
+using System.Collections.Immutable;
+using Avalonia.Controls;
+using Pitstop.App.CSharp;
 using Pitstop.App.Explorer;
 using Pitstop.App.ToolWindows;
 using Pitstop.App.Workspace;
 using Pitstop.Core;
 using Pitstop.Text;
 using Pitstop.Modules;
+using Pitstop.ProjectSystem;
 
 namespace Pitstop.App;
 
@@ -32,11 +36,65 @@ public partial class MainWindow
         {
             WhyNot = _ => NeedsModuleWorkspace(), Menus = [new MenuPlace("View", 1, 3)],
         });
+        actions.Add(new IdeAction(AppActions.CppAnalysisContext, "Select C++ Analysis Context", "C++ Modules", c => ShowCppContexts(c.File!))
+        {
+            WhyNot = c => c.File is not { } file ? Refusals.NoFile
+                : session.Cpp?.AnalysisContextsFor(file.Path).Skip(1).Any() != true ? "This file has one available analysis context." : null,
+        });
+        actions.Add(new IdeAction(AppActions.InspectModuleApi, "Inspect Module API", "C++ Modules", context => ShowModuleApi(ProviderOf(context)))
+        {
+            WhyNot = context => NeedsModuleWorkspace() ?? (ProviderOf(context) is null ? "Select a module provider." : null)
+                ?? (session.Modules?.Semantics is null ? "Waiting for module source analysis." : null),
+            Menus = [new MenuPlace("Navigate", 2, 10)],
+        });
+        actions.Add(new IdeAction(AppActions.ModuleReexporters, "Find Module Re-exporters", "C++ Modules", context =>
+        {
+            ShowModuleGraph(ProviderOf(context));
+            if (moduleGraph is { } graph)
+            {
+                graph.ReexportsOnly = true;
+            }
+        })
+        {
+            WhyNot = context => NeedsModuleWorkspace() ?? (ProviderOf(context) is null || session.Modules?.Semantics is null
+                ? "Select a module with current source analysis." : null),
+        });
+        actions.Add(new IdeAction(AppActions.ModulePackage, "Reveal in Xrepo Package Manager", "C++ Modules", context =>
+        {
+            if (ProviderOf(context)?.Package is { } package)
+            {
+                ShowNativePackageInstallation(package);
+            }
+        })
+        {
+            WhyNot = context => NativeEditRefusal(context, needsTarget: false)
+                ?? (ProviderOf(context)?.Package is null ? "Select a module with a confirmed package owner." : null),
+        });
+        actions.Add(new IdeAction(AppActions.RenameModule, "Rename Module…", "C++ Modules", context => ShowModuleRename(ProviderOf(context), partition: false))
+        {
+            WhyNot = context => context.ByAgent ? Refusals.AsksThePerson : ModuleRenameRefusal(ProviderOf(context), partition: false),
+        });
+        actions.Add(new IdeAction(AppActions.RenamePartition, "Rename Partition…", "C++ Modules", context => ShowModuleRename(ProviderOf(context), partition: true))
+        {
+            WhyNot = context => context.ByAgent ? Refusals.AsksThePerson : ModuleRenameRefusal(ProviderOf(context), partition: true),
+        });
+        actions.Add(new IdeAction(AppActions.OrganizeModuleImports, "Review Duplicate Module Imports…", "C++ Modules",
+            context => IdeErrors.Observe(OrganizeModuleImportsAsync(context.File!)))
+        {
+            WhyNot = context => context.ByAgent ? Refusals.AsksThePerson : NeedsModuleWorkspace()
+                ?? (context.File is not { HoldsText: true, IsReadOnly: false, Language.Id: Pitstop.Lsp.LanguageIds.Cpp }
+                    ? "Open a writable C++ file." : session.Modules?.Semantics is null ? "Wait for module source analysis." : null),
+        });
         actions.Add(new IdeAction(AppActions.GoToModule, "Go to Module", "C++ Modules", _ =>
         {
             if (ModuleAtCaret() is { } provider)
             {
-                NavigateTo(provider.Unit.Source, default(TextPosition));
+                if (session.Modules?.Semantics?.For(provider.Unit) is not { } source
+                    || source.Directives.FirstOrDefault(directive => directive.Kind == ModuleDirectiveKind.Declaration)?.NameRange is not { } name
+                    || !NavigateModuleEvidence(source, name))
+                {
+                    NavigateTo(provider.Unit.Source, default(TextPosition));
+                }
             }
         }) { WhyNot = _ => NeedsModuleWorkspace() ?? MissingProvider(), Menus = [new MenuPlace("Navigate", 2, 8)] });
         actions.Add(new IdeAction(AppActions.RevealModule, "Reveal Module in Explorer", "C++ Modules", _ => ShowModules(ModuleAtCaret()?.Unit.Source))
@@ -47,6 +105,109 @@ public partial class MainWindow
         { WhyNot = c => NativeEditRefusal(c, needsTarget: true), Menus = [new MenuPlace("File", 0, 5)] });
 
         string? MissingProvider() => ModuleAtCaret() is null ? "Place the caret on a module with a confirmed provider." : null;
+    }
+
+    private void ShowModuleRename(ModuleProvider? subject, bool partition)
+    {
+        if (ModuleRenameRefusal(subject, partition) is not null || subject is null || session.Modules is not { Semantics: { } semantics } modules)
+        {
+            return;
+        }
+        ProjectSession owner = session;
+        ModuleRenameDialog dialog = new(modules, semantics, subject, Editors, () => session == owner && !owner.IsEnded && owner.Trusted);
+        IdeErrors.Observe(dialog.ShowDialog(this));
+    }
+
+    private string? ModuleRenameRefusal(ModuleProvider? subject, bool partition) => NeedsModuleWorkspace()
+        ?? (session.Modules?.Semantics is null ? "Wait for module source analysis."
+            : subject is not { Origin: ModuleOrigin.Workspace, Package: null } provider ? "Select a writable workspace module."
+            : partition && provider.Kind is not (ModuleUnitKind.InterfacePartition or ModuleUnitKind.InternalPartition) ? "Select an interface or internal partition."
+            : !partition && provider.Kind != ModuleUnitKind.PrimaryInterface ? "Select the primary module interface." : null);
+
+    private void ShowModuleApi(ModuleProvider? provider)
+    {
+        if (provider is null || session.Modules is not { Semantics: { } semantics } modules || !session.Trusted)
+        {
+            return;
+        }
+        ProjectSession owner = session;
+        ModuleApiDialog dialog = new(modules, provider, semantics, NavigateModuleEvidence,
+            source => owner != session || Editors.Find(source.Unit.Source) is { HoldsText: true } file
+                && ModuleSemanticAnalyzer.Digest(file.Text.Snapshot.ToString()) != source.SourceDigest);
+        IdeErrors.Observe(dialog.ShowDialog(this));
+    }
+
+    private ModuleProvider? ProviderOf(ActionContext context) => RowOf(context)?.ModuleProvider is { } selected
+        && session.Modules?.Snapshot?.Named(selected.Name).Contains(selected) == true ? selected : ModuleAtCaret();
+
+    private async Task OrganizeModuleImportsAsync(OpenDocument file)
+    {
+        if (session.Modules?.Semantics is not { } semantics || !session.Trusted || file.IsReadOnly)
+        {
+            return;
+        }
+        string? target = session.Cpp?.TargetFor(file.Path);
+        TranslationUnit[] units = [.. semantics.Dependencies.UnitsFor(file.Path).Where(unit => target is null || unit.Context.Target == target).Take(2)];
+        TextSnapshot text = file.Text.Snapshot;
+        int version = file.Text.Version;
+        ImmutableArray<ModuleSourceRange> edits = units is [TranslationUnit unit]
+            ? ModuleImportOrganization.DuplicateImports(semantics, unit, text.ToString()) : [];
+        if (edits.IsEmpty)
+        {
+            status.Text = "No duplicate module imports with current compiler evidence.";
+            return;
+        }
+        string lines = string.Join("\n", edits.Select(range =>
+        {
+            int line = text.GetPosition(range.Start).Line;
+            return $"Line {line + 1}   {text.GetLineText(line).Trim()}";
+        }));
+        if (!await ConfirmAsync("Review Duplicate Module Imports", $"Remove these duplicate import declarations from {file.Name}.\n\n{lines}", "Remove Imports", null))
+        {
+            return;
+        }
+        if (!session.Trusted || !ReferenceEquals(session.Modules?.Semantics, semantics) || Editors.Active != file || file.Text.Version != version
+            || file.IsReadOnly || session.Cpp?.TargetFor(file.Path) != target)
+        {
+            status.Text = "The source or analysis context changed after the preview.";
+            return;
+        }
+        WorkspaceEdits.ApplyTo(Editors, file, [.. edits.Select(range => new TextEdit(range.Start, range.Length, ""))]);
+    }
+
+    private bool NavigateModuleEvidence(ModuleUnitSemantics source, ModuleSourceRange range)
+    {
+        if (!session.Trusted || session.Modules?.Semantics?.For(source.Unit) != source || Editors.TextOf(source.Unit.Source) is not { } text
+            || range.End > text.Length || ModuleSemanticAnalyzer.Digest(text.ToString()) != source.SourceDigest)
+        {
+            return false;
+        }
+        NavigateTo(source.Unit.Source, text.GetPosition(range.Start));
+        return true;
+    }
+
+    private void ShowCppContexts(OpenDocument file)
+    {
+        if (session.Cpp is not { } service)
+        {
+            return;
+        }
+        MenuItem[] choices = [.. service.AnalysisContextsFor(file.Path).OrderBy(context => context.Target, StringComparer.Ordinal)
+            .Select(context =>
+            {
+                NativeConfiguration configuration = context.Configuration;
+                string title = $"{context.Target} · {configuration.Mode} · {configuration.Architecture} · {context.Standard}";
+                MenuItem item = MenuChoice.Of(title, service.TargetFor(file.Path) == context.Target, () => service.SelectAnalysisTarget(file, context.Target));
+                string providers = string.Join(", ", session.Modules?.Snapshot?.Providers.Where(provider => provider.Unit.Context.Target == context.Target
+                    && PathNames.Same(provider.Unit.Source, file.Path)).Select(provider => provider.Name).Distinct(StringComparer.Ordinal) ?? []);
+                ToolTip.SetTip(item, $"{configuration.Platform} · {configuration.Toolchain ?? "Default toolchain"}"
+                    + (providers.Length == 0 ? "" : $" · {providers}") + $"\n{string.Join(' ', context.Arguments)}");
+                return item;
+            })];
+        if (choices.Length > 1)
+        {
+            Open(new ContextMenu { ItemsSource = choices }, TargetFrameworkButton);
+        }
     }
 
     private string? NeedsModuleWorkspace() => session.Xmake is not { IsXmake: true } ? Refusals.NoXmakeProject
@@ -90,6 +251,7 @@ public partial class MainWindow
             document = index.UnitsFor(active.Path).Where(unit => target is null || unit.Context.Target == target)
                 .OrderBy(unit => unit.Context.Target, StringComparer.Ordinal).FirstOrDefault();
         }
+        moduleGraph.Semantics = session.Modules?.Semantics;
         moduleGraph.Show(index, session.Modules?.Status ?? "Open a trusted Xmake workspace to scan modules.", focus, document);
     }
 

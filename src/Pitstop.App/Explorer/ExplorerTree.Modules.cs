@@ -41,7 +41,8 @@ public sealed partial class ExplorerTree
         }))
         {
             rows.Add(new(NodeKind.ModuleGroup, group.Key, null, 1, false,
-                _ => [.. group.GroupBy(provider => provider.PrimaryName, StringComparer.Ordinal).Select(module => ModuleRow(module.Key, group.Key, module))])
+                _ => [.. group.GroupBy(provider => provider.PrimaryName, StringComparer.Ordinal)
+                    .Select(module => ModuleRowWithImplementations(module.Key, group.Key, module, index.Semantics))])
             { ViewKey = $"modules:target:{group.Key}" });
         }
         ModuleDependency[] unresolved = [.. snapshot.Dependencies.Where(edge => edge.Provider is null)];
@@ -53,17 +54,36 @@ public sealed partial class ExplorerTree
                     .. snapshot.Missing.Select(source => new ExplorerNode(NodeKind.XmakeStatus, Path.GetFileName(source), null, 2, false, null, "Unscanned") { Tip = source })])
             { ViewKey = "modules:unresolved" });
         }
+        IGrouping<(string Name, string? Target), ModuleProvider>[] duplicates = [.. snapshot.Providers
+            .Where(provider => provider.Kind == ModuleUnitKind.PrimaryInterface && provider.Unit.Context.Target is not null)
+            .GroupBy(provider => (provider.Name, provider.Unit.Context.Target))
+            .Where(group => group.Select(provider => provider.Unit.Source).Distinct(PathNames.Comparer).Take(2).Count() > 1)];
+        if (duplicates.Length > 0)
+        {
+            rows.Add(new(NodeKind.ModuleGroup, "Conflicting providers", null, 1, false, _ => [.. duplicates.SelectMany(group =>
+                group.Select(provider => new ExplorerNode(NodeKind.File, provider.Name, provider.Unit.Source, 2, false, null,
+                    $"Several primary interfaces in {group.Key.Target}") { ModuleProvider = provider, Tip = provider.Unit.Source }))])
+            { ViewKey = "modules:conflicts" });
+        }
         return rows;
     }
 
-    private static ExplorerNode ModuleRow(string name, string group, IEnumerable<ModuleProvider> providers) =>
-        new(NodeKind.NamedModule, name, null, 2, false, _ => [.. providers.Select(provider =>
+    private static ExplorerNode ModuleRowWithImplementations(string name, string group, IEnumerable<ModuleProvider> providers, ModuleSemantics? semantics)
+    {
+        ModuleProvider[] primary = [.. providers.Where(provider => provider.Kind == ModuleUnitKind.PrimaryInterface).Take(2)];
+        return new(NodeKind.NamedModule, name, null, 2, false, _ => [.. providers.Select(provider =>
             new ExplorerNode(NodeKind.File, provider.Name, provider.Unit.Source, 3, false, null, ModuleLabel(provider.Kind))
             {
                 Tip = provider.Unit.Source,
                 ModuleKind = provider.Kind,
+                ModuleProvider = provider,
                 ViewKey = $"modules:unit:{group}:{provider.Name}:{provider.Unit.Output}",
-            })]) { ViewKey = $"modules:name:{group}:{name}" };
+            }), .. implementations()]) { ViewKey = $"modules:name:{group}:{name}", ModuleProvider = primary is [ModuleProvider single] ? single : null };
+
+        IEnumerable<ExplorerNode> implementations() => (semantics is null ? Enumerable.Empty<ModuleUnitSemantics>() : providers.SelectMany(semantics.Implementations).DistinctBy(item => item.Unit.Id))
+            .Select(item => new ExplorerNode(NodeKind.File, Path.GetFileName(item.Unit.Source), item.Unit.Source, 3, false, null, ModuleLabel(item.Kind))
+            { Tip = item.Unit.Source, ModuleKind = item.Kind, ViewKey = $"modules:implementation:{group}:{item.Unit.Output}" });
+    }
 
     internal static string ModuleLabel(ModuleUnitKind kind) => kind switch
     {

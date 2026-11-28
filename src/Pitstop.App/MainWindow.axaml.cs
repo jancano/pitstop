@@ -1343,6 +1343,11 @@ public partial class MainWindow : IdeWindow
     private void UpdateStatus()
     {
         status.ShowFile(Editors.Active, Folder, Editors.CodeEditor, LanguageLabel());
+        if (Editors.Active is { } file && session.Cpp is { } cpp && cpp.AnalysisContextsFor(file.Path).Skip(1).Any()
+            && cpp.TargetFor(file.Path) is { } target)
+        {
+            status.ShowNativeContext(target);
+        }
         ShowTitle();
     }
 

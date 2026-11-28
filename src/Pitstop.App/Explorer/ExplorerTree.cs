@@ -1074,6 +1074,7 @@ public sealed class ExplorerNode : Observable, ITreeRow
     internal string? ViewKey { get; init; }
     internal XmakeTarget? NativeTarget { get; init; }
     internal Pitstop.Modules.ModuleUnitKind? ModuleKind { get; init; }
+    internal Pitstop.Modules.ModuleProvider? ModuleProvider { get; init; }
 
     /// <summary>A quieter word beside the name: a package's version, a project's frameworks (which an evaluation changes).</summary>
     public string? Detail

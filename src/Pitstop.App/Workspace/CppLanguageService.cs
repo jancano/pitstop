@@ -19,6 +19,7 @@ public sealed class CppLanguageService : IAsyncDisposable
     private readonly XmakeWorkspaceSession xmake;
     private readonly Func<string, string, string, CancellationToken, Task<LanguageSession>> start;
     private readonly Dictionary<OpenDocument, CppEditorDocument> documents = [];
+    private readonly Dictionary<string, string> selectedTargets = new(PathNames.Comparer);
     private readonly Debounce restart;
     private XmakeWorkspace? snapshot;
     private CppCompilation? compilation;
@@ -29,6 +30,7 @@ public sealed class CppLanguageService : IAsyncDisposable
     private Task<PendingServer>? launched;
     private int generation;
     private bool recovered;
+    private bool contextChanged;
     private bool closed;
 
     internal CppLanguageService(string root, string state, XmakeWorkspaceSession xmake,
@@ -48,7 +50,26 @@ public sealed class CppLanguageService : IAsyncDisposable
 
     public CppEditorDocument? For(OpenDocument document) => documents.GetValueOrDefault(document);
 
-    internal string? TargetFor(string path) => compilation?.CommandsFor(path).FirstOrDefault()?.Target;
+    internal string? TargetFor(string path) => compilation is { } context && selectedTargets.GetValueOrDefault(path) is { } chosen
+        && context.AnalysisContextsFor(path).Any(candidate => candidate.Target == chosen) ? chosen : compilation?.CommandsFor(path).FirstOrDefault()?.Target;
+
+    public IEnumerable<CppAnalysisContext> AnalysisContextsFor(string path) => compilation?.AnalysisContextsFor(path) ?? [];
+
+    internal bool SelectAnalysisTarget(OpenDocument document, string target)
+    {
+        if (closed || !documents.ContainsKey(document) || !WorkspaceTrust.Trusts(root) || !ReferenceEquals(compilation?.Workspace, snapshot)
+            || !AnalysisContextsFor(document.Path).Any(context => context.Target == target) || TargetFor(document.Path) == target)
+        {
+            return false;
+        }
+        selectedTargets[document.Path] = target;
+        contextChanged = true;
+        recovered = false;
+        Invalidate(keepCompilation: true);
+        Say($"Switching C++ analysis to {target}");
+        restart.Restart();
+        return true;
+    }
 
     public string? Label(OpenDocument document)
     {
@@ -210,7 +231,9 @@ public sealed class CppLanguageService : IAsyncDisposable
                 {
                     return;
                 }
-                CppCompilation context = compilation ?? await BackgroundWork.Run(() => CppCompilation.ReadAsync(current, cancel), cancel);
+                Dictionary<string, string> choices = new(selectedTargets, PathNames.Comparer);
+                CppCompilation context = !contextChanged && compilation is { } retained ? retained
+                    : await BackgroundWork.Run(() => CppCompilation.ReadAsync(current, choices, cancel), cancel);
                 Task<PendingServer> launching = BackgroundWork.Unheld(async () => new PendingServer(
                     await start(root, context.Database, logs, cancel).ConfigureAwait(false)), cancel);
                 launched = launching;
@@ -228,6 +251,7 @@ public sealed class CppLanguageService : IAsyncDisposable
                 session = connected;
                 connected.Server.RequestLifetime = cancel;
                 compilation = context;
+                contextChanged = false;
                 connected.Server.Exited += (_, problem) => UiThread.Post(() => ServerExited(connected, problem));
                 if (connected.Server.Ended is { } problem)
                 {

@@ -334,6 +334,13 @@ public static class AppActions
 
     public const string Build = "app.build";
     public const string ShowModules = "app.modules.explorer";
+    public const string CppAnalysisContext = "app.modules.analysisContext";
+    public const string InspectModuleApi = "app.modules.inspectApi";
+    public const string RenameModule = "app.modules.rename";
+    public const string RenamePartition = "app.modules.renamePartition";
+    public const string ModulePackage = "app.modules.package";
+    public const string ModuleReexporters = "app.modules.reexporters";
+    public const string OrganizeModuleImports = "app.modules.organizeImports";
     public const string ModuleGraph = "app.modules.graph";
     public const string GoToModule = "app.modules.navigate";
     public const string RevealModule = "app.modules.reveal";

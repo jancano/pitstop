@@ -12,6 +12,7 @@ public sealed class CppCompilation
     private readonly ImmutableDictionary<string, ImmutableArray<CppCommand>> commands;
     private readonly ImmutableDictionary<string, ImmutableArray<INativeTarget>> owners;
     private readonly string database;
+    private ILookup<string, CppAnalysisContext> available = Array.Empty<CppAnalysisContext>().ToLookup(context => context.File, PathNames.Comparer);
 
     private CppCompilation(INativeWorkspace workspace, string database, IEnumerable<CppCommand> entries)
     {
@@ -29,6 +30,8 @@ public sealed class CppCompilation
     public string Database => database;
 
     public ImmutableArray<CppCommand> CommandsFor(string path) => commands.GetValueOrDefault(path, []);
+
+    public IEnumerable<CppAnalysisContext> AnalysisContextsFor(string path) => available[path];
 
     public bool IsModuleInput(string path) => CommandsFor(path).Any(c => c.IsModule);
 
@@ -54,7 +57,10 @@ public sealed class CppCompilation
         return rows[0].Target is { } active ? $"{active} (of {targets.Length} {Workspace.ProviderName} targets)" : $"selected {Workspace.ProviderName} command";
     }
 
-    public static async Task<CppCompilation> ReadAsync(INativeWorkspace workspace, CancellationToken cancel)
+    public static Task<CppCompilation> ReadAsync(INativeWorkspace workspace, CancellationToken cancel) =>
+        ReadAsync(workspace, new Dictionary<string, string>(PathNames.Comparer), cancel);
+
+    public static async Task<CppCompilation> ReadAsync(INativeWorkspace workspace, IReadOnlyDictionary<string, string> selectedTargets, CancellationToken cancel)
     {
         string provider = workspace.ProviderName;
         if (workspace.CompilationDatabases is not { } database)
@@ -91,17 +97,27 @@ public sealed class CppCompilation
         {
             throw new ClangdException($"{provider}'s semantic compilation database is empty. Configure a C or C++ target.");
         }
+        ILookup<string, CppAnalysisContext> contexts = entries.Where(entry => entry.Command.Target is not null)
+            .GroupBy(entry => entry.Command.File, PathNames.Comparer)
+            .SelectMany(group => group.DistinctBy(entry => entry.Command.Target, StringComparer.Ordinal).Select(entry =>
+            {
+                ImmutableArray<string> arguments = [.. JsonMembers.Texts(entry.Row, "arguments")];
+                string standard = arguments.FirstOrDefault(flag => flag.StartsWith("-std=", StringComparison.Ordinal))?[5..] ?? "Compiler default";
+                return new CppAnalysisContext(group.Key, entry.Command.Target!, workspace.Configuration, standard, arguments);
+            })).ToLookup(context => context.File, PathNames.Comparer);
         // Give clangd one target's commands for a shared source while preserving BMI and object command order.
         HashSet<string> shared = new(membership.Where(group => group.Distinct(StringComparer.Ordinal).Count() > 1).Select(group => group.Key), PathNames.Comparer);
         if (shared.Count == 0)
         {
-            return new(workspace, database.Semantic, entries.Select(e => e.Command));
+            return new(workspace, database.Semantic, entries.Select(e => e.Command)) { available = contexts };
         }
         Dictionary<string, (string? Target, string? Output, string? Row)> selected = new(PathNames.Comparer);
         foreach (IGrouping<string, (CppCommand Command, JsonElement Row)> group in
             entries.Where(e => shared.Contains(e.Command.File)).GroupBy(e => e.Command.File, PathNames.Comparer))
         {
-            (CppCommand Command, JsonElement Row) first = group.OrderBy(e => e.Command.Target is null).ThenBy(e => e.Command.Target, StringComparer.Ordinal)
+            string? target = selectedTargets.GetValueOrDefault(group.Key);
+            (CppCommand Command, JsonElement Row) first = group.OrderBy(e => target is not null && e.Command.Target != target)
+                .ThenBy(e => e.Command.Target is null).ThenBy(e => e.Command.Target, StringComparer.Ordinal)
                 .ThenBy(e => e.Command.Output, StringComparer.Ordinal).ThenBy(e => e.Row.GetRawText(), StringComparer.Ordinal).First();
             selected[group.Key] = (first.Command.Target, first.Command.Output, first.Row.GetRawText());
         }
@@ -112,9 +128,12 @@ public sealed class CppCompilation
         Directory.CreateDirectory(Path.GetDirectoryName(pathToDatabase)!);
         cancel.ThrowIfCancellationRequested();
         AtomicFile.Write(pathToDatabase, JsonSerializer.SerializeToUtf8Bytes(entries.Select(e => e.Row)));
-        return new(workspace, pathToDatabase, entries.Select(e => e.Command));
+        return new(workspace, pathToDatabase, entries.Select(e => e.Command)) { available = contexts };
     }
 
 }
 
 public sealed record CppCommand(string File, string? Output, string? ExplicitLanguage, bool IsModule, string? Target);
+
+public sealed record CppAnalysisContext(string File, string Target, NativeConfiguration Configuration, string Standard,
+    ImmutableArray<string> Arguments);

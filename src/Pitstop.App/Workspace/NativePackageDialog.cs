@@ -15,6 +15,7 @@ namespace Pitstop.App.Workspace;
 
 internal sealed class NativePackageDialog : IdeWindow
 {
+    private readonly Expander installedSection = new() { Header = "Installed for this project" };
     private readonly XmakeWorkspaceSession session;
     private readonly Func<string, bool> hasUnsavedChanges;
     private readonly XrepoService service = new();
@@ -254,19 +255,16 @@ internal sealed class NativePackageDialog : IdeWindow
                 new ToolFlow { Children = { addProjectSource, removeProjectSource } },
             } },
         });
-        details.Children.Add(new Expander
+        installedSection.Content = new StackPanel { Spacing = FormRows.Between, Children =
         {
-            Header = "Installed for this project",
-            Content = new StackPanel { Spacing = FormRows.Between, Children =
-            {
-                FormRows.Of("Target filter", installedTarget),
-                installedSummary,
-                installed,
-                installationPath,
-                new ToolFlow { Children = { openInstallation, browseFiles, openPackageFile } },
-                packageFiles,
-            } },
-        });
+            FormRows.Of("Target filter", installedTarget),
+            installedSummary,
+            installed,
+            installationPath,
+            new ToolFlow { Children = { openInstallation, browseFiles, openPackageFile } },
+            packageFiles,
+        } };
+        details.Children.Add(installedSection);
         details.Children.Add(new Expander
         {
             Header = "Dependency graph",
@@ -298,6 +296,15 @@ internal sealed class NativePackageDialog : IdeWindow
         };
         status.Text = "Refresh the catalog to list packages in configured local repositories.";
         WorkspaceChanged(null, EventArgs.Empty);
+    }
+
+    internal void RevealInstallation(NativePackageInstallation package)
+    {
+        installedSection.IsExpanded = true;
+        installedTarget.SelectedItem = package.Target;
+        installed.SelectedItem = installed.Items.OfType<NativePackageInstallation>().FirstOrDefault(item =>
+            item.Name == package.Name && item.Version == package.Version && PathNames.Same(item.Directory, package.Directory));
+        Opened += (_, _) => installedSection.BringIntoView();
     }
 
     private static Button Button(string name, Func<Task> action)

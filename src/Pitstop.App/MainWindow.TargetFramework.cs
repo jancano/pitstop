@@ -27,7 +27,8 @@ public partial class MainWindow
     }
 
     /// <summary>The status bar's context widget was clicked: Target Framework offers the file's others.</summary>
-    private void OnTargetFrameworkClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => Request(A.TargetFramework);
+    private void OnTargetFrameworkClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        Request(Editors.Active?.Language.Service == Languages.LanguageService.Clangd ? A.CppAnalysisContext : A.TargetFramework);
 
     /// <summary>What the status bar's context widget says of the file shown (its target framework); null while it shows none.</summary>
     public string? TargetFrameworkShown => status.Context;

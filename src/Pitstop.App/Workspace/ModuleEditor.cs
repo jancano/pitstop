@@ -1,6 +1,8 @@
 using System.Text.RegularExpressions;
 using Pitstop.App.CSharp;
+using Pitstop.App.Editors;
 using Pitstop.Core;
+using Pitstop.Editor;
 using Pitstop.Lsp;
 using Pitstop.Text;
 using Pitstop.Modules;
@@ -9,6 +11,105 @@ namespace Pitstop.App.Workspace;
 
 internal static partial class ModuleEditor
 {
+    internal static bool IsCode(OpenDocument file, int caret) => file.Language.Id == LanguageIds.Cpp && caret > 0
+        && file.Highlighter?.GetSpans(file.Text.Snapshot, caret - 1, 1).Any(span => span.Kind is TokenKind.Comment or TokenKind.DocComment
+            or TokenKind.String or TokenKind.StringEscape or TokenKind.Excluded or TokenKind.Preprocessor) != true;
+
+    internal static CodeCompletion.OwnItems? Autoimport(ModuleWorkspaceSession? session, string path, string? target,
+        TextSnapshot text, int caret)
+    {
+        if (session?.Semantics is not { } semantics || target is null || !WorkspaceTrust.Trusts(semantics.Dependencies.Workspace.Root)
+            || text.Length > 512 * 1024)
+        {
+            return null;
+        }
+        ModuleWorkspace graph = semantics.Dependencies;
+        TranslationUnit[] units = [.. Units(graph, path, target).Take(2)];
+        if (units is not [TranslationUnit unit])
+        {
+            return null;
+        }
+        string? owner = semantics.For(unit)?.ModuleName;
+        TextPosition position = text.GetPosition(caret);
+        int line = text.GetLineStart(position.Line);
+        Match input = SymbolPrefix().Match(text.GetLineText(position.Line)[..(caret - line)]);
+        if (!input.Success || input.Groups["name"].Length < 2 || ModuleImportPlacement.Find(text.ToString(), caret, owner) is not { } placement)
+        {
+            return null;
+        }
+        Group prefix = input.Groups["name"];
+        string scope = input.Groups["scope"].Value;
+        LspPosition at = ServerLines.Of(text).PositionOf(placement.Offset);
+        HashSet<ModuleIdentity> imported = [];
+        HashSet<ModuleIdentity> visible = [.. graph.Dependencies.Where(edge => edge.Consumer.Context.Target == target)
+            .Select(edge => edge.Provider?.Identity).OfType<ModuleIdentity>()];
+        HashSet<string> packageDirectories = [.. graph.Workspace.InstalledPackages.Where(package => package.Target == target).Select(package => package.Directory)];
+        foreach (string name in placement.ExistingImports)
+        {
+            ModuleProvider[] providers = [.. graph.Named(name).Where(Accessible).Take(2)];
+            if (providers is [ModuleProvider existing])
+            {
+                imported.Add(existing.Identity);
+                imported.UnionWith(semantics.ReexportedProviders(existing).Select(provider => provider.Identity));
+            }
+        }
+        List<CompletionItem> suggestions = [];
+        foreach (IGrouping<string, ModuleProvider> group in graph.Providers.Where(provider => provider.Kind == ModuleUnitKind.PrimaryInterface
+            && provider.PrimaryName != owner?.Split(':', 2)[0] && Accessible(provider)).GroupBy(provider => provider.Name, StringComparer.Ordinal))
+        {
+            if (group.Take(2).Count() != 1 || placement.ExistingImports.Contains(group.Key) || imported.Contains(group.First().Identity))
+            {
+                continue;
+            }
+            ModuleProvider provider = group.First();
+            foreach (ModuleApiSymbol entry in semantics.Api(provider).Where(entry => entry.Symbol.Visibility == ModuleSymbolVisibility.Exported
+                && !imported.Contains(entry.Owner.Identity) && entry.Symbol.Name.StartsWith(prefix.Value, StringComparison.OrdinalIgnoreCase)
+                && (scope.Length == 0 || entry.Symbol.QualifiedName == scope.TrimStart(':') + entry.Symbol.Name))
+                .DistinctBy(entry => (entry.Symbol.QualifiedName, entry.Symbol.Signature, entry.Symbol.Kind)))
+            {
+                ModuleSymbol symbol = entry.Symbol;
+                suggestions.Add(new()
+                {
+                    Label = symbol.Name,
+                    Kind = symbol.Kind switch
+                    {
+                        "FunctionDecl" or "FunctionTemplateDecl" => CompletionItemKind.Function,
+                        "CXXRecordDecl" or "ClassTemplateDecl" => CompletionItemKind.Class,
+                        "EnumDecl" => CompletionItemKind.Enum,
+                        "NamespaceDecl" => CompletionItemKind.Module,
+                        _ => CompletionItemKind.Reference,
+                    },
+                    InsertText = scope.Length == 0 && symbol.QualifiedName.Contains("::", StringComparison.Ordinal) ? "::" + symbol.QualifiedName : symbol.Name,
+                    Detail = $"{symbol.Signature ?? symbol.QualifiedName} · import {provider.Name};",
+                    AdditionalTextEdits = [new(new(at, at), $"import {provider.Name};\n")],
+                });
+                if (suggestions.Count == 100)
+                {
+                    break;
+                }
+            }
+            if (suggestions.Count == 100)
+            {
+                break;
+            }
+        }
+        if (suggestions.Count == 0)
+        {
+            return null;
+        }
+        int start = line + prefix.Index;
+        string before = text.GetText(0, start);
+        HashSet<CompletionItem> offered = [.. suggestions];
+        return new(start, suggestions, null)
+        {
+            Accept = (item, current) => !offered.Contains(item) || ReferenceEquals(session.Semantics, semantics)
+                && current.Length >= start && current.GetText(0, start) == before && WorkspaceTrust.Trusts(graph.Workspace.Root),
+        };
+
+        bool Accessible(ModuleProvider provider) => provider.Unit.Context.Target == target || visible.Contains(provider.Identity)
+            || provider.Package is { } package && packageDirectories.Contains(package.Directory);
+    }
+
     internal static CodeCompletion.OwnItems? Complete(ModuleWorkspace? snapshot, string path, string? activeTarget, TextSnapshot text, int caret)
     {
         int line = text.GetPosition(caret).Line;
@@ -82,4 +183,7 @@ internal static partial class ModuleEditor
     // Editor input context only. Provider and dependency facts come from the scanner.
     [GeneratedRegex(@"^\s*(?<export>export\s+)?import\s+(?<name>[a-zA-Z0-9_.:]*)$")]
     private static partial Regex ImportPrefix();
+
+    [GeneratedRegex(@"(?<![\p{L}\p{N}_:.>])(?<scope>(?:::)?(?:[A-Za-z_][A-Za-z_0-9]*::)*)(?<name>[A-Za-z_][A-Za-z_0-9]*)$")]
+    private static partial Regex SymbolPrefix();
 }

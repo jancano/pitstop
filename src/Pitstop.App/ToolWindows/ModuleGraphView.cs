@@ -15,11 +15,14 @@ public sealed class ModuleGraphView : DockPanel
     private readonly TextBox search = SearchBox.Finding("Filter modules or targets");
     private readonly CheckBox external = new() { Content = "External and standard library" };
     private readonly CheckBox transitive = new() { Content = "Transitive" };
+    private readonly CheckBox reexports = new() { Content = "Re-exports only" };
     private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(Gaps.Normal) };
     private readonly Canvas diagram = new();
     private readonly ScrollViewer scroll;
     private readonly ScaleTransform zoom = new(1, 1);
     private ModuleWorkspace? graph;
+    internal ModuleSemantics? Semantics { get; set; }
+    internal bool ReexportsOnly { set => reexports.IsChecked = value; }
     private TranslationUnit? document;
     private Point? drag;
     private Vector dragOffset;
@@ -31,7 +34,7 @@ public sealed class ModuleGraphView : DockPanel
         Button larger = new() { Content = "+" };
         smaller.Click += (_, _) => Scale(0.8);
         larger.Click += (_, _) => Scale(1.25);
-        tools.Children.AddRange([search, modules, external, transitive, smaller, larger]);
+        tools.Children.AddRange([search, modules, external, transitive, reexports, smaller, larger]);
         StackPanel header = new() { Children = { tools, status } };
         SetDock(header, Dock.Top);
         Children.Add(header);
@@ -46,6 +49,7 @@ public sealed class ModuleGraphView : DockPanel
         search.TextChanged += (_, _) => Offer(modules.SelectedItem as Choice);
         external.IsCheckedChanged += (_, _) => Offer(modules.SelectedItem as Choice);
         transitive.IsCheckedChanged += (_, _) => Draw();
+        reexports.IsCheckedChanged += (_, _) => Draw();
         scroll.PointerPressed += (_, e) =>
         {
             if (e.GetCurrentPoint(scroll).Properties.IsMiddleButtonPressed)
@@ -78,6 +82,7 @@ public sealed class ModuleGraphView : DockPanel
     {
         graph = snapshot;
         document = activeDocument;
+        reexports.IsEnabled = Semantics is not null;
         status.Text = state;
         Choice? selected = focus is not null ? new(focus.Unit, focus) : activeDocument is not null ? new(activeDocument, null) : modules.SelectedItem as Choice;
         if (focus is { Origin: not ModuleOrigin.Workspace })
@@ -115,17 +120,24 @@ public sealed class ModuleGraphView : DockPanel
         TranslationUnit root = chosen.Unit;
         bool all = transitive.IsChecked == true;
         ILookup<int, ModuleProvider> providers = snapshot.Providers.ToLookup(provider => provider.Unit.Id);
-        Item[] dependencies = all ? [.. snapshot.Reachable(root, consumers: false).Where(Shown).Select(ItemOf)]
-            : [.. snapshot.Imports(root).Where(edge => edge.Provider is null || Shown(edge.Provider.Unit)).Select(edge => edge.Provider is { } provider ? ItemOf(provider.Unit)
+        bool exportOnly = reexports.IsEnabled && reexports.IsChecked == true;
+        IEnumerable<ModuleDependency> direct = exportOnly && Semantics is { } evidence ? evidence.Reexports(root) : snapshot.Imports(root);
+        Item[] dependencies = exportOnly && all && Semantics is { } exports && chosen.Provider is { } module
+            ? [.. exports.ReexportedProviders(module).Where(provider => Shown(provider.Unit)).Select(provider => ItemOf(provider.Unit) with { Detail = "Re-export" })]
+            : all && !exportOnly ? [.. snapshot.Reachable(root, consumers: false).Where(Shown).Select(ItemOf)]
+            : [.. direct.Where(edge => edge.Provider is null || Shown(edge.Provider.Unit)).Select(edge => edge.Provider is { } provider
+                ? ItemOf(provider.Unit) with { Detail = $"{ItemOf(provider.Unit).Detail} · {Relationship(edge)}" }
                 : new Item(edge.Name, edge.Resolution.ToString(), null))];
-        Item[] consumers = [.. (all ? snapshot.Reachable(root, consumers: true) : snapshot.Consumers(root).Select(edge => edge.Consumer))
+        IEnumerable<ModuleDependency> incoming = exportOnly && Semantics is { } semantic ? snapshot.Consumers(root).Where(edge => semantic.Reexports(edge.Consumer).Contains(edge))
+            : snapshot.Consumers(root);
+        Item[] consumers = [.. (all && !exportOnly ? snapshot.Reachable(root, consumers: true) : incoming.Select(edge => edge.Consumer))
             .Where(Shown).DistinctBy(unit => unit.Id).Select(ItemOf)];
         int rows = Math.Max(dependencies.Length, consumers.Length);
         diagram.Width = 810;
         diagram.Height = Math.Max(140, 100 + Math.Min(rows, 150) * 48);
-        Label(all ? "Transitive dependencies" : "Direct dependencies", 20);
+        Label(exportOnly ? "Re-exported modules" : all ? "Transitive dependencies" : "Direct dependencies", 20);
         Label(snapshot.IsCyclic(root) ? "Selected unit · dependency cycle" : "Selected compilation unit", 285);
-        Label(all ? "Potential transitive impact" : "Direct consumers", 550);
+        Label(exportOnly ? "Direct re-exporters" : all ? "Potential transitive impact" : "Direct consumers", 550);
         Node(ItemOf(root), 285, 56);
         Column(dependencies, 20, fromLeft: true);
         Column(consumers, 550, fromLeft: false);
@@ -134,6 +146,15 @@ public sealed class ModuleGraphView : DockPanel
             unit.Context.Target ?? "Unknown target", unit.Source);
 
         bool Shown(TranslationUnit unit) => external.IsChecked == true || PathNames.Within(unit.Source, snapshot.Workspace.Root);
+
+        string Relationship(ModuleDependency edge) => Semantics?.For(edge.Consumer) is { } unit
+            ? unit.Directives.FirstOrDefault(item => item.Kind is ModuleDirectiveKind.Import or ModuleDirectiveKind.Reexport
+                && ModuleSemantics.ResolveName(unit.ModuleName, item.Name!) == edge.Name)?.Kind switch
+            {
+                ModuleDirectiveKind.Reexport => "Re-export",
+                ModuleDirectiveKind.Import => "Import",
+                _ => unit.DirectivesComplete ? "Compiler dependency" : "Dependency",
+            } : "Dependency";
 
         void Column(Item[] items, int x, bool fromLeft)
         {

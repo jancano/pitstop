@@ -14,6 +14,7 @@ public sealed class ModuleWorkspaceSession
     private CancellationTokenSource? active;
     private Task<ModuleWorkspace>? worker;
     private Task<ModuleSemantics>? semanticWorker;
+    private bool sourceOnly;
     private bool closed;
 
     internal ModuleWorkspaceSession(XmakeWorkspaceSession xmake)
@@ -25,6 +26,7 @@ public sealed class ModuleWorkspaceSession
 
     public ModuleWorkspace? Snapshot { get; private set; }
     public ModuleSemantics? Semantics { get; private set; }
+    internal ModuleSemantics? PreviousSemantics { get; private set; }
     internal Func<ModuleScanner> CreateScanner { get; init; } = () => new();
     public string Status { get; private set; } = "Waiting for Xmake configuration";
     public event EventHandler? Changed;
@@ -47,7 +49,9 @@ public sealed class ModuleWorkspaceSession
         }
         active?.Cancel();
         refresh.Stop();
+        sourceOnly = false;
         Snapshot = null;
+        PreviousSemantics = desired is null ? null : Semantics ?? PreviousSemantics;
         Semantics = null;
         Status = desired is null ? xmake.Problem ?? "Waiting for Xmake configuration" : "Scanning C++ module dependencies…";
         Changed?.Invoke(this, EventArgs.Empty);
@@ -55,6 +59,21 @@ public sealed class ModuleWorkspaceSession
         {
             refresh.Restart();
         }
+    }
+
+    internal void RefreshSourceAnalysis()
+    {
+        if (closed || Snapshot is null)
+        {
+            return;
+        }
+        active?.Cancel();
+        refresh.Stop();
+        sourceOnly = true;
+        PreviousSemantics = Semantics ?? PreviousSemantics;
+        Semantics = null;
+        Changed?.Invoke(this, EventArgs.Empty);
+        refresh.Restart();
     }
 
     internal void FilesChanged(FolderChanges changes)
@@ -89,21 +108,30 @@ public sealed class ModuleWorkspaceSession
             {
                 return;
             }
-            ModuleScanner scanner = CreateScanner();
-            worker = BackgroundWork.Run(() => scanner.ScanAsync(workspace, current.Token), current.Token);
-            ModuleWorkspace snapshot = await worker;
-            if (Current())
+            ModuleWorkspace snapshot;
+            if (sourceOnly && Snapshot is { } retained && ReferenceEquals(retained.Workspace, workspace))
             {
+                snapshot = retained;
+            }
+            else
+            {
+                ModuleScanner scanner = CreateScanner();
+                worker = BackgroundWork.Run(() => scanner.ScanAsync(workspace, current.Token), current.Token);
+                snapshot = await worker;
+                if (!Current())
+                {
+                    return;
+                }
                 Snapshot = snapshot;
                 Status = snapshot.Problem ?? (snapshot.IsComplete ? "Module scan complete" : "Module scan incomplete. Some dependencies or sources could not be resolved.");
                 Changed?.Invoke(this, EventArgs.Empty);
-                semanticWorker = BackgroundWork.Run(() => analyzer.ScanAsync(snapshot, current.Token), current.Token);
-                ModuleSemantics semantics = await semanticWorker;
-                if (Current())
-                {
-                    Semantics = semantics;
-                    Changed?.Invoke(this, EventArgs.Empty);
-                }
+            }
+            semanticWorker = BackgroundWork.Run(() => analyzer.ScanAsync(snapshot, current.Token), current.Token);
+            ModuleSemantics semantics = await semanticWorker;
+            if (Current())
+            {
+                Semantics = semantics;
+                Changed?.Invoke(this, EventArgs.Empty);
             }
         }
         catch (OperationCanceledException) when (current.IsCancellationRequested)
@@ -127,6 +155,7 @@ public sealed class ModuleWorkspaceSession
     {
         closed = true;
         Snapshot = null;
+        PreviousSemantics = null;
         Semantics = null;
         xmake.Changed -= XmakeChanged;
         refresh.Stop();

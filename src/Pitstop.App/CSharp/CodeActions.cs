@@ -46,7 +46,7 @@ internal sealed partial class CodeActions(AssistContext context, PopupPlacement 
     public Func<string, string, string, Task<bool>>? ConfirmFix { get; set; }
 
     internal IReadOnlyList<EditorFix> OwnFixes(OpenDocument? file, int offset) =>
-        file is null ? [] : [.. EditorFixes?.Invoke(file, offset) ?? [], .. context.Languages.Fixes(file, offset)];
+        file is null ? [] : [.. EditorFixes?.Invoke(file, offset) ?? [], .. context.Languages.Fixes(file, offset), .. ModuleImportFixes(file, offset)];
 
     /// <summary>Passenger's own fixes at an offset of a file (<see cref="OwnFixes"/>) once each language's reading of it is
     /// up to its text: what Show Context Actions and an agent's code_actions both list first.</summary>

@@ -36,9 +36,11 @@ public sealed class ModuleSemantics
 
     public ModuleWorkspace Dependencies { get; }
     public Guid Generation { get; } = Guid.NewGuid();
+    public DateTimeOffset CreatedAt { get; } = DateTimeOffset.UtcNow;
     public int ReusedAsts { get; internal init; }
     public IEnumerable<ModuleUnitSemantics> Units => units.Values;
-    public ModuleUnitSemantics? For(TranslationUnit unit) => units.GetValueOrDefault(unit.Id);
+    public ModuleUnitSemantics? For(TranslationUnit unit) =>
+        units.GetValueOrDefault(unit.Id) is { } facts && facts.Unit == unit ? facts : null;
 
     public IEnumerable<ModuleUnitSemantics> Implementations(ModuleProvider provider) => Units.Where(unit =>
         unit.Kind == ModuleUnitKind.Implementation && unit.ModuleName == provider.PrimaryName

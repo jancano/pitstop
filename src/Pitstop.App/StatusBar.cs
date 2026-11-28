@@ -265,6 +265,14 @@ public sealed class StatusBar
     /// <summary>The context the file shown is analysed in, as its widget says it; null while it shows none.</summary>
     public string? Context => framework.IsVisible ? frameworkText.Text : null;
 
+    internal void ShowNativeContext(string target)
+    {
+        framework.IsVisible = true;
+        frameworkText.Text = target;
+        ToolTip.SetTip(framework, $"C++ analysis uses {target}. Click to select an analysis target.");
+        Avalonia.Automation.AutomationProperties.SetName(framework, $"C++ analysis target: {target}");
+    }
+
     /// <summary>The file's language, with the language server's state or work beside it as the window words it.</summary>
     public void ShowLanguage(string label) => language.Text = label;
 
