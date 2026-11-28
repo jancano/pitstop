@@ -12,11 +12,12 @@ public static class ModuleImportOrganization
         }
         HashSet<string> seen = new(StringComparer.Ordinal);
         ImmutableArray<ModuleSourceRange>.Builder removals = ImmutableArray.CreateBuilder<ModuleSourceRange>();
+        ILookup<string, ModuleDependency> bindings = semantics.Dependencies.Imports(unit).ToLookup(edge => edge.Name, StringComparer.Ordinal);
         int previousEnd = -1;
         foreach (ModuleDirective directive in source.Directives)
         {
             if (directive is not { Kind: ModuleDirectiveKind.Import, Name: { } name } || name.StartsWith(':')
-                || semantics.Dependencies.Imports(unit).Count(edge => edge.Name == name && edge.Provider is not null) != 1)
+                || !HasOneProvider(bindings[name]))
             {
                 seen.Clear();
                 previousEnd = -1;
@@ -43,4 +44,8 @@ public static class ModuleImportOrganization
         }
         return removals.ToImmutable();
     }
+
+    private static bool HasOneProvider(IEnumerable<ModuleDependency> bindings) =>
+        bindings.All(edge => edge.Provider is not null)
+        && bindings.Select(edge => edge.Provider?.Identity).Distinct().Take(2).Count() == 1;
 }
