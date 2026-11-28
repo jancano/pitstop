@@ -73,6 +73,9 @@ internal sealed partial class DebugProbe
         await VerifyAsync("function-breakpoint", () => FunctionBreakpointAsync(plan), optional: true);
         await VerifyAsync("conditional-hit-log-breakpoints", () => ConditionalBreakpointsAsync(plan), optional: true);
         await VerifyAsync("cpp-exception", () => ExceptionProbeAsync(plan), optional: true);
+        await VerifyAsync("memory-change", () => MemoryChangeAsync(plan));
+        await VerifyAsync("instruction-step-and-breakpoint", () => InstructionStopAsync(plan), optional: true);
+        await VerifyAsync("data-breakpoint", () => DataBreakpointAsync(plan), optional: true);
         await VerifyAsync("dynamic-breakpoint", async () =>
         {
             DapBreakpoint? initial = null;

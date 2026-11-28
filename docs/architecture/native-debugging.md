@@ -43,7 +43,7 @@ Use the existing execution toolbar to pause, continue, step into, step over, ste
 
 Frames retain the adapter's function name and source information. Stack requests initially fetch at most 64 frames. Selecting a frame changes navigation and its variable context. Pitstop reads normal local scope data and expands other scopes and children on demand. For large groups it requests pages of 100. It displays values and child references supplied by LLDB, including verified libc++ string summaries and vector, map and tuple children where available. A variable can be uninitialized at a breakpoint before its declaration is executed. An optimized-out or unavailable value remains as LLDB reports it.
 
-Native watches are kept with workspace state. Use the Variables context menu to add, edit or remove a watch. Automatic watches and editor inspection use identifiable variable data already returned by the adapter for the current frame. Use **Evaluate Expression** in the Debugger or enter an expression in the **Debug Console** to evaluate it explicitly in the selected paused frame. C++ expressions may execute program code. Variable assignment, memory writes and debugger commands remain outside this integration.
+Native watches are kept with workspace state. Use the Variables context menu to add, edit or remove a watch. Automatic watches and editor inspection use identifiable variable data already returned by the adapter for the current frame. Use **Evaluate Expression** in the Debugger or enter an expression in the **Debug Console** to evaluate it explicitly in the selected paused frame. C++ expressions may execute program code. While paused, use the **Memory** tab to inspect a bounded page and expand **Registers** in Variables to see the adapter's register groups. [Advanced native debugging](advanced-native-debugging.md)
 
 Language-module context comes from matching the stopped source to the captured compiler-backed module snapshot. A unique confirmed provider can label a frame or breakpoint and point to the Module Explorer. Multiple compilation contexts remain ambiguous. DAP loaded modules are executable images and libraries, independent of C++ language modules. [Module Intelligence](module-intelligence.md)
 
@@ -113,7 +113,7 @@ The Phase 8 matrix records the adapter's advertised capabilities separately from
 | Stack and variables | Thread and frame selection, local scopes, lazy STL children, watches and explicit evaluation | Real adapter values and actual voided handles when switching frame or resuming. |
 | Console and attachment | DAP output and exit, ConPTY stdin/stdout/stderr, explicit local PID, disconnect and release | Interactive fixture returns exit 17. The fixture attached to remains live after Detach. |
 | Module context | Source matches linked to confirmed named-module and partition providers in the captured compilation context | Debug frames for the exported partition and facade show separate module labels. The separate implementation unit can have unknown ownership. |
-| Advanced debugger views | Reserved for later work | Memory, registers, disassembly, instruction stepping and data breakpoints stay out of the desktop integration. |
+| Advanced debugger views | See the Phase 9.5 capability evidence | [Advanced native debugging](advanced-native-debugging.md) |
 
 ### Screenshots
 
@@ -146,6 +146,6 @@ The measurements are from Windows 11 x64 build 26300 on a Ryzen 9 3900X with 24 
 
 The session requests the first 64 stack frames and reads the selected frame. Variables expand on demand in groups of up to 100 per request. Native inline values are cleared on resume and during a frame change. Watches are resolved from already fetched variables without repeated evaluation requests.
 
-## Phase 9.5 follow-up
+## Advanced native debugging
 
-Validate instruction-level stepping, disassembly, registers, memory and data breakpoints individually before exposing them in the desktop or MCP. Expand exception filters and optimized-build coverage, including generated source paths and DLL unload and reload. Investigate additional terminal modes and toolchains on their actual platforms. Keep binary image inspection separate from the Module Explorer, and extend confirmed debugger module context as compiler evidence improves. The Xrepo installation UI remains separate work.
+The [advanced native debugging report](advanced-native-debugging.md) tracks the desktop Memory tab, register inspection, and standalone LLDB capability probes.

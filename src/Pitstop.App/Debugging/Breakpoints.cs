@@ -549,6 +549,10 @@ public sealed partial class BreakpointStore
             function.Forget(session);
         }
         NativeCppThrow.Forget(session);
+        if (nativeInstructions.RemoveAll(point => point.Session == session) > 0)
+        {
+            NotifyNativeBreakpoints();
+        }
         sessions.Remove(session);
         foreach ((string path, List<LineBreakpoint> list) in byPath)
         {
@@ -825,6 +829,10 @@ public sealed partial class BreakpointStore
         {
             NativeBreakpointsChanged?.Invoke(this, EventArgs.Empty);
         }
+        else if (breakpoint is NativeInstructionBreakpoint instruction && nativeInstructions.Remove(instruction))
+        {
+            NotifyNativeBreakpoints();
+        }
     }
 
     /// <summary>Records what a session's debugger said of a file's breakpoints, in the order they were sent.</summary>
@@ -1014,7 +1022,7 @@ public sealed partial class BreakpointStore
         {
             Changed?.Invoke(this, line.Path);
         }
-        else if (breakpoint is NativeFunctionBreakpoint or NativeCppThrowBreakpoint)
+        else if (breakpoint is NativeFunctionBreakpoint or NativeCppThrowBreakpoint or NativeInstructionBreakpoint)
         {
             NotifyNativeBreakpoints();
         }

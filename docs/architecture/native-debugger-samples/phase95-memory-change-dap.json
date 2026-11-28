@@ -1,0 +1,478 @@
+[
+  {
+    "direction": "--\u003E",
+    "kind": "request",
+    "name": "initialize",
+    "sequence": 1
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "response",
+    "name": "initialize",
+    "sequence": 1,
+    "requestSequence": 1,
+    "success": true
+  },
+  {
+    "direction": "--\u003E",
+    "kind": "request",
+    "name": "launch",
+    "sequence": 2
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "output",
+    "sequence": 2
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "output",
+    "sequence": 3
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "output",
+    "sequence": 4
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "output",
+    "sequence": 5
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 6
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 7
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 8
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 9
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 10
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 11
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 12
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 13
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 14
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 15
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 16
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 17
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 18
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 19
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 20
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 21
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 22
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 23
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 24
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 25
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 26
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 27
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 28
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 29
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "initialized",
+    "sequence": 30
+  },
+  {
+    "direction": "--\u003E",
+    "kind": "request",
+    "name": "setBreakpoints",
+    "sequence": 3
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "response",
+    "name": "setBreakpoints",
+    "sequence": 31,
+    "requestSequence": 3,
+    "success": true
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "breakpoint",
+    "sequence": 32
+  },
+  {
+    "direction": "--\u003E",
+    "kind": "request",
+    "name": "configurationDone",
+    "sequence": 4
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "breakpoint",
+    "sequence": 33
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "(other)",
+    "sequence": 34
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "output",
+    "sequence": 35
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "output",
+    "sequence": 36
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "process",
+    "sequence": 37
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "response",
+    "name": "configurationDone",
+    "sequence": 38,
+    "requestSequence": 4,
+    "success": true
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "response",
+    "name": "launch",
+    "sequence": 39,
+    "requestSequence": 2,
+    "success": true
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "stopped",
+    "sequence": 40
+  },
+  {
+    "direction": "--\u003E",
+    "kind": "request",
+    "name": "stackTrace",
+    "sequence": 5
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "response",
+    "name": "stackTrace",
+    "sequence": 41,
+    "requestSequence": 5,
+    "success": true
+  },
+  {
+    "direction": "--\u003E",
+    "kind": "request",
+    "name": "evaluate",
+    "sequence": 6
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "response",
+    "name": "evaluate",
+    "sequence": 42,
+    "requestSequence": 6,
+    "success": true
+  },
+  {
+    "direction": "--\u003E",
+    "kind": "request",
+    "name": "readMemory",
+    "sequence": 7
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "response",
+    "name": "readMemory",
+    "sequence": 43,
+    "requestSequence": 7,
+    "success": true
+  },
+  {
+    "direction": "--\u003E",
+    "kind": "request",
+    "name": "readMemory",
+    "sequence": 8
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "response",
+    "name": "readMemory",
+    "sequence": 44,
+    "requestSequence": 8,
+    "success": true
+  },
+  {
+    "direction": "--\u003E",
+    "kind": "request",
+    "name": "continue",
+    "sequence": 9
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "response",
+    "name": "continue",
+    "sequence": 45,
+    "requestSequence": 9,
+    "success": true
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "continued",
+    "sequence": 46
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "stopped",
+    "sequence": 47
+  },
+  {
+    "direction": "--\u003E",
+    "kind": "request",
+    "name": "stackTrace",
+    "sequence": 10
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "response",
+    "name": "stackTrace",
+    "sequence": 48,
+    "requestSequence": 10,
+    "success": true
+  },
+  {
+    "direction": "--\u003E",
+    "kind": "request",
+    "name": "readMemory",
+    "sequence": 11
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "response",
+    "name": "readMemory",
+    "sequence": 49,
+    "requestSequence": 11,
+    "success": true
+  },
+  {
+    "direction": "--\u003E",
+    "kind": "request",
+    "name": "continue",
+    "sequence": 12
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "response",
+    "name": "continue",
+    "sequence": 50,
+    "requestSequence": 12,
+    "success": true
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "continued",
+    "sequence": 51
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 52
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 53
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 54
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 55
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 56
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "breakpoint",
+    "sequence": 57
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "breakpoint",
+    "sequence": 58
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "output",
+    "sequence": 59
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "exited",
+    "sequence": 60
+  },
+  {
+    "direction": "--\u003E",
+    "kind": "request",
+    "name": "disconnect",
+    "sequence": 13
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "terminated",
+    "sequence": 61
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "response",
+    "name": "disconnect",
+    "sequence": 62,
+    "requestSequence": 13,
+    "success": true
+  }
+]

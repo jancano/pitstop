@@ -17,6 +17,9 @@ public sealed class VariableNode(string name, string value, string? type, int re
     /// <summary>The row this one opened from, if any.</summary>
     public VariableNode? Parent { get; init; }
     internal int PageStart { get; init; }
+    internal int NativeScopeReference { get; init; }
+    internal bool IsNativeRegister { get; init; }
+    internal string? PreviousRegisterValue { get; init; }
 
     /// <summary>The C# the debugger says reaches the value from the frame: a local's name, a call's value ("Count()
     /// returned") $ReturnValue, a member's after its owner's. Null where none does.</summary>
@@ -132,11 +135,14 @@ public sealed class VariableNode(string name, string value, string? type, int re
         set => Set(ref isExpanded, value);
     }
 
-    public static VariableNode From(DapVariable variable, int depth, VariableNode? parent = null) =>
+    public static VariableNode From(DapVariable variable, int depth, VariableNode? parent = null, int nativeScopeReference = 0) =>
         new(variable.Name, variable.Value, variable.Type, variable.VariablesReference, depth,
             variable.PresentationHint?.Has(DapAttributes.FailedEvaluation) == true ? VariableRole.Error : VariableRole.Value)
         {
             Parent = parent,
+            NativeScopeReference = nativeScopeReference,
+            IsNativeRegister = variable.IsNativeRegister,
+            PreviousRegisterValue = variable.PreviousRegisterValue,
             EvaluateName = variable.EvaluateName is { Length: > 0 } named ? named : null,
             IsVirtual = variable.PresentationHint?.Kind == PresentationHintKinds.Virtual,
             IsCopy = variable.PresentationHint?.Has(DapAttributes.ReadOnly) == true,

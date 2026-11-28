@@ -113,6 +113,7 @@ public sealed class VariablesList : TreeList
     public event EventHandler<string>? WatchRemoved;
 
     internal Action<string>? EditWatch { get; set; }
+    internal Func<VariableNode, MenuItem?>? MemoryItem { get; set; }
 
     /// <summary>Set Value: a row's new value typed in its place (a C# expression), Enter pressed.</summary>
     public event EventHandler<(VariableNode Node, string Value)>? SetValueRequested;
@@ -186,6 +187,10 @@ public sealed class VariablesList : TreeList
             ListMenus.Item("Add to Watches", () => EvaluateRequested?.Invoke(this, (node.Expression!, true)), node.Role == VariableRole.Watch ? Refusals.WatchedAlready : node.NoExpression),
             ListMenus.Item("Inspect", () => EvaluateRequested?.Invoke(this, (node.Expression!, false)), node.NoExpression),
         ]);
+        if (MemoryItem?.Invoke(node) is { } memory)
+        {
+            items.Add(memory);
+        }
         if (node.NeedsThreads)
         {
             items.Add(new Separator());
@@ -333,9 +338,9 @@ public sealed class VariablesList : TreeList
             swatch.Background = colour is { } shown ? new SolidColorBrush(shown) : null;
             name.Text = node.Name;
             type.Text = node.TypeLabel;
-            value.Text = node.Shown;
+            value.Text = node.PreviousRegisterValue is null ? node.Shown : $"{node.Shown}  · changed";
             value.Resource(TextBlock.ForegroundProperty, ref valueColour, node.Role == VariableRole.Error ? TokenKeys.Error : null);
-            ToolTip.SetTip(value, node.Lines);
+            ToolTip.SetTip(value, node.PreviousRegisterValue is { } previous ? $"{node.Lines}\nPrevious stop: {VariableNode.Cut(previous)}" : node.Lines);
             editor.IsVisible = false;
             value.IsVisible = type.IsVisible = true;
             again.IsVisible = node is { NeedsThreads: true, Expression: not null };

@@ -63,8 +63,93 @@ public sealed partial class DebugController
     };
 
     private readonly Dictionary<string, DapVariable> nativeValues = new(StringComparer.Ordinal);
+    private (string Session, int Thread, string Frame)? nativeRegisterContext;
+    private int nativeRegisterStop;
+    private Dictionary<(string Group, string Register), string> nativeRegisters = [];
+    private Dictionary<(string Group, string Register), string> priorNativeRegisters = [];
     internal DapStackFrame? SelectedNativeFrame => Session is { Engine: DebugEngine.Native, State: DebugState.Paused } ? frame : null;
     internal int NativeInspectionGeneration => shown;
+
+    internal async Task<DisassembleResponse> InspectNativeInstructionsAsync(string? reference, int offset, int count, CancellationToken cancel)
+    {
+        if (Session is not { NativeCapabilities.SupportsDisassembleRequest: true } session ||
+            (reference ?? SelectedNativeFrame?.InstructionPointerReference) is not { Length: > 0 } address)
+        {
+            throw new InvalidOperationException("Select a stopped frame with a disassembly reference.");
+        }
+        return await InspectNativeAsync(session,
+            token => session.DisassembleNativeAsync(address, offset, Math.Clamp(count, 1, 100), token), cancel);
+    }
+
+    internal async Task<ModulesResponse> InspectNativeImagesAsync(int start, int count, CancellationToken cancel)
+    {
+        if (Session is not { NativeCapabilities.SupportsModulesRequest: true } session)
+        {
+            throw new InvalidOperationException("This LLDB session does not support loaded image inspection.");
+        }
+        return await InspectNativeAsync(session,
+            token => session.LoadedNativeImagesAsync(Math.Max(0, start), Math.Clamp(count, 1, 100), token), cancel);
+    }
+
+    internal Task StepNativeInstructionAsync(bool into)
+    {
+        if (Session is not { State: DebugState.Paused, NativeCapabilities.SupportsSteppingGranularity: true } session ||
+            view.SelectedThread?.Id != session.StoppedThread || !CurrentNativeStop(session, shown))
+        {
+            throw new InvalidOperationException("Select the stopped thread to step by instruction.");
+        }
+        return session.StepNativeInstructionAsync(into);
+    }
+
+    internal Task<DapBreakpoint?> SetNativeInstructionAsync(string address, bool enabled, CancellationToken cancel)
+    {
+        if (Session is not { NativeCapabilities.SupportsInstructionBreakpoints: true } session ||
+            !NativeMemoryPage.TryAddress(address, out ulong number) || number == 0)
+        {
+            throw new InvalidOperationException("Choose a valid instruction address in a supported LLDB session.");
+        }
+        return InspectNativeAsync(session, token => session.SetNativeInstructionAsync($"0x{number:X}", enabled, token), cancel);
+    }
+
+    private bool CurrentNativeStop(DebugSession session, int generation) =>
+        Session == session && shown == generation && session.State == DebugState.Paused &&
+        session.NativeWorkspace is { } workspace && WorkspaceTrust.Trusts(workspace.Root);
+
+    private async Task<T> InspectNativeAsync<T>(DebugSession session, Func<CancellationToken, Task<T>> read, CancellationToken cancel)
+    {
+        int generation = shown;
+        if (!CurrentNativeStop(session, generation))
+        {
+            throw new InvalidOperationException("Pause the trusted native session before inspecting it.");
+        }
+        using CancellationTokenSource request = CancellationTokenSource.CreateLinkedTokenSource(cancel, stopShown.Token);
+        T result = await read(request.Token);
+        request.Token.ThrowIfCancellationRequested();
+        if (!CurrentNativeStop(session, generation))
+        {
+            throw new OperationCanceledException(request.Token);
+        }
+        return result;
+    }
+
+    internal async Task<NativeMemoryPage> ReadNativeMemoryAsync(string? reference, long offset, CancellationToken cancel)
+    {
+        if (Session is not { Engine: DebugEngine.Native, State: DebugState.Paused } session ||
+            session.NativeWorkspace is not { } workspace || !WorkspaceTrust.Trusts(workspace.Root) ||
+            (reference ?? SelectedNativeFrame?.InstructionPointerReference) is not { Length: > 0 } address)
+        {
+            throw new InvalidOperationException("Pause the program and select a frame or enter a memory reference.");
+        }
+        int generation = shown;
+        using CancellationTokenSource request = CancellationTokenSource.CreateLinkedTokenSource(cancel, stopShown.Token);
+        NativeMemoryPage page = await session.ReadNativeMemoryAsync(address, offset, request.Token);
+        request.Token.ThrowIfCancellationRequested();
+        if (shown != generation || Session != session || session.State != DebugState.Paused || !WorkspaceTrust.Trusts(workspace.Root))
+        {
+            throw new OperationCanceledException(request.Token);
+        }
+        return page;
+    }
 
     internal Task SelectNativeThreadAsync(int id) => ChooseThread(id);
 
@@ -130,13 +215,14 @@ public sealed partial class DebugController
                             ambiguous.Add(value.Name);
                         }
                     }
-                    rows.AddRange(variables.Select(value => VariableNode.From(value with { Unsettable = NoNativeMutation }, 0)));
+                    rows.AddRange(variables.Select(value =>
+                        VariableNode.From(value with { Unsettable = NoNativeMutation }, 0, nativeScopeReference: scope.VariablesReference)));
                     if (variables.Count == VariablesTree.PageSize)
                     {
                         rows.Add(VariablesTree.NextPage(scope.VariablesReference, 0, VariablesTree.PageSize));
                     }
                 }
-                else if (scope.VariablesReference > 0 && scope.Name != "Registers")
+                else if (scope.VariablesReference > 0)
                 {
                     rows.Add(new VariableNode(scope.Name, string.Empty, null, scope.VariablesReference, 0, VariableRole.Scope));
                 }
@@ -187,6 +273,65 @@ public sealed partial class DebugController
 
     private const string NoNativeMutation = "Native variable mutation has not been verified.";
 
+    private async Task<(DataBreakpointInfoResponse? Info, string? WhyNot)> NativeDataInfoAsync(DebugSession session, VariableNode node,
+        CancellationToken cancel = default)
+    {
+        int reference = node.Parent?.Reference ?? node.NativeScopeReference;
+        if (SelectedNativeFrame is not { } selected || reference <= 0 || node.IsNativeRegister || !view.Tree.Rows.Contains(node))
+        {
+            return (null, "Choose a current native variable or member.");
+        }
+        try
+        {
+            DataBreakpointInfoResponse info = await InspectNativeAsync(session,
+                token => session.NativeDataInfoAsync(node.Name, reference, selected.Id, token), cancel);
+            return info.DataId is null ? (null, info.Description)
+                : info.AccessTypes is { } types && !types.Contains("write", StringComparer.Ordinal)
+                    ? (null, "LLDB does not offer a write watchpoint for this value.") : (info, null);
+        }
+        catch (DapException)
+        {
+            return (null, "LLDB could not locate this value for a watchpoint.");
+        }
+        catch (Exception error) when (error is InvalidOperationException or NativeDebugException ||
+            error is OperationCanceledException && !cancel.IsCancellationRequested)
+        {
+            return (null, "The stopped context is no longer available.");
+        }
+    }
+
+    internal async Task<object> SetNativeDataBreakpointAsync(string name, bool enabled, CancellationToken cancel)
+    {
+        if (Session is not { } session || !CurrentNativeStop(session, shown) || session.DataBreakpointsUnavailable is not null)
+        {
+            return new { status = "Pause a native session with data breakpoint support." };
+        }
+        VariableNode[] matches = view.Tree.Rows.Where(node => node.Depth == 0 && node.NativeScopeReference > 0 && node.Name == name).Take(2).ToArray();
+        if (matches is not [VariableNode node])
+        {
+            return new { status = "Choose an unambiguous variable in the selected stopped frame." };
+        }
+        int generation = shown;
+        (DataBreakpointInfoResponse? info, string? reason) = await NativeDataInfoAsync(session, node, cancel);
+        cancel.ThrowIfCancellationRequested();
+        if (info?.DataId is not { } dataId || !CurrentNativeStop(session, generation))
+        {
+            return new { status = reason ?? "The stopped context changed." };
+        }
+        DataBreakpoint? point = Breakpoints.FindData(dataId, session);
+        if (enabled && point is null)
+        {
+            Breakpoints.AddData(dataId, DataLocation(node), session);
+            point = Breakpoints.FindData(dataId, session);
+        }
+        else if (!enabled && point is not null)
+        {
+            Breakpoints.Remove(point);
+        }
+        await session.BreakpointsAnswered.WaitAsync(cancel);
+        return new { status = !enabled ? "removed" : point?.Status == BreakpointStatus.Bound ? "verified" : "unverified" };
+    }
+
     private async Task EvaluateNativeConsoleAsync(string expression)
     {
         if (Session is not { Engine: DebugEngine.Native, State: DebugState.Paused } session || frame is not { } current)
@@ -225,8 +370,14 @@ public sealed partial class DebugController
         try
         {
             IReadOnlyList<DapVariable> members = await session.NativeVariablePageAsync(reference, start).WaitAsync(cancel);
-            return Session == session && session.State == DebugState.Paused && shown == generation
-                ? [.. members.Select(value => value with { Unsettable = NoNativeMutation })] : [];
+            if (Session != session || session.State != DebugState.Paused || shown != generation)
+            {
+                return [];
+            }
+            VariableNode? owner = view.Tree.Rows.FirstOrDefault(row => row.Reference == reference && row.Parent is { Role: VariableRole.Scope, Name: "Registers" });
+            return owner is not null
+                ? NativeRegisterValues(session, owner.Name, members)
+                : [.. members.Select(value => value with { Unsettable = NoNativeMutation })];
         }
         catch (OperationCanceledException)
         {
@@ -236,6 +387,32 @@ public sealed partial class DebugController
         {
             return [new DapVariable { Name = "Unavailable", Value = error.Message }];
         }
+    }
+
+    private IReadOnlyList<DapVariable> NativeRegisterValues(DebugSession session, string group, IReadOnlyList<DapVariable> values)
+    {
+        if (session.NativeSessionId is not { } id || view.SelectedThread is not { } thread ||
+            SelectedNativeFrame is not { } selected || view.Frames.FirstOrDefault() != selected)
+        {
+            return [.. values.Select(value => value with { Unsettable = NoNativeMutation, IsNativeRegister = true })];
+        }
+        (string Session, int Thread, string Frame) context = (id, thread.Id, selected.Name);
+        if (context != nativeRegisterContext || session.Stops != nativeRegisterStop)
+        {
+            priorNativeRegisters = context == nativeRegisterContext && session.Stops == nativeRegisterStop + 1 ? nativeRegisters : [];
+            nativeRegisters = [];
+            nativeRegisterContext = context;
+            nativeRegisterStop = session.Stops;
+        }
+        List<DapVariable> rows = [];
+        foreach (DapVariable value in values)
+        {
+            (string, string) key = (group, value.Name);
+            string? changed = priorNativeRegisters.TryGetValue(key, out string? before) && before != value.Value ? before : null;
+            nativeRegisters[key] = value.Value;
+            rows.Add(value with { Unsettable = NoNativeMutation, IsNativeRegister = true, PreviousRegisterValue = changed });
+        }
+        return rows;
     }
 
     private CSharp.DebuggerHover? NativeHover(int offset)

@@ -69,6 +69,21 @@ public sealed class NativeDebugModelTests
     }
 
     [Fact]
+    public void Memory_comparison_uses_address_overlap_and_only_readable_bytes()
+    {
+        NativeMemoryPage saved = NativeMemoryPage.Decode(new("0x10", "AAEC", UnreadableBytes: 1), 4);
+        NativeMemoryPage current = NativeMemoryPage.Decode(new("17", "Af8A"), 4);
+        Assert.Equal(16UL, saved.Address);
+        Assert.Equal(4, saved.Length);
+        Assert.Equal<byte>([0, 1, 2], saved.Bytes);
+        Assert.Equal(new NativeMemoryComparison(1, 1, 1, 0), current.Compare(saved));
+        Assert.Equal(new NativeMemoryComparison(1, 1, 0, 1), saved.Compare(current));
+        Assert.Throws<FormatException>(() => NativeMemoryPage.Decode(new("0xffffffffffffffff", "AA=="), 2));
+        Assert.Throws<FormatException>(() => NativeMemoryPage.Decode(new("0", "AAEC"), 2));
+        Assert.Throws<FormatException>(() => NativeMemoryPage.Decode(new("0", "??"), 2));
+    }
+
+    [Fact]
     public void Source_context_keeps_ambiguous_membership_and_rejects_previous_snapshots()
     {
         string root = PathNames.Canonical(Path.GetTempPath());

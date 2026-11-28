@@ -165,6 +165,23 @@ public sealed partial class DebugController : IDisposable
         view.ReplaceNativeWatch = ReplaceNativeWatch;
         view.EvaluateInNativeConsole = expression => IdeErrors.Observe(EvaluateNativeConsoleAsync(expression));
         view.CanInspectFrame = () => Session?.Engine != DebugEngine.Native || frame is not null;
+        view.ReadNativeMemory = ReadNativeMemoryAsync;
+        view.NativeMemoryAvailable = () => Session is { State: DebugState.Paused, NativeCapabilities.SupportsReadMemoryRequest: true };
+        view.NativeMemorySession = () => !disposed && Session is { State: not DebugState.Ended } active ? active.NativeSessionId : null;
+        view.NativeX64Pointers = () => Session is { Attached: false, NativeWorkspace.Configuration.Architecture: "x64" or "x86_64" };
+        view.NativeInspectionCapabilities = () => Session?.NativeCapabilities;
+        view.InspectInstructions = InspectNativeInstructionsAsync;
+        view.InspectImages = InspectNativeImagesAsync;
+        view.StepInstruction = StepNativeInstructionAsync;
+        view.SetInstructionBreakpoint = SetNativeInstructionAsync;
+        view.InstructionBreakpoint = address => Session?.NativeInstructionBreakpoint(address);
+        view.NavigateNativeInstruction = (path, line, column) =>
+        {
+            if (Session is { } active && CurrentNativeStop(active, shown) && Path.IsPathFullyQualified(path) && File.Exists(path))
+            {
+                Navigate?.Invoke(this, (path, new TextPosition(Current(path, line - 1), Math.Max(0, column - 1))));
+            }
+        };
         view.ThreadStateOf = thread => Session is { Engine: DebugEngine.Native, State: DebugState.Paused } nativeSession
             && (nativeSession.AllThreadsStopped == true || nativeSession.StoppedThread == thread.Id) ? "stopped" : null;
         view.ModuleRequested += RevealFrameModule;
@@ -193,6 +210,17 @@ public sealed partial class DebugController : IDisposable
             view.WatchRemoved -= unwatched;
             view.ReplaceNativeWatch = null;
             view.EvaluateInNativeConsole = null;
+            view.ReadNativeMemory = null;
+            view.NativeMemoryAvailable = null;
+            view.NativeMemorySession = null;
+            view.NativeX64Pointers = null;
+            view.NativeInspectionCapabilities = null;
+            view.InspectInstructions = null;
+            view.InspectImages = null;
+            view.StepInstruction = null;
+            view.SetInstructionBreakpoint = null;
+            view.InstructionBreakpoint = null;
+            view.NavigateNativeInstruction = null;
         };
         view.ShowMuted(Breakpoints.Muted);
     }
@@ -3299,6 +3327,10 @@ public sealed partial class DebugController : IDisposable
         {
             return (null, unavailable);
         }
+        if (session.Engine == DebugEngine.Native)
+        {
+            return await NativeDataInfoAsync(session, node);
+        }
         // The value the row is a member of, by the reference its members were listed by; a frame's own rows have none.
         if (node.Parent is not { Reference: > 0, Role: not VariableRole.Scope } owner)
         {
@@ -3318,6 +3350,10 @@ public sealed partial class DebugController : IDisposable
     /// <summary>A watched member as a data breakpoint's stop names it: the member on its object, and its type.</summary>
     private static string DataLocation(VariableNode node)
     {
+        if (node.Parent is null)
+        {
+            return node.Type is { Length: > 0 } nativeType ? $"{node.Name} ({nativeType})" : node.Name;
+        }
         VariableNode owner = node.Parent is { Name: DapRows.RawView, Parent: { } viewed } ? viewed : node.Parent!;
         string what = owner.Expression ?? owner.Name;
         return owner.Type is { Length: > 0 } type ? $"{node.Name} on {what} ({type})" : $"{node.Name} on {what}";
@@ -3374,6 +3410,8 @@ public sealed partial class DebugController : IDisposable
         CancellationTokenSource gone = stopShown;
         stopShown = new CancellationTokenSource();
         gone.Cancel();
+        gone.Dispose();
+        view.ClearNativeMemory();
     }
 
     /// <summary>Evaluate's Enter, or Add to Watches: a watch is evaluated at every stop, an expression only now, once, its

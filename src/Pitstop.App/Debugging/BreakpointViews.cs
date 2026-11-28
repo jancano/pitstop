@@ -96,10 +96,11 @@ public sealed class BreakpointProperties : UserControl
     {
         Breakpoint = breakpoint;
         enabled.IsChecked = breakpoint.Enabled;
-        bool native = breakpoint is NativeFunctionBreakpoint or NativeCppThrowBreakpoint
+        bool native = breakpoint is NativeFunctionBreakpoint or NativeCppThrowBreakpoint or NativeInstructionBreakpoint
             || breakpoint is LineBreakpoint source && Languages.Language.ForPath(source.Path) is var language
                 && (language == Languages.Language.Cpp || language == Languages.Language.C);
-        fields.IsVisible = breakpoint is not (NativeFunctionBreakpoint or NativeCppThrowBreakpoint);
+        fields.IsVisible = breakpoint is not (NativeFunctionBreakpoint or NativeCppThrowBreakpoint or NativeInstructionBreakpoint)
+            && breakpoint is not DataBreakpoint { Session: DebugSession { Engine: DebugEngine.Native } };
         suspend.IsVisible = fields.IsVisible && !native;
         suspend.IsChecked = breakpoint.Suspend;
         condition.Text = breakpoint.Condition ?? string.Empty;
@@ -587,6 +588,22 @@ public sealed class BreakpointsWindow : UserControl
             }
             list.Items.Add(Group("Exception Breakpoints"));
             list.Items.Add(Item(store.NativeCppThrow));
+            if (store.NativeInstructions.Count > 0)
+            {
+                list.Items.Add(Group("Instruction Breakpoints"));
+                foreach (NativeInstructionBreakpoint instruction in store.NativeInstructions)
+                {
+                    list.Items.Add(Item(instruction));
+                }
+            }
+            if (store.Data.Any(point => point.Session is DebugSession { Engine: DebugEngine.Native }))
+            {
+                list.Items.Add(Group("Data Breakpoints"));
+                foreach (DataBreakpoint data in store.Data.Where(point => point.Session is DebugSession { Engine: DebugEngine.Native }))
+                {
+                    list.Items.Add(Item(data));
+                }
+            }
             list.SelectedItem = list.Items.OfType<ListBoxItem>().FirstOrDefault(item => item.Tag == chosen)
                 ?? list.Items.OfType<ListBoxItem>().FirstOrDefault(item => item.Tag is Breakpoint);
             ShowChosen();

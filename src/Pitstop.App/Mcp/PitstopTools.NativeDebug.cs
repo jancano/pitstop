@@ -10,7 +10,7 @@ namespace Pitstop.App.Mcp;
 public sealed partial class PitstopTools
 {
     [McpServerTool(Name = McpTools.NativeDebugInspect, Title = "Inspect the native debugger", ReadOnly = true), Description(
-        "Read the IDE's current LLDB session. Operations: availability, state, breakpoints, wait, threads, frames, scopes, variables, module. Use reference for a thread, a frame or a variables reference, according to the operation. Use sessionId and stop from state to guard old references. Results are bounded.")]
+        "Read the IDE's current LLDB session. Operations: availability, state, breakpoints, wait, threads, frames, scopes, variables, module, disassemble, loaded_images, instruction_memory, instruction_breakpoints, data_breakpoints. Advanced reads require sessionId and stop from state. Instruction memory is confined to a bounded read at the selected frame's instruction pointer.")]
     public Task<object> NativeDebugInspect(string operation = "state", int? reference = null, string? path = null,
         string? sessionId = null, int? stop = null, int limit = 50, int waitSeconds = 10, CancellationToken cancel = default) =>
         OnUi<object>(cancel, async () =>
@@ -60,6 +60,11 @@ public sealed partial class PitstopTools
             {
                 return new { status = "Supply the sessionId and stop that own this debugger reference." };
             }
+            if (operation is "disassemble" or "loaded_images" or "instruction_memory" or "instruction_breakpoints" or "data_breakpoints" &&
+                (sessionId is null || stop is null))
+            {
+                return new { status = "Supply the sessionId and stop for the selected debugger context." };
+            }
             int current = debugger.NativeInspectionGeneration;
             int? frameId = debugger.SelectedNativeFrame?.Id;
             object result;
@@ -72,15 +77,32 @@ public sealed partial class PitstopTools
                     "frames" when (reference ?? active.StoppedThread) is int thread => new
                         { frames = (await active.StackTraceAsync(thread).WaitAsync(cancel)).Take(count).Select(frame => NativeFrame(frame, active, folder)).ToArray() },
                     "scopes" when (reference ?? frameId) is int frame => new
-                        { scopes = (await active.ScopesAsync(frame).WaitAsync(cancel)).Where(scope => scope.Name != "Registers").Take(count).ToArray() },
+                        { scopes = (await active.ScopesAsync(frame).WaitAsync(cancel)).Take(count).ToArray() },
                     "variables" when reference is int variables and > 0 => new
                         { variables = (await active.VariablesAsync(variables).WaitAsync(cancel)).Take(count).Select(value => new
                             { value.Name, value.Type, value = VariableNode.Cut(value.Value), reference = value.VariablesReference }).ToArray() },
                     "module" => new { module = NativeModules(active, path is not null ? Resolve(path) : debugger.SelectedNativeFrame?.Source?.Path, count) },
+                    "disassemble" => new
+                    {
+                        instructions = (await debugger.InspectNativeInstructionsAsync(null, 0, count, cancel)).Instructions.Take(count)
+                            .Select(row => new { address = row.Address, instruction = row.Instruction, bytes = row.InstructionBytes, symbol = row.Symbol, line = row.Line,
+                                source = row.Location?.Path is { } source && PathNames.Within(source, folder) ? Relative(folder, source) : row.Location?.Name }).ToArray(),
+                    },
+                    "loaded_images" => new
+                    {
+                        images = (await debugger.InspectNativeImagesAsync(0, count, cancel)).Modules.Take(count)
+                            .Select(image => new { image.Name, image.AddressRange, image.SymbolStatus, image.Version }).ToArray(),
+                    },
+                    "instruction_memory" => NativeInstructionMemory(await debugger.ReadNativeMemoryAsync(null, 0, cancel), count),
+                    "data_breakpoints" => new { breakpoints = debugger.Breakpoints.Data.Where(point => point.Session == active)
+                        .Take(count).Select(point => new { point.Location, point.Enabled, point.Status }).ToArray() },
+                    "instruction_breakpoints" => new { breakpoints = debugger.Breakpoints.NativeInstructions.Where(point => point.Session == active)
+                        .Take(count).Select(point => new { address = point.Address, enabled = point.Enabled, status = point.Status.ToString() }).ToArray() },
                     _ => new { status = "Choose a supported inspection and a current debugger reference." },
                 };
             }
-            catch (DapException)
+            catch (Exception error) when (error is DapException or NativeDebugException or InvalidOperationException or FormatException
+                || error is OperationCanceledException && !cancel.IsCancellationRequested)
             {
                 return new { status = "LLDB could not inspect that reference. Read state again before retrying." };
             }
@@ -91,10 +113,11 @@ public sealed partial class PitstopTools
         }, projects: false);
 
     [McpServerTool(Name = McpTools.NativeDebugControl, Title = "Control the native debugger", Destructive = true), Description(
-        "Act on Pitstop's trusted native debugger. Operations: validate, start, set_breakpoint, remove_breakpoint, continue, pause, step_into, step_over, step_out, stop, select_thread, select_frame, evaluate. Validate executes the configured LLDB version probe. Start refuses an existing session. Evaluate explicitly runs an expression in the selected frame and may run debuggee code. Use sessionId and stop from native_debug_inspect for frame handles.")]
+        "Act on Pitstop's trusted native debugger. Operations: validate, start, set_breakpoint, remove_breakpoint, continue, pause, step_into, step_over, step_out, stop, select_thread, select_frame, evaluate, instruction_step_over, set_instruction_breakpoint, remove_instruction_breakpoint, set_data_breakpoint, remove_data_breakpoint. Advanced actions require the current sessionId and stop. Data breakpoints take a variableName in the selected frame and watch writes. Evaluate may run debuggee code.")]
     public Task<object> NativeDebugControl(string operation, string? configuration = null, string? sessionId = null,
         int? stop = null, int? reference = null, string? path = null, int? line = null, string? condition = null,
-        string? hitCondition = null, string? logMessage = null, string? expression = null, CancellationToken cancel = default) =>
+        string? hitCondition = null, string? logMessage = null, string? expression = null, string? instructionReference = null,
+        string? variableName = null, CancellationToken cancel = default) =>
         OnUi<object>(cancel, async () =>
         {
             if (!NativeTrusted(out string folder))
@@ -159,8 +182,23 @@ public sealed partial class PitstopTools
             {
                 return new { status = "The stopped context changed. Read state again." };
             }
+            if (operation is "instruction_step_over" or "set_instruction_breakpoint" or "remove_instruction_breakpoint" or
+                "set_data_breakpoint" or "remove_data_breakpoint" &&
+                (sessionId is null || stop is null))
+            {
+                return new { status = "Supply the current sessionId and stop for this instruction action." };
+            }
             try
             {
+                if (operation is "set_data_breakpoint" or "remove_data_breakpoint" && variableName is { Length: > 0 } variable)
+                {
+                    return await debugger.SetNativeDataBreakpointAsync(variable, operation == "set_data_breakpoint", cancel);
+                }
+                if (operation is "set_instruction_breakpoint" or "remove_instruction_breakpoint" && instructionReference is { } address)
+                {
+                    DapBreakpoint? point = await debugger.SetNativeInstructionAsync(address, operation == "set_instruction_breakpoint", cancel);
+                    return new { status = point is null ? "removed" : point.Verified ? "verified" : "unverified", verified = point?.Verified };
+                }
                 if (operation == "evaluate" && active.State == DebugState.Paused && debugger.SelectedNativeFrame is { } frame
                     && !string.IsNullOrWhiteSpace(expression))
                 {
@@ -180,6 +218,7 @@ public sealed partial class PitstopTools
                     "stop" => active.StopAsync(),
                     "select_thread" when active.State == DebugState.Paused && reference is int thread and > 0 => debugger.SelectNativeThreadAsync(thread),
                     "select_frame" when active.State == DebugState.Paused && reference is int pickedFrame and > 0 => debugger.SelectNativeFrameAsync(pickedFrame),
+                    "instruction_step_over" => debugger.StepNativeInstructionAsync(into: false),
                     _ => null,
                 };
                 if (request is null)
@@ -189,7 +228,8 @@ public sealed partial class PitstopTools
                 await request.WaitAsync(cancel);
                 return Session.Debug == debugger && debugger.Session == active ? NativeState(active, debugger) : new { status = "The active session changed." };
             }
-            catch (DapException)
+            catch (Exception error) when (error is DapException or NativeDebugException or InvalidOperationException
+                || error is OperationCanceledException && !cancel.IsCancellationRequested)
             {
                 return new { status = "LLDB rejected the request for the current context. Check the expression or refresh debugger state." };
             }
@@ -212,6 +252,12 @@ public sealed partial class PitstopTools
     {
         frame.Id, frame.Name, source = frame.Source?.Path is { } path && PathNames.Within(path, folder) ? Relative(folder, path) : frame.Source?.Name,
         frame.Line, frame.Column, module = NativeModules(session, frame.Source?.Path, 10),
+    };
+
+    private static object NativeInstructionMemory(NativeMemoryPage page, int limit) => new
+    {
+        address = $"0x{page.Address:X}", bytes = Convert.ToHexString(page.Bytes.AsSpan()[..Math.Min(page.Bytes.Length, limit)]),
+        unreadable = Math.Max(0, limit - page.Bytes.Length),
     };
 
     private static object? NativeModules(DebugSession session, string? path, int count) => session.ModuleContext(path) is { } context ? new

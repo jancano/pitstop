@@ -9,6 +9,7 @@ using Pitstop.App.Debugging;
 using Pitstop.App.Telemetry;
 using Pitstop.Dap;
 using Pitstop.Editor;
+using Pitstop.NativeDebug;
 
 namespace Pitstop.App.ToolWindows;
 
@@ -35,6 +36,9 @@ public sealed class DebugView : DockPanel, IOwnKeys
     private readonly Banner offer = new();
     private readonly Button offerLink;
     private readonly DockPanel consolePane;
+    private readonly NativeMemoryView memoryPane;
+    private readonly NativeDebuggerListing instructions;
+    private readonly NativeDebuggerListing images;
     private readonly TextBox consoleExpression;
     private bool showingFrames;
     private string? watchBeingEdited;
@@ -155,6 +159,9 @@ public sealed class DebugView : DockPanel, IOwnKeys
 
         tabs.Add(DebuggerTab, DebuggerTab);
         tabs.Add(ConsoleTab, ConsoleTab);
+        tabs.Add(MemoryTab, MemoryTab).IsVisible = false;
+        tabs.Add(DisassemblyTab, DisassemblyTab).IsVisible = false;
+        tabs.Add(ImagesTab, ImagesTab).IsVisible = false;
         tabs.Add(RunWindows.TelemetryTab, RunWindows.TelemetryTab, name: "debugTelemetryTab").IsVisible = false;
         tabs.Choice = DebuggerTab;
         tabs.Chosen += (_, tab) =>
@@ -162,6 +169,14 @@ public sealed class DebugView : DockPanel, IOwnKeys
             if (tab == RunWindows.TelemetryTab)
             {
                 model.ShowTelemetry();
+            }
+            else if (tab == MemoryTab)
+            {
+                model.ShowMemory();
+            }
+            else if (tab is DisassemblyTab or ImagesTab)
+            {
+                model.ShowNativeListing(tab);
             }
             else
             {
@@ -210,7 +225,21 @@ public sealed class DebugView : DockPanel, IOwnKeys
 
         Children.Add(leftBar);
         Children.Add(topBar);
-        Children.Add(new Panel { Children = { debugger, consolePane, telemetry } });
+        memoryPane = new NativeMemoryView(model) { IsVisible = false };
+        variables.MemoryItem = node => model.NativeMemoryAvailable?.Invoke() == true &&
+            (node.IsNativeRegister || node.Type?.TrimEnd().EndsWith('*') == true) &&
+            node.Value.Split(' ', 2)[0] is { } reference && NativeMemoryPage.TryAddress(reference, out ulong address) && address != 0
+                ? ListMenus.Item("View Pointed-to Memory", () =>
+                {
+                    if (model.Tree.Rows.Contains(node))
+                    {
+                        OpenMemory(reference);
+                    }
+                })
+                : null;
+        instructions = new NativeDebuggerListing(model, disassembly: true, OpenMemory) { IsVisible = false };
+        images = new NativeDebuggerListing(model, disassembly: false, OpenMemory) { IsVisible = false };
+        Children.Add(new Panel { Children = { debugger, consolePane, telemetry, memoryPane, instructions, images } });
         model.ToolsChanged += (_, _) => ShowTools();
         model.FramesShown += (_, _) => ShowChosen();
         model.TabShown += (_, _) => ShowTab();
@@ -232,6 +261,9 @@ public sealed class DebugView : DockPanel, IOwnKeys
     private const string DebuggerTab = "Debugger";
 
     private const string ConsoleTab = "Console";
+    private const string MemoryTab = "Memory";
+    private const string DisassemblyTab = "Disassembly";
+    private const string ImagesTab = "Loaded Images";
 
     /// <summary>The window header's own tools: the sessions' tabs.</summary>
     public Control HeaderTools { get; }
@@ -315,6 +347,17 @@ public sealed class DebugView : DockPanel, IOwnKeys
         mute.IsChecked = model.ShowsMuted;
         evaluate.IsEnabled = tools[AppActions.Evaluate].IsEnabled;
         placeholder.IsVisible = state == DebugState.Ended && model.Frames.Count == 0;
+        tabs[MemoryTab].IsVisible = model.Native && state != DebugState.Ended;
+        DapCapabilities? capabilities = model.NativeInspectionCapabilities?.Invoke();
+        tabs[DisassemblyTab].IsVisible = model.Native && state != DebugState.Ended && capabilities?.SupportsDisassembleRequest == true;
+        tabs[ImagesTab].IsVisible = model.Native && state != DebugState.Ended && capabilities?.SupportsModulesRequest == true;
+        memoryPane.RefreshControls();
+        instructions.RefreshControls();
+        images.RefreshControls();
+        if (model.IsMemoryShown || model.NativeListing is not null)
+        {
+            ShowTab();
+        }
     }
 
     /// <summary>The Debugger or the Console tab, as the model shows it, the chosen session's console in the latter.</summary>
@@ -329,8 +372,13 @@ public sealed class DebugView : DockPanel, IOwnKeys
         tabs[RunWindows.TelemetryTab].IsVisible = telemetry.Source is not null;
         bool records = model.IsTelemetryShown && telemetry.Source is not null;
         bool console = model.IsConsoleShown || model.IsTelemetryShown && !records;
-        tabs.Choice = records ? RunWindows.TelemetryTab : console ? ConsoleTab : DebuggerTab;
-        debugger.IsVisible = !console && !records;
+        bool memory = model.IsMemoryShown && tabs[MemoryTab].IsVisible;
+        instructions.IsVisible = model.NativeListing == DisassemblyTab && tabs[DisassemblyTab].IsVisible;
+        images.IsVisible = model.NativeListing == ImagesTab && tabs[ImagesTab].IsVisible;
+        tabs.Choice = records ? RunWindows.TelemetryTab : console ? ConsoleTab : memory ? MemoryTab :
+            instructions.IsVisible ? DisassemblyTab : images.IsVisible ? ImagesTab : DebuggerTab;
+        debugger.IsVisible = !console && !records && !memory && !instructions.IsVisible && !images.IsVisible;
+        memoryPane.IsVisible = memory;
         consolePane.IsVisible = console;
         telemetry.IsVisible = records;
         ShowOffer();
@@ -427,6 +475,25 @@ public sealed class DebugView : DockPanel, IOwnKeys
         [
             ListMenus.Item("Copy Stack", () => IdeErrors.Observe(ListMenus.CopyAsync(this, string.Join('\n', model.Frames.Select(f => f.Source?.Path is { } path ? $"{f.Name} in {path}:{model.LineOf(f)}" : f.Name))))),
             ListMenus.Source(() => model.GoToFrame(chosen!), chosen is null ? Refusals.NoFrameChosen : chosen.Source is null ? Refusals.FrameUnplaced : null),
+            .. model.NativeMemoryAvailable?.Invoke() == true && chosen == model.SelectedFrame &&
+                chosen?.InstructionPointerReference is { Length: > 0 } address
+                ? new[] { ListMenus.Item("View Instruction Memory", () =>
+                {
+                    if (chosen == model.SelectedFrame)
+                    {
+                        OpenMemory(address);
+                    }
+                }) } : [],
+            .. model.NativeInspectionCapabilities?.Invoke()?.SupportsDisassembleRequest == true &&
+                chosen == model.SelectedFrame && chosen?.InstructionPointerReference is { Length: > 0 }
+                ? new[] { ListMenus.Item("View Disassembly", () =>
+                {
+                    if (chosen == model.SelectedFrame)
+                    {
+                        model.ShowNativeListing(DisassemblyTab);
+                        instructions.ReadSelectedFrame();
+                    }
+                }) } : [],
             .. chosen is not null && model.ModuleOf?.Invoke(chosen) is not null
                 ? new[] { ListMenus.Item("Reveal Module in Explorer", () => model.RevealModule(chosen)) } : [],
         ];
@@ -434,6 +501,15 @@ public sealed class DebugView : DockPanel, IOwnKeys
 
     private IReadOnlyList<Control> ThreadsMenu() =>
         threads.SelectedItem is DapThread thread ? [ListMenus.Item("Copy Name", () => IdeErrors.Observe(ListMenus.CopyAsync(this, ThreadLabel(thread))))] : [];
+
+    private void OpenMemory(string reference)
+    {
+        if (model.NativeMemoryAvailable?.Invoke() == true)
+        {
+            model.ShowMemory();
+            memoryPane.Open(reference);
+        }
+    }
 
     /// <summary>Apply Hot Reload Changes, a flame: shown while the session has Hot Reload.</summary>
     private Button HotReloadTool()

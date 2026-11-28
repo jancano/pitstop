@@ -1233,7 +1233,7 @@ public sealed partial class DebugSession
         {
             await (functionsAnswered = SendFunctionBreakpointsAsync());
         }
-        if (native is null && Open() && DataBreakpointsUnavailable is null && (dataSent ?? string.Empty) != DataSignature())
+        if (Open() && DataBreakpointsUnavailable is null && (dataSent ?? string.Empty) != DataSignature())
         {
             await SendDataBreakpointsAsync();
         }
@@ -1346,13 +1346,43 @@ public sealed partial class DebugSession
     /// <summary>Sends the data breakpoints, and records what the debugger made of each.</summary>
     private async Task SendDataBreakpointsAsync()
     {
+        if (native is not null)
+        {
+            await nativeDataGate.WaitAsync();
+            try
+            {
+                if (disconnected is null && State != DebugState.Ended && dataSent != DataSignature())
+                {
+                    await SendDataBreakpointSetAsync();
+                }
+            }
+            finally
+            {
+                nativeDataGate.Release();
+            }
+            return;
+        }
+        await SendDataBreakpointSetAsync();
+    }
+
+    private async Task SendDataBreakpointSetAsync()
+    {
         List<DataBreakpoint> sending = DataSending();
         dataSent = DataSignature();
         SetDataBreakpointsResponse response;
         try
         {
-            response = await connection.RequestAsync<SetDataBreakpointsResponse>(DapCommands.SetDataBreakpoints,
-                new SetDataBreakpointsArguments([.. sending.Select(d => new DapDataBreakpoint(d.DataId, "write", d.Condition, d.HitCondition, d.LogMessage, d.Suspend))]));
+            response = await AskAsync<SetDataBreakpointsResponse>(DapCommands.SetDataBreakpoints,
+                new SetDataBreakpointsArguments([.. sending.Select(d => new DapDataBreakpoint(d.DataId, "write", d.Condition, d.HitCondition,
+                    native is null ? d.LogMessage : null, native is null ? d.Suspend : null))]));
+        }
+        catch (Exception error) when (native is not null && error is NativeDebug.NativeDebugException or OperationCanceledException)
+        {
+            if (State != DebugState.Ended && disconnected is null)
+            {
+                breakpoints.ReportData(this, [.. sending.Select(_ => (BreakpointStatus.Invalid, (string?)"LLDB could not verify this watchpoint."))], sending);
+            }
+            return;
         }
         catch (DapException refused)
         {
@@ -1556,6 +1586,13 @@ public sealed partial class DebugSession
                 {
                     (BreakpointStatus status, string? message, _) = Status(changed.Breakpoint);
                     function.Tell(this, status, message);
+                }
+                else if (changed.Breakpoint.Id is int instructionId &&
+                    nativeInstructionsById.TryGetValue(instructionId, out NativeInstructionBreakpoint? instruction))
+                {
+                    (BreakpointStatus status, string? message, _) = Status(changed.Breakpoint);
+                    instruction.Tell(this, status, message);
+                    breakpoints.InstructionReportsChanged();
                 }
                 else if (changed.Breakpoint.Id is int functionId && propertyById.TryGetValue(functionId, out PropertyBreakpoint? property))
                 {

@@ -72,6 +72,13 @@ int inspect(int seed)
     return result + value.read() + static_cast<int>(mode);
 }
 
+int inspect_memory()
+{
+    volatile int sample = 0x01020304;
+    sample = 0x11223344; // before-memory-write
+    return sample == 0x11223344 ? 0 : 1; // after-memory-write
+}
+
 int run(const std::vector<std::string>& args)
 {
     std::string_view command = args.empty() ? "" : std::string_view(args.front());
@@ -113,6 +120,9 @@ int run(const std::vector<std::string>& args)
     }
     if (command == "crash") {
         std::abort();
+    }
+    if (command == "advanced-inspection") {
+        return inspect_memory();
     }
     if (command == "exception") {
         try {

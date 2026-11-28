@@ -71,6 +71,45 @@ public sealed class NativeDebuggerIdeTests
             Assert.NotEmpty(window.BottomPanel.Debug.Threads);
             Ui.WaitFor(() => window.BottomPanel.Debug.Tree.Rows.Any(row => row is { Name: "seed", Value: "11" }),
                 "LLDB function argument in Variables", Limit);
+            string pointer = Assert.Single(window.BottomPanel.Debug.Tree.Rows, row => row.Name == "pointer").Value;
+            Assert.True(NativeMemoryPage.TryAddress(pointer, out _), $"LLDB did not return a pointer address: {pointer}");
+            Ui.Click(window.GetVisualDescendants().OfType<Control>()
+                .Single(control => control is ContentControl { Content: "Memory" } && control is Button or Avalonia.Controls.Primitives.ToggleButton));
+            TextBox memory = MemoryBox("Memory bytes");
+            MemoryBox("Memory reference").Text = pointer;
+            Ui.Click(window.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Read Memory")));
+            Ui.WaitFor(() => memory.Text?.Contains("0B 00 00 00", StringComparison.Ordinal) == true, "the bytes of the fixture integer", Limit);
+            Ui.Click(window.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Save Snapshot")));
+            Capture(window, "native-debug-memory");
+            ChooseDebuggerTab("Disassembly");
+            Ui.Click(window.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Read Instructions")));
+            ListBox instructions = window.GetVisualDescendants().OfType<ListBox>()
+                .Single(list => Avalonia.Automation.AutomationProperties.GetName(list) == "Instructions");
+            Ui.WaitFor(() => instructions.ItemCount > 0, "LLDB instructions for the selected frame", Limit);
+            Capture(window, "native-debug-disassembly");
+            ChooseDebuggerTab("Loaded Images");
+            Ui.Click(window.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Read Loaded Images")));
+            ListBox images = window.GetVisualDescendants().OfType<ListBox>()
+                .Single(list => Avalonia.Automation.AutomationProperties.GetName(list) == "Loaded binary images");
+            Ui.WaitFor(() => images.Items.Any(row => row?.ToString()?.Contains("debug-library", StringComparison.OrdinalIgnoreCase) == true),
+                "the linked native fixture DLL in Loaded Images", Limit);
+            Capture(window, "native-debug-images");
+            window.BottomPanel.Debug.ShowTab(console: false);
+            VariableNode registers = Assert.Single(window.BottomPanel.Debug.Tree.Rows, row => row.Name == "Registers");
+            Ui.Await(window.BottomPanel.Debug.Tree.Expand(registers), "LLDB register groups", Limit);
+            VariableNode general = Assert.Single(window.BottomPanel.Debug.Tree.Rows, row => row.Parent == registers &&
+                row.Name.Contains("General", StringComparison.OrdinalIgnoreCase));
+            Ui.Await(window.BottomPanel.Debug.Tree.Expand(general), "LLDB general purpose registers", Limit);
+            VariableNode[] registerValues = [.. window.BottomPanel.Debug.Tree.Rows.Where(row => row.Parent == general)];
+            Assert.True(registerValues.Any(row => row.Name.TrimStart('$').Equals("rip", StringComparison.OrdinalIgnoreCase)
+                    && row.Value.StartsWith("0x", StringComparison.OrdinalIgnoreCase)),
+                $"LLDB did not supply the instruction pointer in its register group. Register names: {string.Join(", ", registerValues.Select(row => row.Name))}.");
+            VariablesList variablesList = window.GetVisualDescendants().OfType<VariablesList>()
+                .Single(list => ReferenceEquals(list.Tree, window.BottomPanel.Debug.Tree));
+            variablesList.ScrollIntoView(registerValues[Math.Min(3, registerValues.Length - 1)]);
+            Ui.Settle();
+            Capture(window, "native-debug-registers");
+            variablesList.ScrollIntoView(window.BottomPanel.Debug.Tree.Rows[0]);
             StopTimes? locals = window.Session.Debug.LastStopTimes;
             DapStackFrame caller = Assert.Single(window.BottomPanel.Debug.Frames,
                 frame => frame.Name.TrimStart(':').StartsWith("wmain(", StringComparison.Ordinal));
@@ -80,6 +119,8 @@ public sealed class NativeDebuggerIdeTests
             stack.SelectedItem = caller;
             Ui.WaitFor(() => window.BottomPanel.Debug.Tree.Rows.All(row => row.Name != "seed") && window.EditorArea.Active?.Path == path,
                 "caller frame inspection", Limit);
+            Assert.True(string.IsNullOrEmpty(memory.Text), "Frame selection must clear live memory.");
+            Assert.Equal(0, instructions.ItemCount);
             stack.SelectedItem = window.BottomPanel.Debug.Frames[0];
             Ui.WaitFor(() => window.BottomPanel.Debug.Tree.Rows.Any(row => row is { Name: "seed", Value: "11" }), "original frame inspection", Limit);
             TimeSpan frameSelection = Stopwatch.GetElapsedTime(selecting);
@@ -152,6 +193,12 @@ public sealed class NativeDebuggerIdeTests
                     shutdownMilliseconds = shutdown.TotalMilliseconds,
                 }));
             }
+
+            TextBox MemoryBox(string name) => window.GetVisualDescendants().OfType<TextBox>()
+                .Single(box => Avalonia.Automation.AutomationProperties.GetName(box) == name);
+
+            void ChooseDebuggerTab(string name) => Ui.Click(window.GetVisualDescendants().OfType<Control>()
+                .Single(control => control is ContentControl content && Equals(content.Content, name) && control is Avalonia.Controls.Primitives.ToggleButton));
         }
         finally
         {

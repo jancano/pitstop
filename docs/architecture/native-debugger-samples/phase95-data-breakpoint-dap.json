@@ -1,0 +1,446 @@
+[
+  {
+    "direction": "--\u003E",
+    "kind": "request",
+    "name": "initialize",
+    "sequence": 1
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "response",
+    "name": "initialize",
+    "sequence": 1,
+    "requestSequence": 1,
+    "success": true
+  },
+  {
+    "direction": "--\u003E",
+    "kind": "request",
+    "name": "launch",
+    "sequence": 2
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "output",
+    "sequence": 2
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "output",
+    "sequence": 3
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "output",
+    "sequence": 4
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "output",
+    "sequence": 5
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 6
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 7
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 8
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 9
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 10
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 11
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 12
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 13
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 14
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 15
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 16
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 17
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 18
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 19
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 20
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 21
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 22
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 23
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 24
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 25
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 26
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 27
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 28
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 29
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "initialized",
+    "sequence": 30
+  },
+  {
+    "direction": "--\u003E",
+    "kind": "request",
+    "name": "setBreakpoints",
+    "sequence": 3
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "response",
+    "name": "setBreakpoints",
+    "sequence": 31,
+    "requestSequence": 3,
+    "success": true
+  },
+  {
+    "direction": "--\u003E",
+    "kind": "request",
+    "name": "configurationDone",
+    "sequence": 4
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "breakpoint",
+    "sequence": 32
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "(other)",
+    "sequence": 33
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "output",
+    "sequence": 34
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "output",
+    "sequence": 35
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "process",
+    "sequence": 36
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "response",
+    "name": "configurationDone",
+    "sequence": 37,
+    "requestSequence": 4,
+    "success": true
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "response",
+    "name": "launch",
+    "sequence": 38,
+    "requestSequence": 2,
+    "success": true
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "stopped",
+    "sequence": 39
+  },
+  {
+    "direction": "--\u003E",
+    "kind": "request",
+    "name": "stackTrace",
+    "sequence": 5
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "response",
+    "name": "stackTrace",
+    "sequence": 40,
+    "requestSequence": 5,
+    "success": true
+  },
+  {
+    "direction": "--\u003E",
+    "kind": "request",
+    "name": "scopes",
+    "sequence": 6
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "response",
+    "name": "scopes",
+    "sequence": 41,
+    "requestSequence": 6,
+    "success": true
+  },
+  {
+    "direction": "--\u003E",
+    "kind": "request",
+    "name": "dataBreakpointInfo",
+    "sequence": 7
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "response",
+    "name": "dataBreakpointInfo",
+    "sequence": 42,
+    "requestSequence": 7,
+    "success": true
+  },
+  {
+    "direction": "--\u003E",
+    "kind": "request",
+    "name": "setDataBreakpoints",
+    "sequence": 8
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "response",
+    "name": "setDataBreakpoints",
+    "sequence": 43,
+    "requestSequence": 8,
+    "success": true
+  },
+  {
+    "direction": "--\u003E",
+    "kind": "request",
+    "name": "continue",
+    "sequence": 9
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "response",
+    "name": "continue",
+    "sequence": 44,
+    "requestSequence": 9,
+    "success": true
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "continued",
+    "sequence": 45
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "output",
+    "sequence": 46
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "output",
+    "sequence": 47
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "output",
+    "sequence": 48
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "output",
+    "sequence": 49
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "stopped",
+    "sequence": 50
+  },
+  {
+    "direction": "--\u003E",
+    "kind": "request",
+    "name": "stackTrace",
+    "sequence": 10
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "response",
+    "name": "stackTrace",
+    "sequence": 51,
+    "requestSequence": 10,
+    "success": true
+  },
+  {
+    "direction": "--\u003E",
+    "kind": "request",
+    "name": "evaluate",
+    "sequence": 11
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "response",
+    "name": "evaluate",
+    "sequence": 52,
+    "requestSequence": 11,
+    "success": true
+  },
+  {
+    "direction": "--\u003E",
+    "kind": "request",
+    "name": "disconnect",
+    "sequence": 12
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "terminated",
+    "sequence": 53
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "response",
+    "name": "disconnect",
+    "sequence": 54,
+    "requestSequence": 12,
+    "success": true
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "module",
+    "sequence": 55
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "breakpoint",
+    "sequence": 56
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "output",
+    "sequence": 57
+  },
+  {
+    "direction": "\u003C--",
+    "kind": "event",
+    "name": "exited",
+    "sequence": 58
+  }
+]

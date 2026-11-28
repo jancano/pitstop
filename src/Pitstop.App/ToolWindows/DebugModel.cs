@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using Pitstop.App.Debugging;
 using Pitstop.Dap;
 using Pitstop.Editor;
+using Pitstop.NativeDebug;
 using Pitstop.Text;
 
 namespace Pitstop.App.ToolWindows;
@@ -226,6 +227,22 @@ public sealed class DebugModel
     internal Func<DapStackFrame, string?>? ModuleOf { get; set; }
     internal Func<DapThread, string?>? ThreadStateOf { get; set; }
     internal bool Native { get; set; }
+    internal bool IsMemoryShown { get; private set; }
+    internal string? NativeListing { get; private set; }
+    internal event EventHandler? NativeMemoryCleared;
+    internal Func<string?, long, CancellationToken, Task<NativeMemoryPage>>? ReadNativeMemory { get; set; }
+    internal Func<bool>? NativeMemoryAvailable { get; set; }
+    internal Func<string?>? NativeMemorySession { get; set; }
+    internal Func<bool>? NativeX64Pointers { get; set; }
+    internal Func<DapCapabilities?>? NativeInspectionCapabilities { get; set; }
+    internal Func<string?, int, int, CancellationToken, Task<DisassembleResponse>>? InspectInstructions { get; set; }
+    internal Func<int, int, CancellationToken, Task<ModulesResponse>>? InspectImages { get; set; }
+    internal Func<string, bool, CancellationToken, Task<DapBreakpoint?>>? SetInstructionBreakpoint { get; set; }
+    internal Func<string, NativeInstructionBreakpoint?>? InstructionBreakpoint { get; set; }
+    internal Func<bool, Task>? StepInstruction { get; set; }
+    internal Action<string, int, int>? NavigateNativeInstruction { get; set; }
+
+    internal void ClearNativeMemory() => NativeMemoryCleared?.Invoke(this, EventArgs.Empty);
     internal Action<string, string>? ReplaceNativeWatch { get; set; }
     internal Action<string>? EvaluateInNativeConsole { get; set; }
     internal Func<bool>? CanInspectFrame { get; set; }
@@ -412,6 +429,8 @@ public sealed class DebugModel
 
     public void ShowTab(bool console)
     {
+        NativeListing = null;
+        IsMemoryShown = false;
         IsConsoleShown = console;
         IsTelemetryShown = false;
         TabShown?.Invoke(this, EventArgs.Empty);
@@ -420,8 +439,28 @@ public sealed class DebugModel
     /// <summary>Shows the Telemetry tab, where the chosen program's run collects logs and traces.</summary>
     public void ShowTelemetry()
     {
+        NativeListing = null;
+        IsMemoryShown = false;
         IsConsoleShown = false;
         IsTelemetryShown = true;
+        TabShown?.Invoke(this, EventArgs.Empty);
+    }
+
+    internal void ShowMemory()
+    {
+        NativeListing = null;
+        IsMemoryShown = true;
+        IsConsoleShown = false;
+        IsTelemetryShown = false;
+        TabShown?.Invoke(this, EventArgs.Empty);
+    }
+
+    internal void ShowNativeListing(string name)
+    {
+        NativeListing = name;
+        IsMemoryShown = false;
+        IsConsoleShown = false;
+        IsTelemetryShown = false;
         TabShown?.Invoke(this, EventArgs.Empty);
     }
 

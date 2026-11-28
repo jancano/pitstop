@@ -17,6 +17,103 @@ public sealed partial class DebugSession
     private bool? nativeCppThrowSent;
     private readonly Dictionary<int, NativeFunctionBreakpoint> nativeFunctionsById = [];
     private readonly Dictionary<string, int> nativeBreakpointRequests = new(PathNames.Comparer);
+    private readonly Dictionary<int, NativeInstructionBreakpoint> nativeInstructionsById = [];
+    private string nativeInstructionsSent = string.Empty;
+    private readonly SemaphoreSlim nativeInstructionGate = new(1);
+    private readonly SemaphoreSlim nativeDataGate = new(1);
+
+    internal NativeInstructionBreakpoint? NativeInstructionBreakpoint(string reference) =>
+        NativeMemoryPage.TryAddress(reference, out ulong address) ? breakpoints.FindInstruction(this, $"0x{address:X}") : null;
+
+    internal Task<DisassembleResponse> DisassembleNativeAsync(string reference, int offset, int count, CancellationToken cancel) =>
+        native!.RequestAsync<DisassembleResponse>(DapCommands.Disassemble, new DisassembleArguments(reference, offset, count), cancel);
+
+    internal Task<ModulesResponse> LoadedNativeImagesAsync(int start, int count, CancellationToken cancel) =>
+        native!.RequestAsync<ModulesResponse>(DapCommands.Modules, new ModulesArguments(start, count), cancel);
+
+    internal Task<DataBreakpointInfoResponse> NativeDataInfoAsync(string name, int reference, int frame, CancellationToken cancel) =>
+        native!.RequestAsync<DataBreakpointInfoResponse>(DapCommands.DataBreakpointInfo,
+            new DataBreakpointInfoArguments(name, reference, frame), cancel);
+
+    internal Task StepNativeInstructionAsync(bool into) => Resume(into ? DapCommands.StepIn : DapCommands.Next,
+        thread => new { threadId = thread, granularity = "instruction" });
+
+    internal async Task<DapBreakpoint?> SetNativeInstructionAsync(string reference, bool enabled, CancellationToken context)
+    {
+        context.ThrowIfCancellationRequested();
+        NativeInstructionBreakpoint? point = NativeInstructionBreakpoint(reference);
+        if (enabled)
+        {
+            point = breakpoints.AddInstruction(this, reference);
+        }
+        else if (point is not null)
+        {
+            breakpoints.Remove(point);
+            point = null;
+        }
+        await BreakpointsAnswered.WaitAsync(context);
+        return point is null ? null : new DapBreakpoint { Verified = point.Status == BreakpointStatus.Bound, Message = point.Message };
+    }
+
+    private async Task SendNativeInstructionSetAsync()
+    {
+        if (NativeCapabilities?.SupportsInstructionBreakpoints != true)
+        {
+            return;
+        }
+        await nativeInstructionGate.WaitAsync();
+        try
+        {
+            if (disconnected is not null || State == DebugState.Ended)
+            {
+                return;
+            }
+            NativeInstructionBreakpoint[] requested = breakpoints.Muted ? [] : [.. breakpoints.NativeInstructions
+                .Where(point => point.Enabled && point.Session == this)];
+            string signature = Signatures.Of([.. requested.Select(point => point.Address)]);
+            if (signature == nativeInstructionsSent)
+            {
+                return;
+            }
+            nativeInstructionsSent = signature;
+            SetBreakpointsResponse response;
+            try
+            {
+                response = await native!.RequestAsync<SetBreakpointsResponse>(DapCommands.SetInstructionBreakpoints,
+                    new SetInstructionBreakpointsArguments([.. requested.Select(point => new DapInstructionBreakpoint(point.Address))]));
+            }
+            catch (Exception error) when (error is DapException or NativeDebugException or OperationCanceledException)
+            {
+                response = new SetBreakpointsResponse([]);
+            }
+            if (disconnected is not null)
+            {
+                return;
+            }
+            nativeInstructionsById.Clear();
+            foreach (NativeInstructionBreakpoint point in breakpoints.NativeInstructions.Where(point => point.Session == this))
+            {
+                point.Forget(this);
+            }
+            for (int index = 0; index < requested.Length; ++index)
+            {
+                NativeInstructionBreakpoint point = requested[index];
+                DapBreakpoint reply = index < response.Breakpoints.Count ? response.Breakpoints[index]
+                    : new DapBreakpoint { Message = "LLDB did not report verification." };
+                (BreakpointStatus status, string? message, _) = Status(reply);
+                point.Tell(this, status, message);
+                if (reply.Id is int id)
+                {
+                    nativeInstructionsById[id] = point;
+                }
+            }
+            breakpoints.InstructionReportsChanged();
+        }
+        finally
+        {
+            nativeInstructionGate.Release();
+        }
+    }
 
     public bool? AllThreadsStopped { get; private set; }
     public DapCapabilities? NativeCapabilities => native?.Capabilities;
@@ -37,10 +134,11 @@ public sealed partial class DebugSession
         Engine = DebugEngine.Native;
         Program = program;
         Attached = attached;
-        DataBreakpointsUnavailable = "Data breakpoints are not available in the integrated native debugger.";
+        DataBreakpointsUnavailable = native.Capabilities.SupportsDataBreakpoints == true ? null : "LLDB does not support data breakpoints.";
         breakpoints.Join(this);
         breakpoints.Changed += OnBreakpointsChanged;
         breakpoints.NativeBreakpointsChanged += OnNativeBreakpointsChanged;
+        breakpoints.DataChanged += OnDataChanged;
     }
 
     internal static async Task<DebugSession> StartNativeAsync(LldbInstallation installation, INativeWorkspace workspace,
@@ -162,6 +260,26 @@ public sealed partial class DebugSession
     private Task AskAsync(string command, object arguments) =>
         native is null ? connection.RequestAsync(command, arguments) : native.RequestAsync<JsonElement>(command, arguments);
 
+    internal async Task<NativeMemoryPage> ReadNativeMemoryAsync(string reference, long offset, CancellationToken cancel)
+    {
+        if (native is null || NativeCapabilities?.SupportsReadMemoryRequest != true || State != DebugState.Paused)
+        {
+            throw new InvalidOperationException("Pause a native session with memory inspection support.");
+        }
+        if (offset is < -NativeMemoryPage.MaximumOffset or > NativeMemoryPage.MaximumOffset)
+        {
+            throw new ArgumentOutOfRangeException(nameof(offset));
+        }
+        if (NativeMemoryPage.TryAddress(reference, out ulong address) &&
+            (offset < 0 ? address < (ulong)-offset : ulong.MaxValue - address < (ulong)offset))
+        {
+            throw new InvalidOperationException("This offset moves outside the address range.");
+        }
+        ReadMemoryResponse response = await native.RequestAsync<ReadMemoryResponse>(DapCommands.ReadMemory,
+            new ReadMemoryArguments(reference, NativeMemoryPage.Size, offset), cancel);
+        return NativeMemoryPage.Decode(response, NativeMemoryPage.Size);
+    }
+
     internal async Task<IReadOnlyList<DapVariable>> NativeVariablePageAsync(int reference, int start)
     {
         VariablesResponse result = await AskAsync<VariablesResponse>(DapCommands.Variables,
@@ -224,6 +342,7 @@ public sealed partial class DebugSession
             nativeCppThrowSent = cppThrow;
             await AskAsync(DapCommands.SetExceptionBreakpoints, new SetExceptionBreakpointsArguments(cppThrow ? [NativeCppThrowBreakpoint.Filter] : []));
         }
+        await SendNativeInstructionSetAsync();
     }
 
     public DebugModuleContext? ModuleContext(string? source) =>

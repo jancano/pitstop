@@ -364,6 +364,28 @@ public sealed record ScopesArguments(int FrameId);
 
 public sealed record ScopesResponse(IReadOnlyList<DapScope> Scopes);
 
+public sealed record ReadMemoryArguments(string MemoryReference, int Count, long Offset = 0);
+
+public sealed record ReadMemoryResponse(string Address, string? Data = null, long? UnreadableBytes = null);
+
+public sealed record DisassembleArguments(string MemoryReference, int InstructionOffset, int InstructionCount, bool ResolveSymbols = true);
+
+public sealed record DisassembleResponse(IReadOnlyList<DapInstruction> Instructions);
+
+public sealed record DapInstruction(string Address, string Instruction, string? InstructionBytes = null,
+    string? Symbol = null, DapSource? Location = null, int? Line = null, int? Column = null);
+
+public sealed record SetInstructionBreakpointsArguments(IReadOnlyList<DapInstructionBreakpoint> Breakpoints);
+
+public sealed record DapInstructionBreakpoint(string InstructionReference);
+
+public sealed record ModulesArguments(int StartModule, int ModuleCount);
+
+public sealed record ModulesResponse(IReadOnlyList<DapLoadedImage> Modules, int? TotalModules = null);
+
+public sealed record DapLoadedImage(string Name, string? Path = null, string? AddressRange = null, string? SymbolStatus = null,
+    string? Version = null);
+
 public sealed record DapScope(string Name, int VariablesReference, bool Expensive);
 
 public sealed record VariablesArguments(int VariablesReference, int? Start = null, int? Count = null);
@@ -379,6 +401,10 @@ public sealed record DapVariable
     public string? EvaluateName { get; init; }
     public int VariablesReference { get; init; }
     public DapPresentationHint? PresentationHint { get; init; }
+    [JsonIgnore]
+    public bool IsNativeRegister { get; init; }
+    [JsonIgnore]
+    public string? PreviousRegisterValue { get; init; }
 
     /// <summary>Passenger's own: why the debugger cannot set this value (a frame's local Godot's debugger sets none of), where
     /// it cannot though an expression reaches it.</summary>

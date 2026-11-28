@@ -120,7 +120,7 @@ def exercise(client, missing_tool, version, native_product):
         raise RuntimeError('Sample run did not print the greeting and exit zero')
 
 
-def debug_modules(client):
+def debug_modules(client, advanced=False):
     inspect = 'native_debug_inspect'
     control = 'native_debug_control'
     available = client.call(control, operation='validate')
@@ -147,6 +147,27 @@ def debug_modules(client):
         scopes = client.call(inspect, operation='scopes', sessionId=session, stop=current['stop'], reference=frames[0]['id']).get('scopes', [])
         if not scopes:
             raise RuntimeError('The packaged debugger did not report scopes')
+        if advanced:
+            until = time.monotonic() + 10
+            while current.get('frame') is None and time.monotonic() < until:
+                time.sleep(0.05)
+                current = client.call(inspect, operation='state', sessionId=session)
+            context = {'sessionId': session, 'stop': current['stop']}
+            instructions = client.call(inspect, operation='disassemble', limit=4, **context).get('instructions', [])
+            images = client.call(inspect, operation='loaded_images', limit=20, **context).get('images', [])
+            memory = client.call(inspect, operation='instruction_memory', limit=8, **context).get('bytes', '')
+            if len(instructions) != 4 or not images or len(memory) != 16:
+                raise RuntimeError('The packaged debugger did not return instructions, loaded images and instruction bytes')
+            if not any(scope.get('name') == 'Registers' for scope in scopes):
+                raise RuntimeError('The packaged debugger did not report register groups')
+            address = instructions[1]['address']
+            point = client.call(control, operation='set_instruction_breakpoint', instructionReference=address, **context)
+            if point.get('status') != 'verified':
+                raise RuntimeError('The packaged debugger did not bind the instruction breakpoint')
+            removed = client.call(control, operation='remove_instruction_breakpoint', instructionReference=address, **context)
+            if removed.get('status') != 'removed':
+                raise RuntimeError('The packaged debugger did not remove the instruction breakpoint')
+            print(json.dumps({'advancedInspection': 'passed', 'instructions': len(instructions), 'images': len(images)}), flush=True)
         stopped_at = time.perf_counter()
     finally:
         current = client.call(inspect, operation='state', sessionId=session)
@@ -234,6 +255,7 @@ def main():
     mode.add_argument('--missing-tool', action='store_true', help='expect an unavailable Xmake executable')
     mode.add_argument('--scale-index', type=int, help='measure clangd indexing of a generated scale workspace with this many modules and no partitions')
     mode.add_argument('--native-debug', action='store_true', help='debug the configured Hello Modules copy using the installed reference lldb-dap')
+    mode.add_argument('--advanced-native-debug', action='store_true', help='also verify the advanced native debugger operations')
     args = parser.parse_args()
     if args.scale_index is not None and args.scale_index < 1:
         parser.error('--scale-index requires a positive module count')
@@ -250,8 +272,8 @@ def main():
                 print(json.dumps(measure_index(client, state, args.scale_index, args.version), indent=2), flush=True)
             else:
                 exercise(client, args.missing_tool, args.version, args.native_product)
-                if args.native_debug:
-                    debug_modules(client)
+                if args.native_debug or args.advanced_native_debug:
+                    debug_modules(client, advanced=args.advanced_native_debug)
         finally:
             client.close()
 
