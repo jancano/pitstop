@@ -9,9 +9,11 @@ public sealed class ModuleWorkspaceSession
 {
     private readonly XmakeWorkspaceSession xmake;
     private readonly Debounce refresh;
+    private readonly ModuleSemanticAnalyzer analyzer = new();
     private XmakeWorkspace? desired;
     private CancellationTokenSource? active;
     private Task<ModuleWorkspace>? worker;
+    private Task<ModuleSemantics>? semanticWorker;
     private bool closed;
 
     internal ModuleWorkspaceSession(XmakeWorkspaceSession xmake)
@@ -22,6 +24,7 @@ public sealed class ModuleWorkspaceSession
     }
 
     public ModuleWorkspace? Snapshot { get; private set; }
+    public ModuleSemantics? Semantics { get; private set; }
     internal Func<ModuleScanner> CreateScanner { get; init; } = () => new();
     public string Status { get; private set; } = "Waiting for Xmake configuration";
     public event EventHandler? Changed;
@@ -45,6 +48,7 @@ public sealed class ModuleWorkspaceSession
         active?.Cancel();
         refresh.Stop();
         Snapshot = null;
+        Semantics = null;
         Status = desired is null ? xmake.Problem ?? "Waiting for Xmake configuration" : "Scanning C++ module dependencies…";
         Changed?.Invoke(this, EventArgs.Empty);
         if (desired is not null)
@@ -79,10 +83,8 @@ public sealed class ModuleWorkspaceSession
         try
         {
             // A replacement waits for the canceled scanner to return its process and temporary files.
-            if (worker is Task previous)
-            {
-                await previous.ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
-            }
+            await Task.WhenAll(worker ?? Task.CompletedTask, semanticWorker ?? Task.CompletedTask)
+                .ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
             if (closed || active != current || current.IsCancellationRequested || !ReferenceEquals(desired, workspace))
             {
                 return;
@@ -90,11 +92,18 @@ public sealed class ModuleWorkspaceSession
             ModuleScanner scanner = CreateScanner();
             worker = BackgroundWork.Run(() => scanner.ScanAsync(workspace, current.Token), current.Token);
             ModuleWorkspace snapshot = await worker;
-            if (!closed && active == current && !current.IsCancellationRequested && ReferenceEquals(desired, workspace) && WorkspaceTrust.Trusts(workspace.Root))
+            if (Current())
             {
                 Snapshot = snapshot;
                 Status = snapshot.Problem ?? (snapshot.IsComplete ? "Module scan complete" : "Module scan incomplete. Some dependencies or sources could not be resolved.");
                 Changed?.Invoke(this, EventArgs.Empty);
+                semanticWorker = BackgroundWork.Run(() => analyzer.ScanAsync(snapshot, current.Token), current.Token);
+                ModuleSemantics semantics = await semanticWorker;
+                if (Current())
+                {
+                    Semantics = semantics;
+                    Changed?.Invoke(this, EventArgs.Empty);
+                }
             }
         }
         catch (OperationCanceledException) when (current.IsCancellationRequested)
@@ -110,18 +119,18 @@ public sealed class ModuleWorkspaceSession
                 active = null;
             }
         }
+
+        bool Current() => !closed && active == current && !current.IsCancellationRequested && ReferenceEquals(desired, workspace) && WorkspaceTrust.Trusts(workspace.Root);
     }
 
     internal async Task CloseAsync()
     {
         closed = true;
         Snapshot = null;
+        Semantics = null;
         xmake.Changed -= XmakeChanged;
         refresh.Stop();
         active?.Cancel();
-        if (worker is Task pending)
-        {
-            await pending.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-        }
+        await Task.WhenAll(worker ?? Task.CompletedTask, semanticWorker ?? Task.CompletedTask).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
     }
 }

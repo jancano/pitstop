@@ -4,7 +4,7 @@ using Pitstop.ProjectSystem;
 
 namespace Pitstop.Modules;
 
-public enum ModuleUnitKind { Unknown, PrimaryInterface, InterfacePartition, InternalPartition, Implementation }
+public enum ModuleUnitKind { Unknown, PrimaryInterface, InterfacePartition, InternalPartition, Implementation, Ordinary }
 public enum ModuleOrigin { Workspace, External, StandardLibrary }
 public enum ModuleResolution { Resolved, Unresolved, Ambiguous }
 public enum ModuleResolutionEvidence { Unavailable, XmakeCommand, ScannerSource, TargetDependencies }
