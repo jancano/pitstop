@@ -12,6 +12,7 @@ Pitstop is an open-source, modules-first C++ IDE. Trusted Xmake workspaces suppl
 - Keep the Windows distribution on the native payload profile. Preserve the shared runtime, bundled native templates and third-party notices, and verify the installed and portable inventories when changing packaging.
 - Keep provider-specific compilation ownership in the provider. Project templates use versioned manifests and produce an inspectable generation plan before writing. [Native project system](docs/architecture/native-project-system.md) · [Template authoring](docs/templates/authoring.md)
 - Use Xmake for native package resolution and locking. Review project changes against the current saved scripts, and keep package operations behind the trusted workspace gate. [Xrepo package management](docs/architecture/xrepo-package-management.md)
+- Keep P1689 dependencies distinct from Clang source evidence. Preserve compiler binding precedence and preview module edits against the current source and document versions. [Advanced module intelligence](docs/architecture/advanced-module-intelligence.md)
 - Use the provider's evaluated launch plan and build gate for LLDB. Keep native debugger UI and MCP on the same current session, preserve attach ownership, and require explicit execution for expressions that may run debuggee code. [Native debugging](docs/architecture/native-debugging.md)
 - Run `just build` and the relevant `just test <FILTER>` suites. Keep warnings as errors. For direct `dotnet` or IDE builds set `AVALONIA_TELEMETRY_OPTOUT=1`.
 

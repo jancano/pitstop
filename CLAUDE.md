@@ -10,6 +10,8 @@ The solution is `Pitstop.slnx`. Migrate inherited project and namespace names in
 
 `Pitstop.ProjectSystem` defines the evaluated compilation workspace used by clangd and the module index. `Pitstop.Templates` discovers declarative manifests and plans output bytes independently of the IDE. The native project wizard consumes this plan and opens the resulting folder through workspace trust. [Migration plan](docs/architecture/native-first-ide.md) · [Template engine](docs/architecture/template-engine.md)
 
+The advanced module index ties active Clang directives and AST evidence to the dependency snapshot. The desktop and MCP share that generation. Module edits use the existing workspace history and check source versions before applying a plan. [Advanced module intelligence](docs/architecture/advanced-module-intelligence.md)
+
 Windows packaging publishes with `PitstopManagedPayload=false` and checks that the dedicated managed tool payloads are absent. Source builds keep the managed regression profile. Its discovery tasks must already be complete in a native session when their work was never scheduled.
 
 Native debugging uses the provider's evaluated launch plan and the same Xmake operation gate as Build and Run. `Pitstop.NativeDebug` owns the LLDB DAP session and launched process family. `DebugController` and `DebugSession` adapt that session into the existing editor and debugger tool windows. The desktop and MCP share one native session and breakpoint store. Automatic native watches and hover read the current frame's reported values. Explicit evaluation and execution go through the native control boundary.

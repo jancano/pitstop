@@ -11,6 +11,8 @@ python tools/module-semantic-probe.py --llvm <llvm-root> --xmake <xmake-executab
 
 Each command copies the fixture into a fresh output directory, configures and builds it explicitly, runs the consumer, and captures compiler output and the stdin/stdout LSP transcript. The source overlay experiment writes only to that disposable copy. `lsp.json` records the request results and `lsp-trace.json` records notifications and their versions. The report includes compile commands and source paths, so keep it local when capturing anything beyond the bundled fixture.
 
+Add `--pitstop <Pitstop.exe>` to also verify the selected binary through stdio MCP. For this mode use a fresh output directory outside any Git working tree, such as under `$env:TEMP`. The probe creates an isolated state directory and trusts only the disposable fixture. It checks re-exported symbols, both implementation units and a read-only rename preview before closing the MCP connection.
+
 ## clangd 23.1.6 results
 
 Both language modes produced the same observed results with `--experimental-modules-support`, a private compilation database, and Xmake BMI flags removed from that database. The initial consumer had no diagnostics.
@@ -41,10 +43,22 @@ Representative result for an imported symbol:
 
 LLVM documents this clangd module mode as experimental. The installed server advertised general LSP operations. The fixture distinguishes actual behavior from that advertisement. [clangd features](https://clangd.llvm.org/features)
 
+The expanded overlay probe edited both the provider and the external consumer in memory. C++23 and C++26 produced the same results.
+
+| Unsaved change | Consumer observation |
+| --- | --- |
+| Add a field to the exported `Record` | Completion for the new field was empty. |
+| Add a re-export of `phase.standalone` | Completion returned two `sizeof` keywords and no `Size` alias. |
+| Remove the `marker` declaration | The consumer still suggested `marker`. |
+| Add a parameter to `read(Record)` | Signature help returned no signatures in the edited consumer at that request position. |
+| Add `detail_bonus` to the internal partition | Completion in the implementation unit returned no matching symbol. |
+| Edit the primary and partition overlays together | The external consumer did not see the newly exported partition function. |
+
 ## Clang evidence
 
 - P1689 provides the compilation dependency graph. It does not identify the reason a requirement exists or distinguish a re-export from an ordinary import.
 - Clang `-E` emitted `export __preprocessed_import :surface;` and `__preprocessed_module phase.evidence;`. It retained source line markers, skipped inactive branches, and emitted the conditional import when the matching compile definition was active. The markers must be mapped back to exact source spelling before editing.
+- A separate single-unit fixture compiled a private module fragment with both `-std=c++23` and `-std=c++26`. Both preprocessor runs emitted `__preprocessed_module :private;` before the private definition.
 - A successful `-fsyntax-only -Xclang -ast-dump=json` returned explicit `ExportDecl` nodes for the export block and exported namespace. It contained distinct `mangledName` and `type.qualType` values for the overloads. Non-exported declarations were outside the export wrappers. `ImportDecl` did not carry the name or an export flag. The implicit import in an implementation unit pointed at the `module` declaration token. Named module declarations were absent from the JSON AST.
 - `-extract-api` did not provide a usable module API on this profile. It failed on module-interface inputs and emitted preprocessed text for the ordinary fixture source inputs.
 - LLVM-MinGW exposed the Clang C++ DLL but shipped neither the Clang AST SDK headers nor `libclang.dll` in this installation. A dedicated LibTooling helper would require a matched SDK, a reviewed distribution payload and a versioned protocol. Clang does not promise a stable JSON AST schema across major releases. [Clang JSON AST dumper source](https://clang.llvm.org/doxygen/JSONNodeDumper_8h_source.html)

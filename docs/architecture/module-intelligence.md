@@ -4,6 +4,8 @@ Pitstop uses the active trusted Xmake workspace and Clang's P1689 dependency sca
 
 ## Evidence and model
 
+This document describes the dependency layer. Active source directives, export evidence, implementation ownership and refactoring are covered separately. [Advanced module intelligence](advanced-module-intelligence.md)
+
 `Pitstop.Modules` has no Avalonia dependency. A snapshot holds the evaluated Xmake workspace, compilation units, providers, direct compiler dependencies, and missing, unresolved, or ambiguous results. A provider identity combines its logical name, compiler command context, Xmake target, and active workspace configuration. A source shared between targets keeps separate contexts. Xmake's evaluated file membership identifies single-target commands. Target segments in its observed `.objs` and `.gens` paths disambiguate shared or generated command rows. The context records which evidence supplied its target.
 
 The scanner reads the source-oriented semantic database and creates an isolated scan input with output identities. It keeps separate commands with different preprocessing flags. On the reference profile, a module's BMI and object compilation rows differ in how the same source is compiled. A preprocessing signature normalizes the observed `--precompile`, `-c`, and BMI-specific `-x c++-module` differences. Xmake's own database and files stay intact. [Phase 1 scan sample](cpp-toolchain-samples/p1689.json), [Clang module terminology](https://clang.llvm.org/docs/StandardCPlusPlusModules.html)
