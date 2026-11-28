@@ -422,6 +422,15 @@ public sealed partial class SettingsDialog : IdeWindow
             "build tool window open progress view start implicitly run debug profile before launch toolset presentation");
         Add(Declared.ShowBuildResults);
         AddNativeToolchains();
+        Add(Declared.CppPerformanceEnabled);
+        Add(Declared.CppPerformancePresentation);
+        Add(Declared.CppPerformanceAllocations);
+        Add(Declared.CppPerformanceCopies);
+        Add(Declared.CppPerformanceElision);
+        Add(Declared.CppPerformanceOwnership);
+        Add(Declared.CppPerformanceStorage);
+        Add(Declared.CppPerformanceDispatch);
+        Add(Declared.CppPerformanceDetails);
 
         Add(Declared.HotReloadWhileDebugging);
         Add(Declared.HotReload);
