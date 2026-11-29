@@ -61,6 +61,12 @@ internal sealed partial class CodeCompletion
         };
         completion.Swatch = item => open?.Own?.Swatch(item);
         completion.Filters.Changed += (_, _) => Filter();
+        completion.Documentation.Click += (_, _) =>
+        {
+            CppDocumentation = !CppDocumentation;
+            Editor.Focus();
+            IdeErrors.Observe(DescribeSelected());
+        };
     }
 
     /// <summary>The list closed, however it closed: what a language kept of it goes.</summary>
@@ -199,7 +205,8 @@ internal sealed partial class CodeCompletion
         {
             return;
         }
-        string said = PopupPlacement.Chosen(row.Item.Label, KindWords(row.Item), completion.ChosenAt, completion.Rows.Count);
+        string? kind = row.Variants is { Count: > 1 } family ? $"{KindWords(row.Item)}, {family.Count} overloads" : KindWords(row.Item);
+        string said = PopupPlacement.Chosen(row.Cpp ? CppCompletionPresentation.Name(row.Item) : row.Item.Label, kind, completion.ChosenAt, completion.Rows.Count);
         popups.Tell(opening ? $"Completion, {said}" : said, moving ? Urgency.Assertive : Urgency.Polite, completion);
     }
 
@@ -217,6 +224,10 @@ internal sealed partial class CodeCompletion
             return;
         }
         documentationAsked = row.Item;
+        if (row.Cpp)
+        {
+            CppDocumentation = true;
+        }
         IdeErrors.Observe(DescribeSelected());
     }
 
@@ -315,7 +326,7 @@ internal sealed partial class CodeCompletion
         {
             return null;
         }
-        return (row.Item.CommitCharacters ?? open.CommitCharacters).Contains(text) ? end : null;
+        return (SelectedItem(row).CommitCharacters ?? open.CommitCharacters).Contains(text) ? end : null;
     }
 
     /// <summary>The chosen item goes in before the commit character typed, and the character then does what it does
@@ -620,6 +631,8 @@ internal sealed partial class CodeCompletion
             Lead = lead,
             Coming = before is null && list?.Later is not null,
             Accept = named?.Accept,
+            Cpp = lsp.LanguageId is LanguageIds.Cpp or LanguageIds.C,
+            CppReceiver = lsp.LanguageId == LanguageIds.Cpp ? CppCompletionPresentation.ReceiverAt(asked, listStart) : null,
         };
         Filter();
         return open;
@@ -782,6 +795,8 @@ internal sealed partial class CodeCompletion
         }
         // The rows of the name as shown, the list grown, answered again or filtered, keep the item chosen and the place scrolled to.
         bool sameList = filtered is { } shown && ReferenceEquals(shown.List, narrowing.List);
+        completion.Documentation.IsVisible = narrowing.List.Cpp;
+        completion.Classes.Set(StyleClasses.DocumentationCard, narrowing.List.Cpp);
         completion.Show(rows, sameName: !opening && filtered is { } before && before.Typed == narrowing.Typed && before.List.Start == narrowing.List.Start);
         if (opening || !sameList)
         {
@@ -796,6 +811,10 @@ internal sealed partial class CodeCompletion
             TellChosen(opening: true);
             // Its first item's card, which the choice made before the list showed came too early to show.
             IdeErrors.Observe(DescribeSelected());
+        }
+        else if (narrowing.List.Cpp && itemCard.IsVisible)
+        {
+            popups.PlaceBeside(itemCard, completion);
         }
     }
 
@@ -845,9 +864,9 @@ internal sealed partial class CodeCompletion
             for (int i = 0; i < shown.Length; i++)
             {
                 int at = shown[i];
-                made[i] = Volatile.Read(ref rows[at]) ?? Interlocked.CompareExchange(ref rows[at], Row(list.Items[at]), null) ?? rows[at]!;
+                made[i] = Volatile.Read(ref rows[at]) ?? Interlocked.CompareExchange(ref rows[at], Row(list.Items[at], list.Cpp), null) ?? rows[at]!;
             }
-            return made;
+            return list.CppReceiver is not null && made.Length > 1 ? CppCompletionPresentation.Group(made) : made;
         }
     }
 
@@ -885,14 +904,14 @@ internal sealed partial class CodeCompletion
         }
         int start = open.Start;
         string tail = open.Tail;
-        if (open.Accept?.Invoke(row.Item, Editor.Document.Snapshot) == false)
+        CompletionItem item = SelectedItem(row);
+        if (open.Accept?.Invoke(item, Editor.Document.Snapshot) == false)
         {
             Close();
             context.Say("The source or analysis context changed. Request completion again.");
             return;
         }
         Close(committed: true);
-        CompletionItem item = row.Item;
         if (templatesOffered.TryGetValue(item, out LiveTemplate? chosen))
         {
             Expand(chosen, start, Editor.Selections.Primary.Caret);
@@ -1103,6 +1122,8 @@ internal sealed partial class CodeCompletion
         LetGoOfAsking();
         completing?.Cancel();
         describing?.Cancel();
+        cppVariant = null;
+        cppOwner = null;
         documentationAsked = null;
         open = null;
         lastAsked = null;
@@ -1120,7 +1141,13 @@ internal sealed partial class CodeCompletion
     private async Task DescribeSelected()
     {
         describing?.Cancel();
+        if (completion.IsVisible && completion.Selected is { Cpp: true } native)
+        {
+            await DescribeCppAsync(native);
+            return;
+        }
         itemCard.IsVisible = false;
+        itemCard.CompletionPreview = false;
         if (completion.IsVisible && completion.Selected is { } chosen && open?.Own is { } language)
         {
             itemCard.Clear();
@@ -1221,7 +1248,7 @@ internal sealed partial class CodeCompletion
     /// <summary>A row's badge, the letter and colour of each kind of completion (a local, a parameter, a named argument and
     /// an extension method each its own where the server says which), and the detail at its end: what the server says
     /// beside the label (an item's namespace), else the type its value has or its method returns.</summary>
-    private static CompletionRow Row(CompletionItem item)
+    private static CompletionRow Row(CompletionItem item, bool cpp = false)
     {
         (string letter, string brush) = KindBadges.Of(item.Names switch
         {
@@ -1231,8 +1258,9 @@ internal sealed partial class CodeCompletion
             Roslyn.Extension.CompletionKind.ExtensionMethod => BadgeKind.ExtensionMethod,
             _ => KindBadges.Of(item.Kind),
         });
-        string detail = item.LabelDetails?.Description ?? item.TypeShown ?? item.Detail ?? string.Empty;
-        return new CompletionRow(item, letter, brush, detail);
+        string detail = cpp ? CppCompletionPresentation.Import(item) ?? item.Detail ?? item.LabelDetails?.Description ?? string.Empty
+            : item.LabelDetails?.Description ?? item.TypeShown ?? item.Detail ?? string.Empty;
+        return new CompletionRow(item, letter, brush, detail) { Cpp = cpp };
     }
 
     /// <summary>An open completion list: its items, where the name it completes starts, the characters that commit an
@@ -1267,6 +1295,8 @@ internal sealed partial class CodeCompletion
         /// list was asked for (TypeScript's member dot, a JSON string's opening quote); empty for none.</summary>
         public string Lead { get; init; } = string.Empty;
         internal Func<CompletionItem, TextSnapshot, bool>? Accept { get; init; }
+        internal bool Cpp { get; init; }
+        internal int? CppReceiver { get; init; }
     }
 
     /// <summary>The text after the caret a list's items replace, by the first item's range past the caret.</summary>

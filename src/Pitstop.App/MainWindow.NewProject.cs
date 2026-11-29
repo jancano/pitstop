@@ -44,7 +44,7 @@ public partial class MainWindow
     public NativeProjectDialog ShowNativeProject(Func<CancellationToken, Task<NativeTemplateSetup>>? load = null)
     {
         string? from = Folder;
-        Settings.NativeToolPaths tools = settings.NativeTools;
+        Settings.NativeToolPaths tools = settings.EffectiveNativeTools;
         load ??= cancel => NativeTemplateSetup.LoadAsync(tools,
             path => from is null || !PathNames.Within(path, from) || WorkspaceTrust.Trusts(from), cancel);
         NativeProjectDialog dialog = new(BesideLast(), PickFolder, plan => Open(plan.Destination, window =>

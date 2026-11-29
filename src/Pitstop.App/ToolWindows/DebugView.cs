@@ -22,6 +22,8 @@ namespace Pitstop.App.ToolWindows;
 public sealed class DebugView : DockPanel, IOwnKeys
 {
     private readonly DebugModel model;
+    private readonly bool nativeDesktop;
+    private readonly TextBlock sessionState = new() { Classes = { StyleClasses.Caption, StyleClasses.Muted }, VerticalAlignment = VerticalAlignment.Center };
     private readonly ComboBox threads;
     private readonly ListBox frames;
     private readonly VariablesList variables;
@@ -43,9 +45,14 @@ public sealed class DebugView : DockPanel, IOwnKeys
     private bool showingFrames;
     private string? watchBeingEdited;
 
-    public DebugView(DebugModel model)
+    public DebugView(DebugModel model) : this(model, nativeDesktop: false)
+    {
+    }
+
+    internal DebugView(DebugModel model, bool nativeDesktop)
     {
         this.model = model;
+        this.nativeDesktop = nativeDesktop;
         consoleExpression = new TextBox
         {
             [DockProperty] = Dock.Bottom,
@@ -119,7 +126,12 @@ public sealed class DebugView : DockPanel, IOwnKeys
                 }
             },
         });
-        DockPanel framesPane = new() { Children = { threads, frames } };
+        DockPanel framesPane = new();
+        if (nativeDesktop)
+        {
+            framesPane.Children.Add(PaneTitle("Call Stack"));
+        }
+        framesPane.Children.AddRange([threads, frames]);
 
         evaluate = new TextBox
         {
@@ -146,10 +158,15 @@ public sealed class DebugView : DockPanel, IOwnKeys
         moved.Link(ReadAgain, model.ReadAgain);
         moved.Say(model.Moved);
         model.MovedChanged += (_, _) => moved.Say(model.Moved);
-        DockPanel variablesPane = new() { Children = { evaluate, moved, variables } };
+        DockPanel variablesPane = new();
+        if (nativeDesktop)
+        {
+            variablesPane.Children.Add(PaneTitle("Variables and Watches"));
+        }
+        variablesPane.Children.AddRange([evaluate, moved, variables]);
 
         // The frames a third of the window and the variables the rest, so a narrow window narrows both.
-        PaneSplit split = new(framesPane, variablesPane, "*,1,2*");
+        PaneSplit split = new(framesPane, variablesPane, nativeDesktop ? "2*,1,5*" : "*,1,2*");
         placeholder = new EmptyState("Not debugging");
         placeholder.Offer(AppActions.Debug, "Debug");
         placeholder.ActionRequested += (_, action) => model.Request(action);
@@ -183,26 +200,6 @@ public sealed class DebugView : DockPanel, IOwnKeys
                 model.ShowTab(console: tab == ConsoleTab);
             }
         };
-        ToolFlow top = new()
-        {
-            Margin = new Thickness(Gaps.Small, Gaps.Hair),
-            Children =
-            {
-                tabs,
-                new Border { Width = 12 },
-                Tool(AppActions.StepOver, IconKeys.StepOver, "Step Over"),
-                Tool(AppActions.StepInto, IconKeys.StepInto, "Step Into"),
-                Tool(AppActions.SmartStepInto, IconKeys.SmartStepInto, "Smart Step Into"),
-                Tool(AppActions.StepOut, IconKeys.StepOut, "Step Out"),
-                Tool(AppActions.RunToCursor, IconKeys.RunToCursor, "Run to Cursor"),
-                Tool(AppActions.Evaluate, IconKeys.Evaluate, "Evaluate Expression"),
-                new Border { Width = 12 },
-                model.Overlays,
-                model.GameAudio,
-            },
-        };
-        Border topBar = ToolBars.Top(top);
-
         // Under the program's own buttons: pressed while every breakpoint is muted.
         mute = ToolButtons.Toggle(IconKeys.MuteBreakpoints, "Mute Breakpoints");
         ActionTips.Set(mute, AppActions.MuteBreakpoints, "Mute Breakpoints");
@@ -212,19 +209,36 @@ public sealed class DebugView : DockPanel, IOwnKeys
             mute.IsChecked = model.ShowsMuted;
         };
 
-        Border leftBar = ToolBars.Side(
+        Control[] execution =
+        [
             Tool(AppActions.Rerun, IconKeys.Rerun, "Rerun"),
             Tool(AppActions.Resume, IconKeys.Resume, "Resume Program"),
             Tool(AppActions.Pause, IconKeys.Pause, "Pause Program"),
             Tool(AppActions.Stop, IconKeys.Stop, "Stop"),
             Tool(AppActions.Detach, IconKeys.Detach, "Detach"),
-            HotReloadTool(),
-            ToolBars.Gap(),
-            Tool(AppActions.ViewBreakpoints, IconKeys.Breakpoints, "View Breakpoints"),
-            mute);
+        ];
+        Control[] stepping =
+        [
+            Tool(AppActions.StepOver, IconKeys.StepOver, "Step Over"),
+            Tool(AppActions.StepInto, IconKeys.StepInto, "Step Into"),
+            .. (nativeDesktop ? [] : new[] { Tool(AppActions.SmartStepInto, IconKeys.SmartStepInto, "Smart Step Into") }),
+            Tool(AppActions.StepOut, IconKeys.StepOut, "Step Out"),
+            Tool(AppActions.RunToCursor, IconKeys.RunToCursor, "Run to Cursor"),
+        ];
+        Button breakpointList = Tool(AppActions.ViewBreakpoints, IconKeys.Breakpoints, "View Breakpoints");
+        Button evaluator = Tool(AppActions.Evaluate, IconKeys.Evaluate, "Evaluate Expression");
 
-        Children.Add(leftBar);
-        Children.Add(topBar);
+        if (nativeDesktop)
+        {
+            Children.Add(ToolBars.Top(Bar([.. execution, ToolBars.Rule(), .. stepping, ToolBars.Rule(), evaluator, breakpointList, mute,
+                ToolFlow.Spring(), sessionState])));
+            Children.Add(ToolBars.Top(Bar(tabs)));
+        }
+        else
+        {
+            Children.Add(ToolBars.Side([.. execution, HotReloadTool(), ToolBars.Gap(), breakpointList, mute]));
+            Children.Add(ToolBars.Top(Bar([tabs, ToolBars.Rule(), .. stepping, evaluator, model.Overlays, model.GameAudio])));
+        }
         memoryPane = new NativeMemoryView(model) { IsVisible = false };
         variables.MemoryItem = node => model.NativeMemoryAvailable?.Invoke() == true &&
             (node.IsNativeRegister || node.Type?.TrimEnd().EndsWith('*') == true) &&
@@ -273,6 +287,21 @@ public sealed class DebugView : DockPanel, IOwnKeys
 
     /// <summary>The Variables view's list, whose rows are <see cref="DebugModel.Tree"/>'s.</summary>
     public VariablesList VariablesList => variables;
+
+    private static ToolFlow Bar(params Control[] controls)
+    {
+        ToolFlow bar = new() { Margin = new Thickness(Gaps.Small, Gaps.Hair) };
+        bar.Children.AddRange(controls);
+        return bar;
+    }
+
+    private static TextBlock PaneTitle(string title) => new()
+    {
+        Text = title,
+        Classes = { StyleClasses.PaneTitle },
+        Margin = new Thickness(Gaps.Normal, Gaps.Small, Gaps.Normal, 0),
+        [DockProperty] = Dock.Top,
+    };
 
     /// <summary>A session's tab for whichever session the strip hands it: its name, muted once the session has ended, and
     /// its ×, which closes the session it shows.</summary>
@@ -327,11 +356,15 @@ public sealed class DebugView : DockPanel, IOwnKeys
         {
             FinishWatchEdit();
         }
-        foreach (string action in new[] { AppActions.StepOver, AppActions.StepInto, AppActions.SmartStepInto, AppActions.StepOut, AppActions.RunToCursor, AppActions.Evaluate, AppActions.Resume })
+        foreach (string action in new[] { AppActions.StepOver, AppActions.StepInto, AppActions.StepOut, AppActions.RunToCursor, AppActions.Resume })
         {
             tools[action].IsEnabled = paused;
         }
-        tools[AppActions.SmartStepInto].IsVisible = !model.Native;
+        if (tools.TryGetValue(AppActions.SmartStepInto, out Button? smartStep))
+        {
+            smartStep.IsVisible = !model.Native;
+            smartStep.IsEnabled = paused;
+        }
         tools[AppActions.Evaluate].IsEnabled = paused && (model.CanInspectFrame?.Invoke() ?? true);
         consoleExpression.IsVisible = paused && model.Native;
         consoleExpression.IsEnabled = tools[AppActions.Evaluate].IsEnabled;
@@ -342,8 +375,29 @@ public sealed class DebugView : DockPanel, IOwnKeys
         tools[AppActions.Pause].IsEnabled = state == DebugState.Running;
         tools[AppActions.Stop].IsEnabled = state is DebugState.Running or DebugState.Paused or DebugState.Starting;
         tools[AppActions.Detach].IsEnabled = model.Detachable;
-        tools[AppActions.ApplyHotReloadChanges].IsVisible = model.HotReloadShown.On;
-        tools[AppActions.ApplyHotReloadChanges].IsEnabled = model.HotReloadShown.CanApply;
+        if (tools.TryGetValue(AppActions.ApplyHotReloadChanges, out Button? hotReload))
+        {
+            hotReload.IsVisible = model.HotReloadShown.On;
+            hotReload.IsEnabled = model.HotReloadShown.CanApply;
+        }
+        if (nativeDesktop)
+        {
+            tools[AppActions.Detach].IsVisible = model.Detachable;
+            string? reason = model.Sessions.FirstOrDefault(tab => tab.IsChosen)?.Session?.StopReason;
+            sessionState.Text = state switch
+            {
+                DebugState.Paused => reason switch
+                {
+                    StopReasons.Breakpoint => "Paused at breakpoint",
+                    StopReasons.DataBreakpoint => "Paused at data breakpoint",
+                    StopReasons.Exception => "Paused on exception",
+                    _ => "Paused",
+                },
+                DebugState.Running => "Running",
+                DebugState.Starting => "Starting LLDB…",
+                _ => model.Sessions.Count > 0 ? "Session ended" : string.Empty,
+            };
+        }
         mute.IsChecked = model.ShowsMuted;
         evaluate.IsEnabled = tools[AppActions.Evaluate].IsEnabled;
         placeholder.IsVisible = state == DebugState.Ended && model.Frames.Count == 0;

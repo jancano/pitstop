@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Pitstop.App.CSharp;
 using Pitstop.App.Docking;
 using Pitstop.App.Workspace;
 
@@ -12,18 +13,23 @@ namespace Pitstop.App.Editors;
 internal sealed class EditorFrame
 {
     private readonly ContentControl splits = new();
+    private readonly Grid sides = new() { ColumnDefinitions = new ColumnDefinitions("*,0,0") };
+    private PinnedDocumentation? documentation;
+    private HairlineDivider? divider;
 
     public EditorFrame(Node root, EditorGroup current, Func<EditorFrame, OpenDocument, Point, DropZone?> zoneAt, Action<EditorFrame, EditorGroup, OpenDocument, Point> drop, Control? empty = null)
     {
         Root = root;
         Current = current;
         Surface = new Panel();
-        Surface.Children.Add(splits);
+        Panel editing = new() { Children = { splits } };
         if (empty is not null)
         {
-            Surface.Children.Add(empty);
+            editing.Children.Add(empty);
         }
-        Surface.Children.Add(Assist);
+        editing.Children.Add(Assist);
+        sides.Children.Add(editing);
+        Surface.Children.Add(sides);
         Surface.Children.Add(Drop);
         TabDrag = new DragGesture<(EditorGroup Group, OpenDocument Document)>(Surface, Drop, (tab, at) => zoneAt(this, tab.Document, at), (tab, at) => drop(this, tab.Group, tab.Document, at));
     }
@@ -53,6 +59,41 @@ internal sealed class EditorFrame
     public IEnumerable<EditorGroup> Groups => Root.Groups;
 
     public bool IsEmpty => !Root.Groups.Any(g => g.Tabs.Count > 0);
+
+    internal void PinDocumentation(InfoCard from, string file, Action<Uri> browse)
+    {
+        if (documentation is null)
+        {
+            documentation = new PinnedDocumentation(browse, () =>
+            {
+                CloseDocumentation();
+                Current.FocusShown();
+            });
+            divider = new HairlineDivider(GridResizeDirection.Columns);
+            Grid.SetColumn(divider, 1);
+            Grid.SetColumn(documentation, 2);
+            sides.ColumnDefinitions[1].Width = new GridLength(1);
+            sides.ColumnDefinitions[2].Width = new GridLength(Math.Clamp(Surface.Bounds.Width * 0.37, 180, 480));
+            sides.Children.Add(divider);
+            sides.Children.Add(documentation);
+        }
+        documentation.Show(from, file);
+    }
+
+    internal void CloseDocumentation()
+    {
+        if (documentation is null || divider is null)
+        {
+            return;
+        }
+        documentation.Clear();
+        sides.Children.Remove(documentation);
+        sides.Children.Remove(divider);
+        sides.ColumnDefinitions[1].Width = new GridLength(0);
+        sides.ColumnDefinitions[2].Width = new GridLength(0);
+        documentation = null;
+        divider = null;
+    }
 
     /// <summary>Draws the tree again, every group moved into its place in it.</summary>
     public void Rebuild()

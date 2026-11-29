@@ -14,8 +14,8 @@ Pitstop debugs evaluated executable targets with the official LLVM `lldb-dap` ad
 
    The example declares Xmake's `mode.debug` rule so the Debug artifact carries source information. Selecting the mode alone did not add source information to the example's own object files before this rule was added.
 
-3. Select **Xmake: hello-modules** in the main toolbar. Open `greetings-implementation.cpp` and set a gutter breakpoint on the line that returns `words()`. Press **F5** on the Visual Studio keymap or choose **Run → Debug**.
-4. At the stop, select the thread and stack frame in **Debug**. Expand values using their disclosure buttons. Step Into can follow calls across Xmake targets and language-module units with symbols.
+3. Open `greetings-implementation.cpp` and set a gutter breakpoint on the line that returns `words()`. Open **Run/Debug** in the main toolbar, filter by `hello-modules`, and choose **Debug**. You can also choose **Select** and press **F5** on the Visual Studio keymap.
+4. At the stop, select a thread and frame under **Call Stack**. Inspect or evaluate the selected frame's values under **Variables and Watches**. Step Into can follow calls across Xmake targets and language-module units with symbols.
 5. Select **Reveal Module in Explorer** from a stack frame when Pitstop has a confirmed module provider. The example's separate implementation unit can lack a confirmed provider in the index. Its source and stack still work.
 6. Use **Continue** to run to the next breakpoint or program exit. **Stop** ends a launched program and its owned descendants. **Rerun** restarts the debug launch after cleanup. Use **Edit Configurations** to set arguments, environment, working directory, console and Stop on Entry.
 
@@ -37,7 +37,7 @@ A run configuration can list mappings as `absolute build directory => local sour
 
 The gutter and Breakpoints window share the workspace store. The requested file and line are kept across sessions. Verification, explanations and relocated lines are session observations. Set, enable, disable or remove a source breakpoint while debugging to replace the adapter's breakpoint set for that source. A condition may execute an expression in the debuggee when its breakpoint is hit. Numeric hit counts, log messages, named function breakpoints and the C++ throw filter use verified LLDB operations. A log message makes its source breakpoint continue execution.
 
-Use the existing execution toolbar to pause, continue, step into, step over, step out, run to a source line, show the execution point, stop or rerun. The native toolbar hides Smart Step Into. It marks stopped threads using the actual stopped event. Other thread states may remain unknown. A library target can contribute frames and source locations when the executable loads it.
+The native Debug toolbar groups session controls, stepping, evaluation and breakpoints above the inspection tabs. Its status follows the current LLDB session. The Call Stack marks stopped threads using the actual stopped event. Other thread states may remain unknown. A library target can contribute frames and source locations when the executable loads it.
 
 ## Stack, values and watches
 

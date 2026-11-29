@@ -1,11 +1,15 @@
-using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Media;
+using Avalonia.Threading;
 using Pitstop.App.CSharp;
 using Pitstop.App.Editors;
+using Pitstop.App.ToolWindows;
+using Pitstop.App.Vcs;
 using Pitstop.Core;
 using Pitstop.Modules;
 using Pitstop.Text;
+using Pitstop.Vcs;
 using Pitstop.Xmake;
 
 namespace Pitstop.App.Workspace;
@@ -19,14 +23,20 @@ internal sealed class ModuleRenameDialog : IdeWindow
     private readonly Func<bool> currentWindow;
     private readonly TextBox name = new() { Name = "ModuleRenameName" };
     private readonly TextBlock status = new() { Name = "ModuleRenameStatus", TextWrapping = TextWrapping.Wrap };
-    private readonly ComboBox files = new FormDropDown { Name = "ModuleRenameFiles", IsVisible = false };
-    private readonly TextBox preview = new() { Name = "ModuleRenamePreview", IsReadOnly = true, AcceptsReturn = true,
-        MinHeight = 160, IsVisible = false, Classes = { StyleClasses.Code } };
-    private readonly Button submit = DialogFooter.Default("Preview Changes");
+    private readonly ListBox files = new() { Name = "ModuleRenameFiles", Classes = { StyleClasses.Tree } };
+    private readonly ContentControl preview = new() { Name = "ModuleRenamePreview" };
+    private readonly StackPanel form;
+    private readonly TextBlock subjectLine = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly PaneSplit review;
+    private readonly Button submit = DialogFooter.Default("Next");
+    private readonly Button back = new() { Content = "Back", IsVisible = false };
     private readonly CancellationTokenSource lifetime = new();
     private ModuleRenamePlan? plan;
     private Dictionary<string, (OpenDocument Document, int Version)> versions = new(PathNames.Comparer);
+    private int previewGeneration;
     private bool applying;
+
+    internal required DiffPanes Diffs { get; init; }
 
     internal ModuleRenameDialog(ModuleWorkspaceSession session, ModuleSemantics semantics, ModuleProvider subject, EditorArea editors, Func<bool> currentWindow)
     {
@@ -35,18 +45,48 @@ internal sealed class ModuleRenameDialog : IdeWindow
         this.subject = subject;
         this.editors = editors;
         this.currentWindow = currentWindow;
-        Title = subject.Kind == ModuleUnitKind.PrimaryInterface ? "Rename Module" : "Rename Partition";
-        Width = DialogWidths.Wide;
-        Height = 470;
+        bool partition = subject.Kind != ModuleUnitKind.PrimaryInterface;
+        Title = partition ? "Rename Partition" : "Rename Module";
+        Width = DialogWidths.Form;
+        SizeToContent = SizeToContent.Height;
+        CanResize = false;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
         FormRows.Scope(this);
-        name.Text = subject.Kind == ModuleUnitKind.PrimaryInterface ? subject.Name : subject.Name[(subject.PrimaryName.Length + 1)..];
-        status.Text = $"Rename {subject.Name} in the evaluated {semantics.Dependencies.Workspace.Configuration.Mode} configuration.";
-        StackPanel page = new() { Margin = new Thickness(Gaps.Normal), Spacing = FormRows.Between,
-            Children = { FormRows.Of("New name", name), status, files, preview } };
-        Content = DialogFooter.Page(new ScrollViewer { Content = page }, DialogFooter.OkCancel(submit, Close));
+        name.Text = partition ? subject.Name[(subject.PrimaryName.Length + 1)..] : subject.Name;
+        TextBlock prompt = new() { TextWrapping = TextWrapping.Wrap };
+        prompt.Inlines!.Add(new Avalonia.Controls.Documents.Run(partition ? "Enter a new name for partition " : "Enter a new name for module "));
+        prompt.Inlines.Add(new Avalonia.Controls.Documents.Run(subject.Name) { FontWeight = FontWeight.SemiBold });
+        form = new StackPanel { Spacing = FormRows.Between, Children = { prompt, FormRows.Of("Name", name) } };
+        status.IsVisible = false;
+        status.Classes.Add(StyleClasses.Muted);
+        subjectLine.IsVisible = false;
+        AutomationProperties.SetName(files, "Files to change");
+        ReusedRows.Use(files, () =>
+        {
+            TextBlock path = new() { TextTrimming = TextTrimming.CharacterEllipsis };
+            TextBlock edits = new() { Classes = { StyleClasses.Muted, StyleClasses.Caption } };
+            StackPanel row = new() { Spacing = Gaps.Hair, Children = { path, edits } };
+            return row.Showing<ModuleRenameFile>(file =>
+            {
+                path.Text = Path.GetRelativePath(semantics.Dependencies.Workspace.Root, file.Path);
+                ToolTip.SetTip(row, path.Text);
+                edits.Text = file.Edits.Length == 1 ? "1 reference" : $"{file.Edits.Length} references";
+            });
+        });
+        StackPanel header = new() { [DialogFooter.InsetProperty] = true, Spacing = Gaps.Small,
+            Children = { form, subjectLine, status } };
+        DockPanel.SetDock(header, Dock.Top);
+        review = new PaneSplit(files, preview, "1*,1,4*", "1*,1,3*") { IsVisible = false };
+        Content = DialogFooter.Page(new DockPanel { Children = { header, review } }, DialogFooter.OkCancel(submit, Close, back));
         submit.Click += (_, _) => IdeErrors.Observe(SubmitAsync());
+        back.Click += (_, _) =>
+        {
+            ClearPlan();
+            FocusName();
+        };
         files.SelectionChanged += (_, _) => ShowFile();
-        name.TextChanged += (_, _) => ClearPlan();
+        name.TextChanged += (_, _) => ShowStatus(null);
+        Opened += (_, _) => Dispatcher.UIThread.Post(FocusName, DispatcherPriority.Loaded);
         Closing += (_, e) => e.Cancel = applying;
         Closed += (_, _) => lifetime.Cancel();
     }
@@ -59,11 +99,12 @@ internal sealed class ModuleRenameDialog : IdeWindow
         if (!Current)
         {
             ClearPlan();
-            status.Text = "The module analysis changed. Reopen the rename to use the current workspace.";
+            ShowStatus("The module analysis changed. Reopen the rename to use the current workspace.");
             return;
         }
         submit.IsEnabled = false;
         name.IsEnabled = false;
+        back.IsEnabled = false;
         CancellationToken cancel = lifetime.Token;
         try
         {
@@ -73,6 +114,7 @@ internal sealed class ModuleRenameDialog : IdeWindow
                 versions = editors.Documents.Where(file => file.HoldsText).ToDictionary(file => file.Path,
                     file => (file, file.Text.Version), PathNames.Comparer);
                 string replacement = name.Text?.Trim() ?? "";
+                ShowStatus("Preparing preview…");
                 ModuleRenamePlan prepared = await BackgroundWork.Run(() => ModuleRename.Prepare(semantics, subject, replacement,
                     snapshots.Text, MayEdit, cancel), cancel);
                 if (!Current || cancel.IsCancellationRequested)
@@ -80,11 +122,22 @@ internal sealed class ModuleRenameDialog : IdeWindow
                     return;
                 }
                 plan = prepared;
-                files.ItemsSource = prepared.Files.Select(file => Path.GetRelativePath(semantics.Dependencies.Workspace.Root, file.Path)).ToArray();
-                files.IsVisible = preview.IsVisible = true;
-                files.SelectedIndex = 0;
-                status.Text = $"{prepared.Files.Length} files · {prepared.Configuration} · {string.Join(", ", prepared.Targets)}. Review the edits for this configuration.";
+                SizeToContent = SizeToContent.Manual;
+                CanResize = true;
+                Width = DialogWidths.Workspace;
+                Height = 560;
+                FitToScreen(keepPlace: true);
+                form.IsVisible = false;
+                string qualified = subject.Kind == ModuleUnitKind.PrimaryInterface ? replacement : $"{subject.PrimaryName}:{replacement}";
+                subjectLine.Text = $"{subject.Name} → {qualified}";
+                subjectLine.IsVisible = true;
+                review.IsVisible = true;
+                back.IsVisible = true;
+                string count = prepared.Files.Length == 1 ? "1 file" : $"{prepared.Files.Length} files";
+                ShowStatus($"{count} · {prepared.Configuration} · {string.Join(", ", prepared.Targets)}");
                 submit.Content = "Apply Rename";
+                files.ItemsSource = prepared.Files;
+                files.SelectedIndex = 0;
             }
             else
             {
@@ -101,13 +154,14 @@ internal sealed class ModuleRenameDialog : IdeWindow
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or UntrustedFolderException or WorkspaceEditFailed)
         {
             ClearPlan();
-            status.Text = error.Message;
+            ShowStatus(error.Message);
         }
         finally
         {
             applying = false;
-            submit.IsEnabled = true;
+            submit.IsEnabled = plan is null || preview.Content is DiffView;
             name.IsEnabled = true;
+            back.IsEnabled = true;
         }
     }
 
@@ -176,25 +230,74 @@ internal sealed class ModuleRenameDialog : IdeWindow
 
     private void ShowFile()
     {
-        if (plan is { } prepared && files.SelectedIndex >= 0 && files.SelectedIndex < prepared.Files.Length)
+        if (plan is { } prepared && files.SelectedItem is ModuleRenameFile file)
         {
-            ModuleRenameFile file = prepared.Files[files.SelectedIndex];
-            string text = editors.TextOf(file.Path)?.ToString() ?? "";
-            TextSnapshot source = TextSnapshot.From(text);
-            preview.Text = AsPreviewed(file, text) ? string.Join("\n\n", file.Edits.Select(edit =>
-            {
-                int line = source.GetPosition(edit.Range.Start).Line;
-                string before = source.GetLineText(line);
-                int start = edit.Range.Start - source.GetLineStart(line);
-                return $"Line {line + 1}\n− {before}\n+ {before[..start]}{edit.After}{before[(start + edit.Range.Length)..]}";
-            })) : "The file changed after the preview.";
+            submit.IsEnabled = false;
+            preview.Content = new EmptyState("Preparing file comparison…");
+            IdeErrors.Observe(CompareAsync(prepared, file, ++previewGeneration));
         }
+    }
+
+    private async Task CompareAsync(ModuleRenamePlan prepared, ModuleRenameFile file, int request)
+    {
+        TextSnapshot? open = editors.Find(file.Path) is { HoldsText: true } document ? document.Text.Snapshot : null;
+        CancellationToken cancel = lifetime.Token;
+        FileDiff? compared = await BackgroundWork.Run(() =>
+        {
+            string? source = open?.ToString() ?? EditorArea.ReadText(file.Path);
+            return source is not null && AsPreviewed(file, source)
+                ? FileDiff.Compare(source, TextSnapshot.From(source).Apply([.. file.Edits.Select(edit =>
+                    new TextEdit(edit.Range.Start, edit.Range.Length, edit.After))])) : null;
+        }, cancel);
+        if (cancel.IsCancellationRequested || previewGeneration != request || !ReferenceEquals(plan, prepared))
+        {
+            return;
+        }
+        if (compared is null || !Current)
+        {
+            ClearPlan();
+            ShowStatus(compared is null ? Changed(file.Path).Message : "The module analysis changed. Reopen the rename to use current results.");
+            return;
+        }
+        DiffView view = Diffs.ForFile(Path.GetFileName(file.Path), compared, new TextDocument(compared.Text.ToString()),
+            null, ("Before", "After"), file.Path, file.Path);
+        view.HideSourceAction();
+        preview.Content = view;
+        if (compared.Hunks.FirstOrDefault() is { } first)
+        {
+            view.Right.GoTo(new TextPosition(first.NewStart, 0));
+        }
+        submit.IsEnabled = true;
     }
 
     private void ClearPlan()
     {
         plan = null;
-        files.IsVisible = preview.IsVisible = false;
-        submit.Content = "Preview Changes";
+        previewGeneration++;
+        review.IsVisible = false;
+        subjectLine.IsVisible = false;
+        form.IsVisible = true;
+        back.IsVisible = false;
+        files.ItemsSource = null;
+        preview.Content = null;
+        ShowStatus(null);
+        Width = DialogWidths.Form;
+        SizeToContent = SizeToContent.Height;
+        Height = double.NaN;
+        CanResize = false;
+        submit.Content = "Next";
+        submit.IsEnabled = true;
+    }
+
+    private void FocusName()
+    {
+        name.Focus();
+        name.SelectAll();
+    }
+
+    private void ShowStatus(string? message)
+    {
+        status.Text = message;
+        status.IsVisible = message is not null;
     }
 }

@@ -168,6 +168,14 @@ internal sealed partial class CppReferenceIndex(string folder, HttpClient http)
     [GeneratedRegex(@"\A(?:cpp|c)/[a-zA-Z0-9_-]+(?:[./][a-zA-Z0-9_-]+)*\z")]
     private static partial Regex Article();
 
-    internal sealed record Snapshot(Version Version, FrozenDictionary<(string Header, string Symbol), (string Path, string Summary)> Articles);
+    internal sealed class Snapshot(Version version, FrozenDictionary<(string Header, string Symbol), (string Path, string Summary)> articles)
+    {
+        internal Version Version { get; } = version;
+        internal FrozenDictionary<(string Header, string Symbol), (string Path, string Summary)> Articles { get; } = articles;
+        private readonly Lazy<FrozenDictionary<string, string>> headers = new(() => articles.Keys.GroupBy(key => key.Symbol, StringComparer.Ordinal)
+            .Where(group => group.Count() == 1).ToFrozenDictionary(group => group.Key, group => group.Single().Header, StringComparer.Ordinal));
+
+        internal string? UniqueHeader(string symbol) => headers.Value.GetValueOrDefault(symbol);
+    }
     private sealed record Manifest(Version Version, string Sha, int Entries, int Summaries);
 }

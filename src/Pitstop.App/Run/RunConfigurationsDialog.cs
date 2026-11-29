@@ -46,6 +46,7 @@ public sealed class RunConfigurationsDialog : IdeWindow
     private readonly Control godotRow;
     private readonly Control telemetryRow;
     private readonly Control buildConfigurationRow;
+    private readonly Control containerModeRow;
     private readonly Control sceneRow;
 
     /// <summary>The rows of a Godot game's copies: how many, and each one's own arguments.</summary>
@@ -307,7 +308,7 @@ public sealed class RunConfigurationsDialog : IdeWindow
             (Row("Context", ContextBox, fields: ["context"]), [RunKind.Dockerfile]),
             (Row("Build arguments", BuildArgumentsBox, fields: ["buildArguments"]), [RunKind.Dockerfile]),
             (Row("Run arguments", RunArgumentsBox, fields: ["runArguments"]), [RunKind.Dockerfile, RunKind.SdkContainer]),
-            (Row("Mode", ModeBox, fields: ["mode"]), [RunKind.Compose, RunKind.Dockerfile, RunKind.SdkContainer]),
+            (containerModeRow = Row("Mode", ModeBox, fields: ["mode"]), [RunKind.Compose, RunKind.Dockerfile, RunKind.SdkContainer]),
             (Row(string.Empty, KeepBackingBox, marked: keepWords, fields: ["keepBackingServices"]), [RunKind.Compose]),
             (telemetryRow = Row(string.Empty, TelemetryBox, marked: telemetryWords, fields: ["telemetry"]), [RunKind.Project, RunKind.Compose, RunKind.Dockerfile, RunKind.SdkContainer]),
             (launchRows[3] = Row("Environment variables", new StackPanel { Spacing = Gaps.Small, Children = { VariablesHeader(), variables, AddVariableButton } }, top: true, fields: ["environment"]),
@@ -350,7 +351,15 @@ public sealed class RunConfigurationsDialog : IdeWindow
         list.SelectedItem = Entries.FirstOrDefault(e => e.Configuration.Name == chosen) ?? Entries.FirstOrDefault();
         ShowChosen();
         // The keys on the chosen configuration's row, so Tab goes on into its form.
-        Opened += (_, _) => Dispatcher.UIThread.Post(() => ListKeys.Hold(list), DispatcherPriority.Loaded);
+        Opened += (_, _) =>
+        {
+            if (!ManagedDevelopment)
+            {
+                LaunchServiceBox.PlaceholderText = "Choose automatically";
+                ShowChosen();
+            }
+            Dispatcher.UIThread.Post(() => ListKeys.Hold(list), DispatcherPriority.Loaded);
+        };
     }
 
     public Button AddButton { get; }
@@ -995,7 +1004,7 @@ public sealed class RunConfigurationsDialog : IdeWindow
     /// <summary>The first of the folder's own that cannot be kept, and why: a name and a project.</summary>
     private (Entry Row, string Problem)? Unkeepable()
     {
-        HashSet<string> names = new(generated.Select(g => g.Configuration.Name), StringComparer.OrdinalIgnoreCase);
+        HashSet<string> names = new(generated.Select(g => g.Configuration.Name).Concat(OtherProfileNames), StringComparer.OrdinalIgnoreCase);
         foreach (Entry row in launches)
         {
             if (row.Configuration.Name.Length == 0)
@@ -1035,12 +1044,20 @@ public sealed class RunConfigurationsDialog : IdeWindow
     /// <summary>Add New Configuration's menu of kinds, under the button.</summary>
     public ContextMenu? AddMenu { get; private set; }
 
+    internal bool ManagedDevelopment { get; init; } = true;
+    internal IReadOnlyList<string> OtherProfileNames { get; init; } = [];
+    private IEnumerable<string> TakenNames => Rows.Select(row => row.Name).Concat(OtherProfileNames);
+
     private void ChooseKind()
     {
         ContextMenu menu = new();
         foreach ((RunKind kind, string title) in (ReadOnlySpan<(RunKind, string)>)[(RunKind.Project, ".NET Project"), (RunKind.Projects, MultipleProjects),
             (RunKind.Compose, "Docker Compose"), (RunKind.Dockerfile, "Dockerfile"), (RunKind.SdkContainer, "SDK Container")])
         {
+            if (!ManagedDevelopment && kind != RunKind.Compose)
+            {
+                continue;
+            }
             // A projects' launch profile is kept beside a solution, where Visual Studio reads it too.
             menu.Items.Add(ToolWindows.ListMenus.Item(title, () =>
             {
@@ -1065,7 +1082,7 @@ public sealed class RunConfigurationsDialog : IdeWindow
     {
         if (kind == RunKind.Projects)
         {
-            Entry made = new(new RunConfiguration { Name = RunConfiguration.UniqueName("Unnamed", Rows.Select(r => r.Name)), Kind = RunKind.Projects });
+            Entry made = new(new RunConfiguration { Name = RunConfiguration.UniqueName("Unnamed", TakenNames), Kind = RunKind.Projects });
             launches.Add(made);
             List();
             list.SelectedItem = made;
@@ -1074,7 +1091,7 @@ public sealed class RunConfigurationsDialog : IdeWindow
         }
         Entry added = new(new RunConfiguration
         {
-            Name = RunConfiguration.UniqueName("Unnamed", Rows.Select(r => r.Name)),
+            Name = RunConfiguration.UniqueName("Unnamed", TakenNames),
             Kind = kind,
             Project = kind == RunKind.Compose ? string.Empty : projects.FirstOrDefault()?.Path ?? string.Empty,
             Aspire = kind == RunKind.Project && projects.FirstOrDefault()?.IsAspireHost == true,
@@ -1082,6 +1099,7 @@ public sealed class RunConfigurationsDialog : IdeWindow
             LaunchBrowser = kind != RunKind.Project,
             BrowserUrl = kind != RunKind.Project ? Containers.ContainerConfigurations.ServiceUrl : string.Empty,
             RunArguments = kind is RunKind.Dockerfile or RunKind.SdkContainer ? "-P" : string.Empty,
+            Mode = ManagedDevelopment ? ContainerMode.Fast : ContainerMode.Images,
         });
         mine.Add(added);
         List();
@@ -1098,7 +1116,7 @@ public sealed class RunConfigurationsDialog : IdeWindow
         }
         Entry copy = new(source.Configuration.Copied() with
         {
-            Name = RunConfiguration.UniqueName(source.Configuration.Name, Rows.Select(r => r.Name)),
+            Name = RunConfiguration.UniqueName(source.Configuration.Name, TakenNames),
             Generated = false,
             Unsupported = null,
             Origin = null,
@@ -1317,6 +1335,7 @@ public sealed class RunConfigurationsDialog : IdeWindow
             {
                 row.IsVisible = kinds.Contains(shown.Kind);
             }
+            containerModeRow.IsVisible &= ManagedDevelopment;
             linkedRow.IsVisible = !shown.IsContainer && shown.Aspire;
             aspireRow.IsVisible = !shown.IsContainer && shown.Aspire;
             // An AppHost's run has a dashboard of its own, and a Godot game sends no OpenTelemetry.

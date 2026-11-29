@@ -89,6 +89,15 @@ public sealed record AppSettings : IStateDocument<AppSettings>
     public bool Ligatures { get; init; }
     public bool ShowLineNumbers { get; init; } = true;
     public NativeToolPaths NativeTools { get; init; } = new();
+    public IReadOnlyList<NativeToolchainProfile> NativeToolchains { get; init; } = [];
+    public IReadOnlyDictionary<string, NativeToolPaths> NativeToolchainOverrides { get; init; } = new Dictionary<string, NativeToolPaths>();
+    public string? ActiveNativeToolchain { get; init; }
+
+    internal NativeToolPaths EffectiveNativeTools => ActiveNativeToolchain is { } id ? ToolsFor(id).PreferProfileTools() : NativeTools;
+
+    internal NativeToolPaths ToolsFor(string? id) => ManagedNativeToolchain.Installed(id) is { } managed
+        ? (NativeToolchainOverrides.GetValueOrDefault(managed.Definition.Id) ?? new()).WithDownloadDefaults(managed)
+        : NativeToolchains.FirstOrDefault(profile => profile.Id == id)?.Tools ?? NativeTools;
 
     /// <summary>The navigation bar over each editor of a file with an outline, naming where its caret is.</summary>
     public bool ShowNavigationBar { get; init; } = true;
@@ -643,6 +652,10 @@ public sealed record AppSettings : IStateDocument<AppSettings>
             LiveTemplates = (LiveTemplates ?? []).Where(t => t.Value is not null).ToDictionary(t => t.Key, t => t.Value.Clamped()),
             PostfixTemplates = PostfixTemplates ?? [],
             NativeTools = NativeTools ?? defaults.NativeTools,
+            NativeToolchains = NativeToolchains?.Where(profile => profile is { Tools: not null }
+                && !string.IsNullOrWhiteSpace(profile.Id) && ManagedNativeToolchain.ReleaseFor(profile.Id) is null)
+                .DistinctBy(profile => profile.Id).ToArray() ?? [],
+            NativeToolchainOverrides = NativeToolchainOverrides ?? defaults.NativeToolchainOverrides,
             NodeInterpreter = string.IsNullOrWhiteSpace(NodeInterpreter) ? null : NodeInterpreter.Trim(),
             EslintPackage = string.IsNullOrWhiteSpace(EslintPackage) ? null : EslintPackage.Trim(),
             EslintFiles = string.IsNullOrWhiteSpace(EslintFiles) ? defaults.EslintFiles : EslintFiles.Trim(),

@@ -24,8 +24,9 @@ public sealed class McpNativeProductTests : McpRig
         });
         IList<McpClientTool> tools = await client.ListToolsAsync(cancellationToken: Cancel);
         Assert.Contains(tools, tool => tool.Name == McpTools.ModuleWorkspace);
+        Assert.Contains(tools, tool => tool.Name == McpTools.ModuleSemantics);
         Assert.Contains(tools, tool => tool.Name == McpTools.Build);
-        Assert.DoesNotContain(tools, tool => tool.Name is McpTools.DebugStart or McpTools.NugetInstall or McpTools.TestsRun);
+        Assert.DoesNotContain(tools, tool => tool.Name is McpTools.DebugStart or McpTools.FindSymbol or McpTools.NugetInstall or McpTools.TestsRun);
         CallToolResult managedAction = await Result(client, McpTools.IdeAction, new()
         {
             ["action"] = AppActions.SaveAsLaunchProfile,

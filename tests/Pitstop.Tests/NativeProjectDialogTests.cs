@@ -16,6 +16,72 @@ namespace Pitstop.Tests;
 public sealed class NativeProjectDialogTests
 {
     [AvaloniaFact]
+    public void Toolchain_download_picker_lists_versions_by_compiler()
+    {
+        MainWindow window = new();
+        window.Show();
+        try
+        {
+            SettingsDialog dialog = window.ShowSettings();
+            dialog.Page = SettingsDialog.NativeToolchainsPage;
+            Ui.Settle();
+            Ui.ClickButton(dialog, "Download…");
+            ComboBox family = Find<ComboBox>(dialog, "NativeToolchainFamily");
+            ComboBox versions = Find<ComboBox>(dialog, "NativeToolchainVersion");
+            Assert.Equal(new[] { "23.1.6", "22.1.8" }, versions.Items.OfType<string>());
+            family.SelectedItem = "GCC";
+            Assert.Equal(new[] { "16.2.0", "15.3.0" }, versions.Items.OfType<string>());
+            Assert.Equal("16.2.0", versions.SelectedItem);
+            Assert.Null(dialog.Working.ActiveNativeToolchain);
+            dialog.Close();
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void Native_toolchain_profiles_switch_without_replacing_automatic_paths()
+    {
+        MainWindow window = new();
+        window.Show();
+        try
+        {
+            NativeToolPaths automatic = new() { Xmake = "automatic-xmake" };
+            NativeToolPaths local = new() { Xmake = "local-xmake", Compiler = Environment.ProcessPath };
+            window.ApplySettings(window.Settings with
+            {
+                NativeTools = automatic,
+                NativeToolchains = [new("local", "Local compiler", local)],
+            });
+            SettingsDialog dialog = window.ShowSettings();
+            dialog.Page = SettingsDialog.NativeToolchainsPage;
+            Ui.Settle();
+            ListBox profiles = Find<ListBox>(dialog, "NativeToolchainProfiles");
+            profiles.SelectedItem = profiles.Items.OfType<ListBoxItem>().Single(item => Equals(item.Tag, "local"));
+            Ui.Settle();
+            Assert.Null(dialog.Working.ActiveNativeToolchain);
+            Ui.ClickButton(dialog, "Set Active");
+            Assert.Equal("local", dialog.Working.ActiveNativeToolchain);
+            Assert.Equal(automatic, window.Settings.NativeTools);
+            dialog.Apply();
+            Assert.Equal("local", window.Settings.ActiveNativeToolchain);
+            Assert.Equal(local, Assert.Single(window.Settings.NativeToolchains).Tools);
+            Ui.ClickButton(dialog, "Remove");
+            dialog.Apply();
+            Assert.Null(window.Settings.ActiveNativeToolchain);
+            Assert.Equal(automatic, window.Settings.NativeTools);
+            Assert.Empty(window.Settings.NativeToolchains);
+            dialog.Close();
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
     public void Native_toolchain_settings_use_explicit_paths_and_report_capabilities()
     {
         string? xmake = Environment.GetEnvironmentVariable("PITSTOP_XMAKE");
@@ -26,18 +92,89 @@ public sealed class NativeProjectDialogTests
         window.Show();
         try
         {
-            window.ApplySettings(window.Settings with { NativeTools = new() { Xmake = xmake, Clangd = clangd } });
+            window.ApplySettings(window.Settings with
+            {
+                NativeTools = new() { Xmake = xmake, Clangd = clangd },
+                NativeToolchains = [new("other", "Other compiler", new())],
+            });
             SettingsDialog dialog = window.ShowSettings();
             dialog.Page = SettingsDialog.NativeToolchainsPage;
             Ui.Settle();
-            Ui.ClickButton(dialog, "Detect Toolchains");
-            TextBlock report = Find<TextBlock>(dialog, "NativeToolchainReport");
-            Ui.WaitFor(() => report.Text?.Contains("clang-scan-deps:", StringComparison.Ordinal) == true, "the installed toolchain report");
-            Assert.Contains("Xmake: 3.1.2", report.Text!, StringComparison.Ordinal);
-            Assert.Contains("clangd: 23.1.6", report.Text!, StringComparison.Ordinal);
-            Assert.Contains("P1689 probe succeeded", report.Text!, StringComparison.Ordinal);
-            Assert.Contains("Standard library module source:", report.Text!, StringComparison.Ordinal);
-            Assert.Contains("MinGW-w64 Windows SDK headers:", report.Text!, StringComparison.Ordinal);
+            Assert.Equal("Not checked", Find<TextBlock>(dialog, "NativeToolchainDetectionSummary").Text);
+            Assert.Equal("Not run", Find<TextBlock>(dialog, "NativeToolchainBuildSummary").Text);
+            Ui.ClickButton(dialog, "Check Paths");
+            TextBlock xmakeStatus = Find<TextBlock>(dialog, "NativeToolchainStatusXmake");
+            Ui.WaitFor(() => xmakeStatus.IsVisible, "inline toolchain results");
+            Assert.StartsWith("3.1.2", xmakeStatus.Text, StringComparison.Ordinal);
+            string? detection = Find<TextBlock>(dialog, "NativeToolchainDetectionSummary").Text;
+            Assert.NotEqual("Not checked", detection);
+            Assert.Contains("23.1.6", Find<TextBlock>(dialog, "NativeToolchainStatusClangd").Text, StringComparison.Ordinal);
+            Assert.EndsWith("clang++.exe", Find<TextBox>(dialog, "NativeToolchainCompiler").Text, StringComparison.OrdinalIgnoreCase);
+            Assert.Null(dialog.Working.NativeTools.Compiler);
+            Ui.Click(Find<Button>(dialog, "NativeToolchainAdvanced"));
+            Assert.Equal("P1689 probe succeeded", Find<TextBlock>(dialog, "NativeToolchainStatusScanDeps").Text);
+            string? components = ToolTip.GetTip(Find<TextBlock>(dialog, "NativeToolchainStatusLlvmBin")) as string;
+            Assert.Contains("std.cppm", components, StringComparison.Ordinal);
+            Assert.Contains("windows.h", components, StringComparison.Ordinal);
+            Ui.ClickButton(dialog, "Test Build");
+            TextBlock build = Find<TextBlock>(dialog, "NativeToolchainBuildStatus");
+            Ui.WaitFor(() => build.IsVisible, "the C++ sample build");
+            Assert.Equal("C++17 sample compiled and linked.", build.Text);
+            Assert.Equal("Passed", Find<TextBlock>(dialog, "NativeToolchainBuildSummary").Text);
+            Assert.Equal(detection, Find<TextBlock>(dialog, "NativeToolchainDetectionSummary").Text);
+            ListBox profiles = Find<ListBox>(dialog, "NativeToolchainProfiles");
+            profiles.SelectedIndex = profiles.Items.Count - 1;
+            Ui.Settle();
+            Assert.Equal("Not run", Find<TextBlock>(dialog, "NativeToolchainBuildSummary").Text);
+            profiles.SelectedIndex = 0;
+            Ui.Settle();
+            Assert.Equal("Passed", Find<TextBlock>(dialog, "NativeToolchainBuildSummary").Text);
+            Assert.Equal(detection, Find<TextBlock>(dialog, "NativeToolchainDetectionSummary").Text);
+            dialog.Close();
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void Native_toolchain_settings_show_missing_tools_below_their_fields()
+    {
+        string missing = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "missing");
+        MainWindow window = new();
+        window.Show();
+        try
+        {
+            window.ApplySettings(window.Settings with
+            {
+                NativeTools = new()
+                {
+                    Compiler = missing, Xmake = missing, Clangd = missing, LldbDap = missing,
+                    LlvmBin = missing, Xrepo = missing, Clang = missing, ScanDeps = missing, Format = missing, Tidy = missing,
+                },
+            });
+            SettingsDialog dialog = window.ShowSettings();
+            dialog.Page = SettingsDialog.NativeToolchainsPage;
+            Ui.Settle();
+            Ui.ClickButton(dialog, "Check Paths");
+            TextBlock compiler = Find<TextBlock>(dialog, "NativeToolchainStatusCompiler");
+            Ui.WaitFor(() => compiler.IsVisible, "the compiler path error");
+            foreach (string field in new[] { "Compiler", "Xmake", "Clangd", "LldbDap" })
+            {
+                TextBlock error = Find<TextBlock>(dialog, $"NativeToolchainStatus{field}");
+                Assert.Contains("Not found", error.Text, StringComparison.Ordinal);
+                Assert.Contains(StyleClasses.Error, error.Classes);
+            }
+            Assert.Equal(missing, Find<TextBox>(dialog, "NativeToolchainCompiler").Text);
+            Assert.Contains(dialog.GetVisualDescendants().OfType<Button>(), button => button.IsEffectivelyVisible && Equals(button.Content, "Choose path…"));
+            Ui.ClickButton(dialog, "Test Build");
+            TextBlock build = Find<TextBlock>(dialog, "NativeToolchainBuildStatus");
+            Ui.WaitFor(() => build.IsVisible, "the failed build check");
+            Assert.Contains("Not found", build.Text, StringComparison.Ordinal);
+            Assert.Contains(StyleClasses.Error, build.Classes);
+            Assert.Equal("Failed", Find<TextBlock>(dialog, "NativeToolchainBuildSummary").Text);
+            Assert.EndsWith("issues", Find<TextBlock>(dialog, "NativeToolchainDetectionSummary").Text, StringComparison.Ordinal);
             dialog.Close();
         }
         finally

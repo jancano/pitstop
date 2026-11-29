@@ -74,6 +74,7 @@ public partial class MainWindow : IdeWindow
     public MainWindow(bool managedDevelopment)
     {
         ManagedDevelopment = managedDevelopment && NativeProduct.ManagedPayloadAvailable;
+        Bottom.Problems.ManagedDevelopment = ManagedDevelopment;
         UiThread.Own();
         InitializeComponent();
         ProfileButton.IsVisible = ManagedDevelopment;
@@ -346,7 +347,7 @@ public partial class MainWindow : IdeWindow
         Bottom.Run.HotReloadClicked += (_, _) => Request(AppActions.ApplyHotReloadChanges);
         Bottom.Run.NameKeys(AppActions.Rerun, AppActions.Stop, AppActions.ApplyHotReloadChanges);
         Bottom.Run.OfferWhenEmpty("A program's output shows here", AppActions.RunProgram, "Run");
-        Bottom.Build.OfferWhenEmpty("The build's output shows here", AppActions.Build, "Build Solution");
+        Bottom.Build.OfferWhenEmpty("The build's output shows here", AppActions.Build, Actions[AppActions.Build]!.Title);
         Bottom.Run.ActionRequested += (_, action) => Request(action);
         Bottom.Build.ActionRequested += (_, action) => Request(action);
         AddUnitTests();
@@ -875,7 +876,8 @@ public partial class MainWindow : IdeWindow
             Action = AppActions.ShowRun,
             ActionTitle = "Run Tool Window",
         });
-        Dock.Add(new Docking.ToolWindow(ToolWindowIds.Debug, "Debug", IconKeys.Debug, () => debugView = new ToolWindows.DebugView(Bottom.Debug), Docking.ToolAnchor.BottomLeft)
+        Dock.Add(new Docking.ToolWindow(ToolWindowIds.Debug, "Debug", IconKeys.Debug,
+            () => debugView = new ToolWindows.DebugView(Bottom.Debug, nativeDesktop: !ManagedDevelopment), Docking.ToolAnchor.BottomLeft)
         {
             Serves = ToolWindowServes.EveryFolder,
             Action = AppActions.ShowDebug,

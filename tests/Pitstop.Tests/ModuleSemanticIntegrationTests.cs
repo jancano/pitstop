@@ -12,6 +12,7 @@ using ModelContextProtocol.Client;
 using Pitstop.App;
 using Pitstop.App.Mcp;
 using Pitstop.App.Run;
+using Pitstop.App.Vcs;
 using Pitstop.App.Workspace;
 using Pitstop.Core;
 using Pitstop.Lsp;
@@ -163,6 +164,8 @@ public sealed class ModuleSemanticIntegrationTests : McpRig
             window.EditorArea.CodeEditor.GoTo(typed.GetPosition(replacement + "phase_api::twi".Length));
             Ui.Run(window, AppActions.Complete);
             Ui.WaitFor(() => window.Assist.CompletionLabels.Any(label => label == "twice"), "verified module autoimport", AgentLimit);
+            Ui.WaitFor(() => window.Assist.ItemDocumentation?.Contains("import phase.evidence;", StringComparison.Ordinal) == true,
+                "completion documentation shows the confirmed module import", AgentLimit);
             Capture(window, "module-autoimport");
             window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
             Ui.WaitFor(() => window.EditorArea.Active.Text.Snapshot.ToString().Contains("import phase.evidence;", StringComparison.Ordinal), "both completion edits", AgentLimit);
@@ -287,12 +290,28 @@ public sealed class ModuleSemanticIntegrationTests : McpRig
             {
                 Assert.True(window.Perform(action));
                 Window dialog = Assert.Single(window.OwnedWindows, item => item.Title == (partition ? "Rename Partition" : "Rename Module"));
-                Assert.Single(dialog.GetVisualDescendants().OfType<TextBox>(), field => field.Name == "ModuleRenameName").Text = replacement;
-                Ui.ClickButton(dialog, "Preview Changes");
-                Ui.WaitFor(() => dialog.GetVisualDescendants().OfType<Button>().Any(button => Equals(button.Content, "Apply Rename"))
+                TextBox nameField = Assert.Single(dialog.GetVisualDescendants().OfType<TextBox>(), field => field.Name == "ModuleRenameName");
+                Ui.WaitFor(() => nameField.IsFocused && nameField.SelectedText == nameField.Text, "the current name to be selected", AgentLimit);
+                Assert.Empty(dialog.GetVisualDescendants().OfType<DiffView>());
+                nameField.Text = replacement;
+                Ui.ClickButton(dialog, "Next");
+                Ui.WaitFor(() => dialog.GetVisualDescendants().OfType<Button>().Any(button => Equals(button.Content, "Apply Rename") && button.IsEnabled)
                     || dialog.GetVisualDescendants().OfType<TextBlock>().Any(block => block.Name == "ModuleRenameStatus"
                         && block.Text?.Contains("incomplete", StringComparison.OrdinalIgnoreCase) == true), "computing the multi-file preview", AgentLimit);
-                Assert.Contains(dialog.GetVisualDescendants().OfType<Button>(), button => Equals(button.Content, "Apply Rename"));
+                ListBox affected = Assert.Single(dialog.GetVisualDescendants().OfType<ListBox>(), list => list.Name == "ModuleRenameFiles");
+                ModuleRenameFile selected = Assert.IsType<ModuleRenameFile>(affected.SelectedItem);
+                DiffView diff = Assert.Single(dialog.GetVisualDescendants().OfType<DiffView>());
+                Assert.Equal(selected.Path, diff.Source);
+                Assert.False(diff.IsEditable);
+                Assert.NotEmpty(diff.Hunks);
+                Assert.Contains(replacement, diff.Compared.Text.ToString(), StringComparison.Ordinal);
+                if (affected.ItemCount > 1)
+                {
+                    affected.SelectedIndex = 1;
+                    ModuleRenameFile next = Assert.IsType<ModuleRenameFile>(affected.SelectedItem);
+                    Ui.WaitFor(() => dialog.GetVisualDescendants().OfType<DiffView>().Any(view => view.Source == next.Path),
+                        "the read-only comparison of the second affected file", AgentLimit);
+                }
                 return dialog;
             }
 
@@ -358,11 +377,19 @@ public sealed class ModuleSemanticIntegrationTests : McpRig
             string database = window.Session.Xmake!.Snapshot!.CompilationDatabases!.Authoritative;
             string raw = File.ReadAllText(database);
             Assert.True(window.Perform(AppActions.CppAnalysisContext));
-            ContextMenu menu = Assert.IsType<ContextMenu>(window.OpenContextMenu);
-            Capture(window, "compilation-context");
-            MenuItem beta = Assert.Single(menu.Items.OfType<MenuItem>(), item => item.Header?.ToString()?.StartsWith("beta", StringComparison.Ordinal) == true);
+            Window chooser = Assert.Single(window.OwnedWindows, item => item.Title == "C++ Analysis Context");
+            ListBox targets = Assert.Single(chooser.GetVisualDescendants().OfType<ListBox>(), list => list.Name == "CppAnalysisTargets");
+            Assert.Equal(0, targets.SelectedIndex);
+            targets.SelectedIndex = 1;
+            Ui.Settle();
+            ListBoxItem beta = Assert.Single(targets.GetVisualDescendants().OfType<ListBoxItem>(), row => row.IsSelected);
+            Assert.Contains(beta.GetVisualDescendants().OfType<TextBlock>(), label => label.Text == "beta");
+            TextBox command = Assert.Single(chooser.GetVisualDescendants().OfType<TextBox>(), field => field.Name == "CppAnalysisCommand");
+            Assert.True(command.IsReadOnly);
+            Assert.Contains("shared.cpp", command.Text, StringComparison.OrdinalIgnoreCase);
+            Capture(chooser, "compilation-context");
             long choosing = Stopwatch.GetTimestamp();
-            Ui.Choose(menu, beta.Header!.ToString()!);
+            Ui.ClickButton(chooser, "Use Context");
             WaitFor(() => window.TargetFrameworkShown == "beta" && window.Session.Cpp!.For(file) is { HasDiagnostics: true, Lsp: { } lsp }
                 && !ReferenceEquals(lsp, original), "the alternate clangd context and replay of the unsaved buffer");
             if (Environment.GetEnvironmentVariable("PITSTOP_TEST_MODULE_SEMANTIC_SHOTS") is { Length: > 0 } capture)

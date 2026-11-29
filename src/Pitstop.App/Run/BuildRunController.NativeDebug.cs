@@ -152,8 +152,8 @@ public sealed partial class BuildRunController
     private Task<LldbInstallation> FindLldbAsync(string workspace, CancellationToken cancel)
     {
         WorkspaceTrust.Check(workspace);
-        NativeToolPaths paths = parts.Settings().NativeTools;
-        return BackgroundWork.Run(() => LldbDiscovery.DiscoverAsync(paths.LldbDap, paths.LlvmBin, cancel,
+        NativeToolPaths paths = parts.Settings().EffectiveNativeTools;
+        return BackgroundWork.Run(() => LldbDiscovery.DiscoverAsync(paths.LldbDap, paths.LlvmDirectory, cancel,
             path => !PathNames.Within(path, workspace) || WorkspaceTrust.Trusts(workspace)), cancel);
     }
 

@@ -1,9 +1,13 @@
 using System.Text.Json;
+using Avalonia.Automation;
+using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Media.Imaging;
 using Avalonia.Styling;
+using Avalonia.VisualTree;
 using Pitstop.App;
+using Pitstop.App.Editors;
 using Pitstop.App.ToolWindows;
 using Pitstop.App.Workspace;
 using Pitstop.Core;
@@ -85,6 +89,199 @@ public sealed class CppNativeLanguageTests
             IReadOnlyList<Diagnostic> diagnostics = window.Session.Cpp.For(consumer)!.Diagnostics;
             Assert.Contains(diagnostics, d => d.Severity == DiagnosticSeverity.Error);
             Assert.NotEmpty(Ui.Await(lsp.CodeActionsAsync(new TextRange(0, consumer.Text.Snapshot.Length), diagnostics), "the missing semicolon's code action"));
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void Template_hover_parameter_info_and_pinned_documentation_use_real_clangd()
+    {
+        (string folder, _) = Configure("headers", "cxx23");
+        TestFolders.Write(folder, "include/templates.hpp", """
+            #pragma once
+            template<class T, int N = 4> struct Buffer { T items[N]; };
+            template<class T> concept Addable = requires(T value) { value + value; };
+            template<Addable T> T twice(T value) { return value + value; }
+            """);
+        TestFolders.Write(folder, "main.cpp", """
+            #include "templates.hpp"
+            #include <memory>
+
+            int main() {
+                Buffer<int> buffer{};
+                auto owned = std::make_unique<int>(3);
+                auto sum = twice(5UL);
+                if (sum < 10) return 1;
+                Buffer<int, 8> larger{};
+                return buffer.items[0] + larger.items[0] + *owned;
+            }
+            """);
+        MainWindow window = Ui.OpenFolder(folder, width: 1240, height: 760, languageServer: false, autosaves: false);
+        try
+        {
+            OpenDocument document = Open(window, "main.cpp");
+            _ = Ready(window, document);
+            ShowHover("twice", "T = unsigned long  // deduced");
+            ShowHover("make_unique", "_Args... = [int]");
+            ShowHover("Buffer<int>", "N = 4  // default");
+            Capture(window, "template-hover");
+
+            Button fold = Assert.Single(window.Assist.HoverCard!.GetVisualDescendants().OfType<Button>(),
+                button => button.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == "View template"));
+            Ui.Click(fold);
+            Assert.Contains("template<class T, int N = 4>", window.Assist.HoverText, StringComparison.Ordinal);
+            Ui.Click(Assert.Single(window.Assist.HoverCard!.GetVisualDescendants().OfType<Button>(),
+                button => button.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == "Original signature")));
+            Ui.ClickButton(window.Assist.HoverCard!, "Copy original signature");
+            Assert.Contains("Buffer<int, 4>", Ui.Clipboard(window), StringComparison.Ordinal);
+
+            Button pin = Assert.Single(window.Assist.HoverCard!.GetVisualDescendants().OfType<Button>(),
+                button => AutomationProperties.GetName(button) == "Pin documentation");
+            Ui.Click(pin);
+            Control pinned = Assert.Single(window.GetVisualDescendants().OfType<Control>(), control => control.Name == "PinnedDocumentation");
+            Assert.Null(window.Assist.HoverText);
+            Assert.Contains(pinned.GetVisualDescendants().OfType<ColouredCode>(), code => code.Code.Contains("N = 4  // default", StringComparison.Ordinal));
+            Capture(window, "template-pinned");
+
+            int open = At(document, "Buffer<int, 8>") + "Buffer".Length;
+            window.EditorArea.CodeEditor.ApplyEdits([new TextEdit(open, 1, "")]);
+            window.EditorArea.CodeEditor.GoTo(document.Text.Snapshot.GetPosition(open));
+            window.KeyTextInput("<");
+            Ui.WaitFor(() => window.Assist.SignatureText?.Contains("Buffer<class T, int N = 4>", StringComparison.Ordinal) == true,
+                () => "automatic help after the opening template angle bracket");
+            window.EditorArea.CodeEditor.GoTo(document.Text.Snapshot.GetPosition(open + "<int,".Length));
+            Ui.WaitFor(() => window.Assist.SignatureCard?.GetVisualDescendants().OfType<ColouredCode>()
+                .Any(code => code.Marked is { } span && code.Code.Substring(span.Start, span.Length) == "int N = 4") == true,
+                () => "the active template parameter highlighted after the comma");
+            Assert.True(pinned.IsEffectivelyVisible);
+            Capture(window, "template-parameter");
+
+            Ui.Press(window, "Escape");
+            int comparison = At(document, "< 10");
+            window.EditorArea.CodeEditor.ApplyEdits([new TextEdit(comparison, 1, "")]);
+            window.EditorArea.CodeEditor.GoTo(document.Text.Snapshot.GetPosition(comparison));
+            window.KeyTextInput("<");
+            Ui.Settle();
+            Assert.Null(window.Assist.SignatureText);
+            Ui.ClickButton(pinned, "Go to template");
+            Ui.WaitFor(() => window.EditorArea.Active?.Name == "templates.hpp", () => "navigation to the resolved template from the pinned card");
+            Ui.Click(Assert.Single(pinned.GetVisualDescendants().OfType<Button>(),
+                button => AutomationProperties.GetName(button) == "Close pinned documentation"));
+            Assert.Null(pinned.Parent);
+
+            ShowHover("Buffer", "struct Buffer", window.EditorArea.Active!);
+            Ui.Run(window, AppActions.QuickDocumentation);
+            Assert.Contains(window.GetVisualDescendants().OfType<Control>(), control => control.Name == "PinnedDocumentation");
+
+            void ShowHover(string word, string expected, OpenDocument? shown = null)
+            {
+                Place(window, shown ?? document, word, 2);
+                Ui.Run(window, AppActions.QuickDocumentation);
+                Ui.WaitFor(() => window.Assist.HoverText?.Contains(expected, StringComparison.Ordinal) == true,
+                    () => $"{expected} in the documentation for {word}. Hover was: {window.Assist.HoverText}", TimeSpan.FromSeconds(15));
+            }
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void Cpp_completion_groups_overloads_and_uses_offline_documentation()
+    {
+        (string folder, _) = Configure("headers", "cxx23");
+        TestFolders.Write(folder, "main.cpp", """
+            #include <vector>
+
+            namespace project {
+                struct vector {
+                    /// Adds an item to the project queue.
+                    void push_back(int) {}
+                };
+            }
+
+            int main() {
+                std::vector<int> items;
+                items.push_back(10);
+                items.reserve(32);
+                project::vector local;
+                local.push_back(10);
+            }
+            """);
+        MainWindow window = Ui.OpenFolder(folder, width: 1420, height: 820, languageServer: false, autosaves: false);
+        try
+        {
+            OpenDocument document = Open(window, "main.cpp");
+            LspDocument lsp = Ready(window, document);
+            int push = At(document, "items.push_back") + "items.".Length;
+            CodeEditor editor = window.EditorArea.CodeEditor;
+            editor.ApplyEdits([new TextEdit(push, "push_back(10)".Length, "pu")]);
+            editor.GoTo(document.Text.Snapshot.GetPosition(push + 2));
+            Ui.Run(window, AppActions.Complete);
+            Ui.WaitFor(() => window.Assist.ItemDocumentation?.Contains("cppreference", StringComparison.Ordinal) == true,
+                () => $"bundled push_back documentation. Actual card: {window.Assist.ItemDocumentation}", TimeSpan.FromSeconds(20));
+            Assert.Single(window.Assist.CompletionLabels, label => label.Trim() == "push_back");
+            Assert.Contains("2 overloads", window.Assist.ItemDocumentation, StringComparison.Ordinal);
+            Assert.Contains("const_reference x", window.Assist.ItemDocumentation, StringComparison.Ordinal);
+            Assert.Contains("value_type &&x", window.Assist.ItemDocumentation, StringComparison.Ordinal);
+            Capture(window, "completion-overloads");
+
+            Button more = Assert.Single(window.Assist.ItemCard!.GetVisualDescendants().OfType<Button>(),
+                button => AutomationProperties.GetName(button) == "More documentation");
+            Ui.Click(more);
+            Assert.Contains(window.Assist.ItemCard!.GetVisualDescendants().OfType<MarkdownText>(),
+                text => text.IsEffectivelyVisible && text.Shown.Contains("reallocation", StringComparison.Ordinal));
+            Ui.Click(more);
+
+            Button documentation = Assert.Single(window.GetVisualDescendants().OfType<Button>(), button => button.Name == "CompletionDocumentation" && button.IsEffectivelyVisible);
+            Ui.Click(documentation);
+            Assert.Null(window.Assist.ItemDocumentation);
+            Ui.Run(window, AppActions.QuickDocumentation);
+            Ui.WaitFor(() => window.Assist.ItemDocumentation?.Contains("cppreference", StringComparison.Ordinal) == true, "reopen completion documentation");
+
+            Button copy = Assert.Single(window.Assist.ItemCard!.GetVisualDescendants().OfType<Button>(),
+                button => AutomationProperties.GetName(button)?.Contains("const_reference x", StringComparison.Ordinal) == true);
+            Ui.Click(copy);
+            Assert.Contains(window.Assist.ItemCard!.GetVisualDescendants().OfType<Button>(), button =>
+                AutomationProperties.GetName(button)?.Contains("const_reference x", StringComparison.Ordinal) == true
+                && button.Content is Border choice && choice.Classes.Contains(StyleClasses.Chosen));
+            Ui.Press(window, "Enter");
+            string inserted = document.Text.Snapshot.ToString();
+            Assert.True(inserted.Contains("items.push_back(const_reference x)", StringComparison.Ordinal), inserted);
+            editor.ApplyEdits([new TextEdit(At(document, "const_reference x"), "const_reference x".Length, "10")]);
+            editor.GoTo(document.Text.Snapshot.GetPosition(push + "push_back(".Length));
+            Ui.Run(window, AppActions.ParameterInfo);
+            Ui.WaitFor(() => window.Assist.SignatureText?.Contains("cppreference", StringComparison.Ordinal) == true,
+                () => $"bundled documentation under the real overloads. Actual card: {window.Assist.SignatureText}", TimeSpan.FromSeconds(20));
+            Assert.Contains("const_reference x", window.Assist.SignatureText, StringComparison.Ordinal);
+            Assert.Contains("value_type &&x", window.Assist.SignatureText, StringComparison.Ordinal);
+            Assert.Equal(2, window.Assist.SignatureCard!.GetVisualDescendants().OfType<ColouredCode>().Count(code => code.Marked is not null));
+            Assert.True(window.Assist.StepsOverloads);
+            Capture(window, "call-overloads");
+            Ui.Press(window, "Escape");
+
+            Complete("items.reserve", "reserve", "cppreference");
+            Assert.Contains("void reserve(size_type n)", window.Assist.ItemDocumentation, StringComparison.Ordinal);
+            Assert.Contains("capacity", window.Assist.ItemDocumentation, StringComparison.OrdinalIgnoreCase);
+            Capture(window, "completion-reserve");
+            Ui.Press(window, "Escape");
+
+            Complete("local.push_back", "push_back", "Adds an item to the project queue");
+            Assert.DoesNotContain("cppreference", window.Assist.ItemDocumentation, StringComparison.Ordinal);
+            Assert.Same(lsp, window.Session.Cpp!.For(document)!.Lsp);
+
+            void Complete(string expression, string member, string description)
+            {
+                Place(window, document, expression, expression.Length);
+                Ui.Run(window, AppActions.Complete);
+                Ui.WaitFor(() => window.Assist.CompletionChosen?.Trim() == member
+                    && window.Assist.ItemDocumentation?.Contains(description, StringComparison.Ordinal) == true,
+                    () => $"documentation for {expression}. Actual card: {window.Assist.ItemDocumentation}", TimeSpan.FromSeconds(20));
+            }
         }
         finally
         {

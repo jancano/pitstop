@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -12,6 +13,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Pitstop.App.Editors;
 using Pitstop.Editor;
+using TextRun = Avalonia.Controls.Documents.Run;
 
 namespace Pitstop.App.CSharp;
 
@@ -29,6 +31,7 @@ internal sealed class InfoCard : Border, IHoverCard, IHeldToEditor, IHeardPopup
 
     private readonly StackPanel parts = new() { Spacing = Gaps.Small };
     private readonly MarkdownPage documentationPage;
+    private Button? pin;
 
     /// <summary>The width a card of values has taken: it only grows while it shows them, so a row closed never narrows it
     /// under the pointer.</summary>
@@ -45,13 +48,14 @@ internal sealed class InfoCard : Border, IHoverCard, IHeldToEditor, IHeardPopup
     }
 
     /// <summary>The most the card is wide: a value's rows the widest of the popups, words and code a width they read at.</summary>
-    private double Widest => Values is null ? PopupFrame.Medium : PopupFrame.Wide;
+    private double Widest => Values is not null ? PopupFrame.Wide : CompletionPreview ? 360 : PopupFrame.Medium;
 
     public AutomationControlType Role => AutomationControlType.ToolTip;
 
     public string Called { get; }
 
     public bool IsEmpty => parts.Children.Count == 0;
+    public int PartCount => parts.Children.Count;
 
     /// <summary>Plays a sound a preview offers; nothing without it.</summary>
     public Action<string>? Play { get; set; }
@@ -72,6 +76,7 @@ internal sealed class InfoCard : Border, IHoverCard, IHeldToEditor, IHeardPopup
     {
         MarkdownText markdown => markdown.Shown.Replace('\u00A0', ' '),
         TextBlock words => words.Text,
+        Button { Content: Border child } => PartText(child),
         ColouredCode code => code.Code,
         Border { Child: Panel { Children: [ColouredCode overload, ..] } } => overload.Code,
         Panel row => string.Join(' ', row.Children.Select(PartText).OfType<string>()),
@@ -81,6 +86,7 @@ internal sealed class InfoCard : Border, IHoverCard, IHeldToEditor, IHeardPopup
 
     public void Clear()
     {
+        pin = null;
         parts.Children.Clear();
         foreach (Avalonia.Media.Imaging.Bitmap picture in pictures)
         {
@@ -90,6 +96,7 @@ internal sealed class InfoCard : Border, IHoverCard, IHeldToEditor, IHeardPopup
         Values = null;
         fitted = 0;
         MaxWidth = PopupFrame.Medium;
+        MinWidth = 0;
         Classes.Remove(StyleClasses.DocumentationCard);
     }
 
@@ -100,7 +107,13 @@ internal sealed class InfoCard : Border, IHoverCard, IHeldToEditor, IHeardPopup
 
     /// <summary>Held to a room narrower than it would be, its words wrapping to it; as wide as it takes of itself, up to
     /// <see cref="Widest"/>, in a wider one.</summary>
-    public void Within(double room) => MaxWidth = Math.Min(Widest, Math.Max(0, room));
+    public void Within(double room)
+    {
+        MaxWidth = Math.Min(Widest, Math.Max(0, room));
+        MinWidth = CompletionPreview ? MaxWidth : 0;
+    }
+
+    internal bool CompletionPreview { get; set; }
 
     /// <summary>A value's rows, which open in the card: it takes the pointer and the keys, a width of the popups'
     /// (<see cref="PopupFrame.Fitting"/>), growing as rows open, and scrolls past <see cref="MostRows"/> rows or the room it is given,
@@ -156,11 +169,15 @@ internal sealed class InfoCard : Border, IHoverCard, IHeldToEditor, IHeardPopup
     /// caret's argument fills strong (<see cref="ColouredCode.Marked"/>), set back where the call's arguments no longer fit
     /// it; with <paramref name="chosen"/>, a row of a list stepped through, marked as a chosen row is where it is the one.</summary>
     public void AddOverload(string code, IReadOnlyList<Roslyn.Extension.CodePart>? given, Languages.Language? language, bool fits, int parameter,
-        bool? chosen = null)
+        bool? chosen = null, (int Start, int Length)? span = null, Action? select = null)
     {
         AddServed(code, given, language);
         ColouredCode shown = (ColouredCode)parts.Children[^1];
-        if (parameter >= 0 && Languages.SignatureLines.Parameters(shown.Code) is { } places && parameter < places.Count)
+        if (span is { } exact)
+        {
+            shown.Marked = exact;
+        }
+        else if (parameter >= 0 && Languages.SignatureLines.Parameters(shown.Code) is { } places && parameter < places.Count)
         {
             shown.Marked = places[parameter];
         }
@@ -175,7 +192,18 @@ internal sealed class InfoCard : Border, IHoverCard, IHeldToEditor, IHeardPopup
             Border row = new();
             ChosenMark.Hold(row, shown);
             row.Classes.Set(StyleClasses.Chosen, isChosen);
-            parts.Children.Add(row);
+            if (select is null)
+            {
+                parts.Children.Add(row);
+            }
+            else
+            {
+                row.IsHitTestVisible = false;
+                Button button = new() { Content = row, Classes = { StyleClasses.Link }, HorizontalContentAlignment = HorizontalAlignment.Stretch, HorizontalAlignment = HorizontalAlignment.Stretch, Focusable = false };
+                AutomationProperties.SetName(button, code);
+                button.Click += (_, _) => select();
+                parts.Children.Add(button);
+            }
         }
     }
 
@@ -326,6 +354,83 @@ internal sealed class InfoCard : Border, IHoverCard, IHeldToEditor, IHeardPopup
         }
     }
 
+    internal void AddTemplate(CppTemplateHover template, Action navigate)
+    {
+        if (parts.Children.OfType<ColouredCode>().FirstOrDefault(code => code.Classes.Contains(StyleClasses.DocumentationSignature)
+            && code.Code == template.OriginalSignature) is { } original && template.DisplaySignature != template.OriginalSignature)
+        {
+            ColouredCode readable = Signed(ColouredCode.Of(template.DisplaySignature, Languages.Language.Cpp));
+            readable.Classes.Add(StyleClasses.DocumentationSignature);
+            parts.Children[parts.Children.IndexOf(original)] = readable;
+        }
+        AddSectionDivider();
+        parts.Children.Add(new SelectableWords
+        {
+            Text = template.ExplicitSpecialization ? "Explicit specialization" : "Template arguments",
+            TextWrapping = TextWrapping.Wrap,
+            Classes = { StyleClasses.Caption, StyleClasses.Strong },
+        });
+        if (template.Bindings.Count > 0)
+        {
+            string bindings = string.Join('\n', template.Bindings.Select(binding =>
+                $"{binding.Name} = {binding.Value}" + (binding.Origin is { } origin ? $"  // {origin}" : string.Empty)));
+            AddCode(bindings, Languages.Language.Cpp);
+        }
+
+        FormFold fold = new() { Title = template.ExplicitSpecialization ? "View specialization" : "View template" };
+        AutomationProperties.SetName(fold.Opener, fold.Title);
+        fold.Opener.Classes.Add(StyleClasses.Caption);
+        fold.Rows.Spacing = Gaps.Small;
+        fold.Rows.Children.Add(ColouredCode.Of(template.Declaration, Languages.Language.Cpp));
+        Button go = new() { Classes = { StyleClasses.Link, StyleClasses.Caption }, Content = template.ExplicitSpecialization ? "Go to specialization" : "Go to template" };
+        go.Click += (_, _) => navigate();
+        fold.Rows.Children.Add(go);
+
+        FormFold originalSignature = new() { Title = "Original signature" };
+        AutomationProperties.SetName(originalSignature.Opener, originalSignature.Title);
+        originalSignature.Opener.Classes.Add(StyleClasses.Caption);
+        originalSignature.Rows.Spacing = Gaps.Small;
+        originalSignature.Rows.Children.Add(Signed(ColouredCode.Of(template.OriginalSignature, Languages.Language.Cpp)));
+        Button copy = new() { Classes = { StyleClasses.Link, StyleClasses.Caption }, Content = "Copy original signature" };
+        copy.Click += (_, _) =>
+        {
+            if (TopLevel.GetTopLevel(copy)?.Clipboard is { } clipboard)
+            {
+                IdeErrors.Observe(clipboard.SetTextAsync(template.OriginalSignature));
+            }
+        };
+        originalSignature.Rows.Children.Add(copy);
+        fold.Rows.Children.Add(originalSignature.Opener);
+        fold.Rows.Children.Add(originalSignature.Rows);
+        parts.Children.Add(fold.Opener);
+        parts.Children.Add(fold.Rows);
+    }
+
+    internal void OfferPin(Action run)
+    {
+        pin = ToolButtons.Small(IconKeys.Pin, "Pin documentation", run);
+        pin.HorizontalAlignment = HorizontalAlignment.Right;
+        parts.Children.Add(pin);
+    }
+
+    /// <summary>Moves the rendered documentation and its images as a snapshot into an editor's pinned view.</summary>
+    internal void TransferDocumentationTo(InfoCard pinned)
+    {
+        if (pin is not null)
+        {
+            parts.Children.Remove(pin);
+            pin = null;
+        }
+        pinned.Clear();
+        pinned.Classes.Remove(StyleClasses.Popup);
+        pinned.MaxWidth = double.PositiveInfinity;
+        Control[] snapshot = [.. parts.Children];
+        parts.Children.Clear();
+        pinned.parts.Children.AddRange(snapshot);
+        pinned.pictures.AddRange(pictures);
+        pictures.Clear();
+    }
+
     internal void AddPerformance(string message)
     {
         Classes.Add(StyleClasses.DocumentationCard);
@@ -350,6 +455,44 @@ internal sealed class InfoCard : Border, IHoverCard, IHeldToEditor, IHeardPopup
         {
             parts.Children.Add(new Border { Classes = { StyleClasses.DocumentationDivider } });
         }
+    }
+
+    internal void AddCompletionMarkdown(string text)
+    {
+        foreach (Markdown.Block block in Markdown.Parse(HoverMarkdown.Dataless(text)).Take(4))
+        {
+            parts.Children.Add(Markdown.Control(block, documentationPage));
+        }
+    }
+
+    internal void AddCompletionReference(string summary, string reference, Action relayout)
+    {
+        int end = summary.Length > 220 ? summary.IndexOf(". ", StringComparison.Ordinal) : -1;
+        if (end is > 0 and < 200)
+        {
+            AddCompletionMarkdown($"{summary[..(end + 1)]}\n\n{reference}");
+            FormFold extra = new() { Title = "More documentation" };
+            extra.Opener.Classes.Add(StyleClasses.Caption);
+            AutomationProperties.SetName(extra.Opener, extra.Title);
+            extra.Opener.Click += (_, _) => relayout();
+            extra.Rows.Children.Add(MarkdownText.Of(Markdown.Inlines(summary[(end + 2)..]), documentationPage, StyleClasses.Caption));
+            parts.Children.Add(extra.Opener);
+            parts.Children.Add(extra.Rows);
+            return;
+        }
+        AddCompletionMarkdown(summary.Length == 0 ? reference : $"{summary}\n\n{reference}");
+    }
+
+    internal void AddCompletionSection(string name)
+    {
+        AddSectionDivider();
+        parts.Children.Add(new TextBlock { Text = name, Classes = { StyleClasses.Caption, StyleClasses.Strong } });
+    }
+
+    internal void AddCppCompletionSignature(string signature, Languages.Language language)
+    {
+        AddCode(signature, language);
+        parts.Children[^1].Classes.Add(StyleClasses.DocumentationSignature);
     }
 
     /// <summary>A hover's Markdown: its fenced code as code (<see cref="AddServed"/>, by the parts given for it, else as the
@@ -423,6 +566,8 @@ internal sealed class InfoCard : Border, IHoverCard, IHeldToEditor, IHeardPopup
 internal sealed record CompletionRow(Lsp.CompletionItem Item, string Letter, string BadgeKey, string Detail)
 {
     public string Label => Item.Label + (Item.LabelDetails?.Detail ?? string.Empty);
+    internal bool Cpp { get; init; }
+    internal IReadOnlyList<Lsp.CompletionItem>? Variants { get; init; }
 }
 
 /// <summary>A place in the completion list, kept for good: the row it shows now, which its control follows while shown
@@ -535,13 +680,20 @@ internal sealed class CompletionPopup : Border, IHeardPopup
         AddHandler(PointerWheelChangedEvent, OnWheel, RoutingStrategies.Tunnel);
         Filters.Margin = new Thickness(Gaps.Normal, Gaps.Hair, Gaps.Normal, 0);
         DockPanel.SetDock(Filters, Dock.Bottom);
-        Child = new DockPanel { Children = { Filters, new Panel { Children = { List, bar } } } };
+        DockPanel.SetDock(Documentation, Dock.Bottom);
+        Child = new DockPanel { Children = { Documentation, Filters, new Panel { Children = { List, bar } } } };
     }
 
     public ListBox List { get; }
 
     /// <summary>The filters by the kind of member under the rows, shown for a list of members of more than one kind.</summary>
     public CompletionFilters Filters { get; } = new();
+
+    internal Button Documentation { get; } = new()
+    {
+        Content = "Hide documentation", Name = "CompletionDocumentation", IsVisible = false, Focusable = false,
+        HorizontalAlignment = HorizontalAlignment.Right, Classes = { StyleClasses.Caption, StyleClasses.Link }, Margin = new Thickness(Gaps.Normal, Gaps.Tight),
+    };
 
     public AutomationControlType Role => AutomationControlType.List;
 
@@ -734,6 +886,9 @@ internal sealed class CompletionRowView : DockPanel
     private readonly TextBlock letter;
     private readonly TextBlock detail;
     private readonly TextBlock label;
+    private readonly TextRun name = new() { FontWeight = FontWeight.SemiBold };
+    private readonly TextRun suffix = new();
+    private bool native;
 
     public CompletionRowView(CompletionPopup popup)
     {
@@ -758,6 +913,7 @@ internal sealed class CompletionRowView : DockPanel
         Children.Add(label);
         Children.Add(detail);
         AutomationProperties.SetLabeledBy(this, label);
+        suffix.Bind(TextRun.ForegroundProperty, label.GetResourceObservable(TokenKeys.TextMuted));
         this.Showing<CompletionSlot>(slot =>
         {
             if (slot.Row is { } row)
@@ -769,11 +925,44 @@ internal sealed class CompletionRowView : DockPanel
 
     private void Show(CompletionRow row)
     {
+        if (native != row.Cpp)
+        {
+            native = row.Cpp;
+            Children.Remove(label);
+            Children.Remove(detail);
+            // In the C++ row, reserve the right column before the label takes the remaining room.
+            DockPanel.SetDock(detail, Dock.Right);
+            detail.MaxWidth = native ? 150 : 200;
+            if (native)
+            {
+                Children.Add(detail);
+                Children.Add(label);
+            }
+            else
+            {
+                Children.Add(label);
+                Children.Add(detail);
+            }
+        }
         IBrush? swatch = popup.Swatch?.Invoke(row.Item);
         letter.Text = swatch is null ? row.Letter : string.Empty;
         badge.Background = swatch ?? InfoCard.Brush(row.BadgeKey);
         detail.Text = row.Detail;
-        label.Text = row.Label;
+        if (row.Cpp)
+        {
+            if (label.Inlines is not { Count: 2 } inlines || !ReferenceEquals(inlines[0], name))
+            {
+                label.Text = null;
+                label.Inlines?.AddRange([name, suffix]);
+            }
+            name.Text = CppCompletionPresentation.Name(row.Item);
+            suffix.Text = row.Variants is { Count: > 1 } variants ? $"  ·  {variants.Count} overloads" : row.Item.LabelDetails?.Detail;
+        }
+        else
+        {
+            label.Inlines?.Clear();
+            label.Text = row.Label;
+        }
     }
 }
 

@@ -33,12 +33,13 @@ public sealed partial class SettingsDialog
         }
         trustApplied = trust.Kept;
         TrustedFolders.Set(trust.Kept);
+        string code = actions.ManagedDevelopment ? "MSBuild files, analyzers, generators, restore and project tools."
+            : "Xmake build scripts, package recipes and project tools.";
         Add(TrustPage, "Folders answered for", new StackPanel { MaxWidth = OptionRow.EditorWidth, Children = { TrustedFolders } },
             "workspace trust trusted untrusted restricted safe mode folders forget stop trusting code runs security",
-            "A folder you trust has its code run as Pitstop works on it: its MSBuild files, analyzers and generators, restore, "
-            + "its own tools. A folder in a Git repository is trusted with the whole repository, whose build files its projects take in. "
+            $"Trust lets Pitstop run {code} A folder in a Git repository is trusted with the whole repository. "
             + "Clear Trusted to stop trusting a folder, and Forget to be asked again as it next opens. Taken "
-            + "back from a folder open in a window, its language server and project hosts end, and what you started there runs on until it ends.");
+            + "back from an open folder, trust stops its language services and project evaluation. Programs you started may keep running.");
     }
 
     /// <summary>The answers' change put in force, from those applied last to those the table has now.</summary>

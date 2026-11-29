@@ -4,6 +4,26 @@ C++ Performance Insights uses the verified LLVM-MinGW 23.1.6 Windows x64 compile
 
 Phase 1 validates native tools in standalone fixtures on Windows x64. The probe in `tools/Pitstop.CppProbe` reuses the existing process and LSP libraries. The IDE does not load the fixtures.
 
+## Choose a toolchain in Pitstop
+
+Open **Settings → Native Toolchains**. **Find Installed** looks for Clang, GCC and MSVC on PATH and in common installation locations, reads compiler versions and adds profiles for those installations. Use the **+** button to select a compiler from another installation. Each profile saves its own tool paths. Long paths keep the executable name visible. Click the field to edit or copy the full path. **Check Paths** fills in discovered paths and puts errors and a path picker under the affected field. **Advanced** contains additional tools and their checks. **Test Build** compiles and links a two-file C++17 sample in a temporary folder using the selected compiler. The build and path checks show separate results and retain them when switching profiles in the same settings window. Editing a path clears the previous results for that profile.
+
+Select a profile, choose **Set Active**, then apply the settings. Pitstop uses the profile for tool discovery and adds its command directories to new integrated terminal tabs. **Automatic** keeps the original environment and path overrides. Xmake continues to select the compiler and SDK for project builds. MSVC requires the Visual Studio developer environment when used from a terminal.
+
+## Install from Pitstop
+
+On Windows x64, open **Native Toolchains → Download…**, select a compiler family and version, and choose **Download and Install**. The catalog offers LLVM-MinGW 23.1.6 and 22.1.8 and WinLibs GCC 16.2.0 and 15.3.0. Each profile includes Xmake and Xrepo 3.1.2. Pitstop checks the published SHA-256 and size of each upstream archive before extraction and publishes the complete profile in its own directory. Pitstop preserves the files from the upstream archives. The picker shows the download size. Reserve about 1.3 GiB of free space for the largest installation while it is downloading and extracting.
+
+The portable build stores toolchains in `toolchains` beside `Pitstop.exe`. The Windows installer uses `toolchains` at the installation root, alongside its `current` directory. Each installed profile has an **Open Folder** action. The installation directory must be writable by your user.
+
+Select an installed profile to edit its C++ compiler, Xmake, clangd or LLDB adapter. Enter a path or use **Browse…**, then apply the settings. These paths are saved per profile in Pitstop settings. Clear a field to use its default, or use **Restore Defaults** to clear all path overrides for that version. Changes to these settings leave the installed tools intact.
+
+After installing a version, choose **Set Active** and apply the settings. New integrated terminal sessions put its compiler and Xmake on `PATH`, and expose `PITSTOP_LLVM_ROOT` or `PITSTOP_GCC_ROOT` for the selected release. Existing terminals keep their startup environment. In **Automatic**, explicit paths and environment overrides still take precedence over the LLVM-MinGW 23.1.6 reference fallback. The GCC releases include GDB for terminal use. Editor analysis and the integrated debugger continue to use clangd and LLDB. Xmake still selects the compiler and SDK for each project. From a new PowerShell terminal, a project can opt into the selected LLVM-MinGW release with:
+
+```powershell
+xmake f -p mingw --toolchain=llvm --mingw="$env:PITSTOP_LLVM_ROOT" --sdk="$env:PITSTOP_LLVM_ROOT"
+```
+
 ## First alpha
 
 Pin **Xmake and Xrepo 3.1.2** with **LLVM-MinGW 20261117 UCRT x86_64**. The bundle includes Clang, clangd, clang-scan-deps, and LLDB 23.1.6, LLD, libc++, and MinGW-w64 headers and import libraries. Use Xmake with `-p mingw --toolchain=llvm --mingw=<bundle> --sdk=<bundle>`. This is the tested open-source build profile for Windows x64, with the platform UCRT runtime. Phase 9 integrates the bundle's `lldb-dap` using the same profile. Linux, macOS, Windows ARM64 and Xrepo package installation remain outside the tested support matrix. [Xmake release](https://github.com/xmake-io/xmake/releases/tag/v3.1.2), [LLVM-MinGW release](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261117), [Native Debugging](native-debugging.md)

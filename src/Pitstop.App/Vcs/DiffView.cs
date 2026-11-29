@@ -35,6 +35,7 @@ public sealed class DiffView : DockPanel, IOwnKeys
 
     private readonly TextBlock count;
     private readonly Button settings;
+    private readonly Button jump;
     private readonly Debounce rediff;
     private FileDiff shown;
     private DiffHighlighting highlighting;
@@ -111,7 +112,7 @@ public sealed class DiffView : DockPanel, IOwnKeys
         count = new TextBlock();
         settings = ToolButtons.Of(AppActions.DiffSettings, IconKeys.Settings, "Settings", _ => ShowSettings());
         settings.ContextMenu = SettingsMenu();
-        Button jump = ToolButtons.Of(IconKeys.Edit, ActionTips.Named("Jump to Source", KeyWords.Of(ListKeys.SourceKey)), AskForSource);
+        jump = ToolButtons.Of(IconKeys.Edit, ActionTips.Named("Jump to Source", KeyWords.Of(ListKeys.SourceKey)), AskForSource);
         jump.Name = AppActions.DiffJumpToSource;
         Children.Add(DiffLines.Bar(name, Step, count, [jump], settings));
         Find = new Editors.FindBar { [DockProperty] = Dock.Top };
@@ -158,7 +159,7 @@ public sealed class DiffView : DockPanel, IOwnKeys
                 Step(step);
                 e.Handled = true;
             }
-            else if (IsJump(e))
+            else if (jump.IsVisible && IsJump(e))
             {
                 AskForSource();
                 e.Handled = true;
@@ -426,7 +427,9 @@ public sealed class DiffView : DockPanel, IOwnKeys
 
     /// <summary>Next and Previous Difference's keys, ahead of what the IDE binds them to elsewhere (Smart Step Into's
     /// Shift+F7), and Jump to Source's.</summary>
-    public bool TakesKey(KeyEventArgs e) => DiffLines.Step(e) != 0 || IsJump(e);
+    public bool TakesKey(KeyEventArgs e) => DiffLines.Step(e) != 0 || jump.IsVisible && IsJump(e);
+
+    internal void HideSourceAction() => jump.IsVisible = false;
 
     private static bool IsJump(KeyEventArgs e) => e.Key == ListKeys.SourceKey && e.KeyModifiers == KeyModifiers.None;
 

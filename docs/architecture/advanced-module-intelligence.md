@@ -47,7 +47,7 @@ For a matching unresolved symbol with a relevant clangd diagnostic, use **Show C
 
 ### Rename a module or partition
 
-Open a primary interface or partition, or select it in the Modules view. Use **Rename Module** or **Rename Partition**, enter a new dotted name or partition suffix, and select **Preview Changes**. Review the files and apply the rename. Save edited buffers when ready and run the normal native validation. Xmake 3.1.2 can retain old partition-dependency flags, so this workflow may need a clean build.
+Open a primary interface or partition, or select it in the Modules view. Use **Rename Module** or **Rename Partition**, type over the selected name, and choose **Next**. Select an affected file to see its read-only **Before** and **After** comparison. Choose **Back** to edit the name or **Apply Rename** to apply the reviewed changes. Save edited buffers and run the normal native validation. Xmake 3.1.2 can retain old partition-dependency flags, so this workflow may need a clean build.
 
 Plans edit confirmed declarations, imports and re-exports in the evaluated configuration. Affected inactive spellings, collisions, ambiguous providers, stale versions and read-only sources can block a plan. Open buffers stay open and closed files use the workspace command's guarded writes and rollback reporting. File names, generated sources, installed packages and `xmake.lua` stay outside these edits. The preview cannot enumerate downstream workspaces or contexts Xmake has not evaluated. Filesystem-level atomicity is unavailable.
 
@@ -55,7 +55,7 @@ Clangd still provides symbol rename. The fixture returned edits in a re-exported
 
 ### Select the editor analysis context
 
-When several evaluated targets compile a file, use the status bar target widget or **Select C++ Analysis Context**. The choices show target, configuration, architecture and standard. Hover for the compile command and provider information if available. Switching updates the private clangd database, cancels old requests and replays open buffers. Xmake continues to use the active build configuration.
+When several evaluated targets compile a file, use the status bar target widget or **Select C++ Analysis Context**. Select a target to inspect its configuration, architecture, toolchain, language standard, compile command and provider information if available. Choose **Use Context** to update the private clangd database, cancel old requests and replay open buffers. Xmake continues to use the active build configuration.
 
 ### Inspect an installed package module
 

@@ -86,6 +86,14 @@ internal sealed class ParameterInfo
         }
     }
 
+    public void AfterCppAngle(char last)
+    {
+        if (last == '<' || card.IsVisible)
+        {
+            IdeErrors.Observe(Show(last == '<'));
+        }
+    }
+
     /// <summary>The card gone, and the signature still coming with it unless only the card is let go (Escape's).</summary>
     public void Hide(bool cancel = true)
     {
@@ -97,22 +105,24 @@ internal sealed class ParameterInfo
         card.IsVisible = false;
         told = null;
         answer = null;
+        cppDescription = null;
         chosen = -1;
         stepped = false;
     }
 
-    public async Task Show()
+    public async Task Show(bool templateOnly = false)
     {
         using (BackgroundWork.Scope())
         {
-            await ShowCore();
+            await ShowCore(templateOnly);
         }
     }
 
-    private async Task ShowCore()
+    private async Task ShowCore(bool templateOnly)
     {
         int caret = context.Caret;
         TextDocument document = context.Editor.Document;
+        int version = document.Version;
         if (Own is { } own && context.Editors.Active is { } shown)
         {
             signing?.Cancel();
@@ -161,7 +171,12 @@ internal sealed class ParameterInfo
         {
             SignatureHelp? help = await lsp.SignatureHelpAsync(caret, cancel.Token);
             // A late answer is for a call the caret has left, or a file no longer shown.
-            if (cancel.IsCancellationRequested || context.Editor.Document != document)
+            if (cancel.IsCancellationRequested || context.Editor.Document != document || document.Version != version
+                || context.Caret != caret || context.Current?.Lsp != lsp)
+            {
+                return;
+            }
+            if (templateOnly && (help?.Signatures is not { Count: > 0 } signatures || !signatures.Any(IsCppTemplateSignature)))
             {
                 return;
             }
@@ -175,9 +190,27 @@ internal sealed class ParameterInfo
             // The overload stepped to stays chosen while the call's overloads are the same.
             stepped &= answer is { } before && before.Signatures.Select(s => s.Label).SequenceEqual(help.Signatures.Select(s => s.Label));
             int overload = stepped ? chosen : Math.Clamp(help.ActiveSignature ?? 0, 0, help.Signatures.Count - 1);
+            Languages.Language? language = context.Editors.Active is { } file && file.Text == document ? file.Language : null;
+            cppDescription = null;
             answer = help;
-            Draw(overload, context.Editors.Active is { } file && file.Text == document ? file.Language : null);
+            Draw(overload, language);
             popups.Place(card, caret, above: true);
+            if (language == Languages.Language.Cpp && lsp.LanguageId == LanguageIds.Cpp
+                && CppCompletionPresentation.CalledMember(document.Snapshot, caret, help.Signatures[overload].Label) is { } call)
+            {
+                string? type = await CppCompletionPresentation.VerifiedReceiverAsync(lsp, call.Receiver, context.Editors.Root(), cancel.Token);
+                if (!card.IsVisible || answer != help || cancel.IsCancellationRequested || document.Version != version
+                    || context.Current?.Lsp != lsp || context.Caret != caret)
+                {
+                    return;
+                }
+                if (type is not null && CppReferenceDocumentation.FindMember(type, call.Member) is { } article)
+                {
+                    cppDescription = (article.Summary, article.Reference);
+                    Draw(chosen, language);
+                    popups.Place(card, caret, above: true);
+                }
+            }
         }
         catch (OperationCanceledException)
         {
@@ -196,9 +229,11 @@ internal sealed class ParameterInfo
     /// <summary>Whether the person stepped to the overload chosen, which then stays chosen as the server answers again.</summary>
     private bool stepped;
     private Languages.Language? shownIn;
+    private (string Summary, string Reference)? cppDescription;
 
     /// <summary>Whether the card shows a call of several overloads, which the keys step through.</summary>
-    public bool Steps => card.IsVisible && answer is { Signatures.Count: > 1 } help && help.Signatures.Any(s => s.Fits is not null);
+    public bool Steps => card.IsVisible && answer is { Signatures.Count: > 1 } help
+        && (shownIn == Languages.Language.Cpp || help.Signatures.Any(s => s.Fits is not null));
 
     /// <summary>Chooses the next (or, for a negative step, previous) overload, going round past either end, its documentation
     /// under the list; the server is not asked again.</summary>
@@ -222,33 +257,55 @@ internal sealed class ParameterInfo
         chosen = overload;
         shownIn = language;
         SignatureInformation signature = help.Signatures[overload];
+        int active = signature.ActiveParameter ?? help.ActiveParameter ?? -1;
         card.Clear();
         int count = help.Signatures.Count;
-        if (count > 1 && help.Signatures.Any(s => s.Fits is not null))
+        bool cpp = language == Languages.Language.Cpp;
+        if (cpp)
+        {
+            card.Classes.Add(StyleClasses.DocumentationCard);
+        }
+        if (count > 1 && (cpp || help.Signatures.Any(s => s.Fits is not null)))
         {
             int top = Math.Clamp(overload - (InfoCard.MostOverloads / 2), 0, Math.Max(0, count - InfoCard.MostOverloads));
             for (int i = top; i < Math.Min(count, top + InfoCard.MostOverloads); i++)
             {
                 SignatureInformation each = help.Signatures[i];
                 bool fits = each.Fits != false;
-                card.AddOverload(each.Label, each.Code, language, fits, fits ? each.ActiveParameter ?? help.ActiveParameter ?? -1 : -1, chosen: i == overload);
+                int parameter = fits ? each.ActiveParameter ?? help.ActiveParameter ?? -1 : -1;
+                int index = i;
+                card.AddOverload(each.Label, each.Code, language, fits, parameter, chosen: i == overload,
+                    span: cpp ? CppTemplateParameter(each, parameter) : null,
+                    select: cpp ? () => Step(index - chosen) : null);
             }
             card.AddText($"Overload {overload + 1} of {Numbers.Said(count)}");
+        }
+        else if (cpp)
+        {
+            card.AddOverload(signature.Label, signature.Code, language, fits: true, active, span: CppTemplateParameter(signature, active));
         }
         else
         {
             card.AddServed(signature.Label, signature.Code, language);
         }
-        int active = signature.ActiveParameter ?? help.ActiveParameter ?? -1;
         List<string> names = [.. ParameterNames(signature)];
         JsonElement? documentation = signature.Parameters is { } parameters && active >= 0 && active < parameters.Count
             && Shapes.Text(parameters[active].Documentation).Length > 0 ? parameters[active].Documentation : signature.Documentation;
-        if (Shapes.Text(documentation) is { Length: > 0 } about)
+        string about = Shapes.Text(documentation);
+        if (cpp && cppDescription is { } article && !CppCompletionPresentation.HasProse(about))
+        {
+            card.AddCompletionReference(article.Summary, article.Reference, () => popups.Place(card, context.Caret, above: true));
+        }
+        else if (about.Length > 0)
         {
             string text = SentencesApart(about, names);
             if (language == Languages.Language.CSharp && documentation is { ValueKind: JsonValueKind.Object } markup && !HoverMarkdown.IsPlain(markup))
             {
                 card.AddMarkdown(text, rich: true);
+            }
+            else if (cpp && documentation is { ValueKind: JsonValueKind.Object } cppMarkup && !HoverMarkdown.IsPlain(cppMarkup))
+            {
+                card.AddCompletionMarkdown(text);
             }
             else
             {
@@ -257,6 +314,33 @@ internal sealed class ParameterInfo
         }
         card.IsVisible = true;
         Tell(signature.Label, count > 1 ? $"overload {overload + 1} of {Numbers.Said(count)}" : null, ParameterLabel(signature, active));
+    }
+
+    private static bool IsCppTemplateSignature(SignatureInformation signature) => CppTemplateParameter(signature, 0) is not null;
+
+    private static (int Start, int Length)? CppTemplateParameter(SignatureInformation signature, int active)
+    {
+        int open = signature.Label.IndexOf('<');
+        if (open <= 0 || signature.Label.AsSpan(0, open).ContainsAny(" ([")
+            || CppTemplateHover.Angles(signature.Label, open) is not ({ } arguments, int close)
+            || !signature.Label.AsSpan(close + 1).StartsWith("() ->", StringComparison.Ordinal)
+                && !signature.Label.AsSpan(close + 1).StartsWith(" ->", StringComparison.Ordinal)
+            || signature.Parameters?.Count != arguments.Count || active < 0 || active >= arguments.Count)
+        {
+            return null;
+        }
+
+        // The LSP labels must agree with the printed template list. A different count or spelling can describe a call.
+        int start = open + 1;
+        for (int i = 0; i <= active; i++)
+        {
+            if (!string.Equals(ParameterLabel(signature, i), arguments[i], StringComparison.Ordinal))
+            {
+                return null;
+            }
+            start = signature.Label.IndexOf(arguments[i], start, StringComparison.Ordinal) + arguments[i].Length;
+        }
+        return (start - arguments[active].Length, arguments[active].Length);
     }
 
     /// <summary>Tells a screen reader the card shown: the whole signature (with which of its overloads, and the parameter

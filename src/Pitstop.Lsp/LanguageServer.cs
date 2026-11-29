@@ -770,6 +770,8 @@ public sealed class LanguageServer : IAsyncDisposable
     /// <summary>The characters after which the server offers completion unasked (<c>completionProvider.triggerCharacters</c>).</summary>
     public IReadOnlyList<string> CompletionTriggers => JsonMembers.Texts(JsonMembers.Object(Capabilities, "completionProvider"), "triggerCharacters");
 
+    public IReadOnlyList<string> SignatureTriggers => JsonMembers.Texts(JsonMembers.Object(Capabilities, "signatureHelpProvider"), "triggerCharacters");
+
     /// <summary>The characters the server formats around once typed (<c>documentOnTypeFormattingProvider</c>'s first trigger
     /// and the rest), read once from what it said it does.</summary>
     public IReadOnlyList<string> FormattingTriggers => Capabilities.ValueKind == JsonValueKind.Undefined ? []

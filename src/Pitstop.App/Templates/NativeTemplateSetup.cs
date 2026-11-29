@@ -24,8 +24,8 @@ public sealed record NativeTemplateSetup(NativeCatalog Catalog, TemplateEnvironm
         try
         {
             string scratch = Path.GetTempPath();
-            string? xmakePath = NativeToolPaths.Find("xmake", tools.Xmake ?? System.Environment.GetEnvironmentVariable(XmakeService.ExecutableVariable));
-            string? llvmBin = tools.LlvmBin ?? System.Environment.GetEnvironmentVariable(Clangd.LlvmBinVariable);
+            string? xmakePath = NativeToolPaths.Find("xmake", tools.XmakeExecutable);
+            string? llvmBin = tools.LlvmDirectory;
             string? configured = tools.Clangd ?? System.Environment.GetEnvironmentVariable(Clangd.ExecutableVariable);
             string? stock = OperatingSystem.IsWindows()
                 ? Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.ProgramFiles), "LLVM", "bin") : null;

@@ -12,7 +12,7 @@ Pitstop is an open-source, modules-first C and C++ IDE. It uses evaluated Xmake 
 
 ## Windows setup
 
-The reference profile uses Windows x64, Xmake and Xrepo 3.1.2, LLVM-MinGW 23.1.6 with libc++, and clangd and clang-scan-deps 23.1.6. Install the tools separately and put the Xmake and LLVM `bin` directories on `PATH`. You can set `PITSTOP_XMAKE`, `PITSTOP_CLANGD`, and `PITSTOP_CLANG_SCAN_DEPS` to full executable paths instead. Set these variables before starting Pitstop. [Toolchain validation and setup](docs/architecture/cpp-toolchain.md)
+On Windows x64, open **Settings → Native Toolchains → Download…** to choose a version of LLVM-MinGW or GCC. Downloads include Xmake and Xrepo 3.1.2 and live side by side under the Pitstop installation. **Set Active** followed by **Apply** puts the selected toolchain first on the `PATH` of new integrated terminals. You can also add a local compiler or use environment overrides. [Toolchain validation and setup](docs/architecture/cpp-toolchain.md)
 
 Open **Settings → Native Toolchains** to check tool versions and enter explicit paths. Xmake selects the build compiler and SDK for each project. Native debugging uses the `lldb-dap.exe` included in the reference LLVM-MinGW distribution. Set its full path in Native Toolchains or use `PITSTOP_LLDB_DAP`. [Native debugger setup](docs/architecture/native-debugging.md)
 

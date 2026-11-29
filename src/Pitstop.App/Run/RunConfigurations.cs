@@ -28,12 +28,14 @@ public sealed class RunConfigurations(string? folder, Func<WorkspaceModel?>? wor
     private bool picked;
     private string? preferred;
     internal XmakeWorkspaceSession? Xmake { get; set; }
+    internal bool ManagedDevelopment { get; init; } = true;
 
     /// <summary>Every configuration: the generated ones, then the folder's own.</summary>
     public IReadOnlyList<RunConfiguration> All { get; private set; } = [];
 
     /// <summary>The person's own, in their order.</summary>
-    public IReadOnlyList<RunConfiguration> Own => own;
+    public IReadOnlyList<RunConfiguration> Own => ManagedDevelopment ? own : [.. own.Where(NativeProduct.Offers)];
+    internal IReadOnlyList<string> OtherProfileNames => ManagedDevelopment ? [] : [.. own.Where(c => !NativeProduct.Offers(c)).Select(c => c.Name)];
 
     /// <summary>The solution's multi-project launch profiles, the team's file's then the person's, as last read.</summary>
     public IReadOnlyList<RunConfiguration> Profiles { get; private set; } = [];
@@ -115,9 +117,10 @@ public sealed class RunConfigurations(string? folder, Func<WorkspaceModel?>? wor
                 });
             }
         }
-        IReadOnlyList<RunConfiguration> generated = [.. sources.Select(Edited)];
-        (Profiles, ProfileProblems) = Solution is { } solution ? Read(solution, [.. generated.Select(g => g.Name), .. own.Select(o => o.Name)]) : ([], []);
-        All = [.. generated, .. Profiles, .. own];
+        IReadOnlyList<RunConfiguration> generated = [.. sources.Select(Edited).Where(c => ManagedDevelopment || NativeProduct.Offers(c))];
+        (Profiles, ProfileProblems) = ManagedDevelopment && Solution is { } solution
+            ? Read(solution, [.. generated.Select(g => g.Name), .. own.Select(o => o.Name)]) : ([], []);
+        All = [.. generated, .. Profiles, .. Own];
         // With none picked, an AppHost's before its services', which it runs as the person means.
         Chosen = All.FirstOrDefault(c => string.Equals(c.Name, keep, StringComparison.OrdinalIgnoreCase)) ?? All.FirstOrDefault(c => c.Aspire) ?? All.FirstOrDefault();
         Changed?.Invoke(this, EventArgs.Empty);
@@ -245,7 +248,9 @@ public sealed class RunConfigurations(string? folder, Func<WorkspaceModel?>? wor
     public void Set(IReadOnlyList<RunConfiguration> mine, IReadOnlyList<RunConfiguration> generated, string? chosen, IReadOnlyList<ProjectModel> projects)
     {
         UiThread.Check();
-        own = [.. mine.Select(c => c with { Generated = false, Unsupported = null, Origin = null, Source = null })];
+        own = [.. own.Where(c => !ManagedDevelopment && !NativeProduct.Offers(c)),
+            .. mine.Where(c => ManagedDevelopment || NativeProduct.Offers(c))
+                .Select(c => c with { Generated = false, Unsupported = null, Origin = null, Source = null })];
         foreach (RunConfiguration each in generated)
         {
             Change(each.Name, each.Source is { } source ? ConfigurationEdit.Between(source, each) : null);

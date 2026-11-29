@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
 using Pitstop.App.Containers;
 using Pitstop.App.Editors;
@@ -96,6 +97,8 @@ public partial class MainWindow
             configurations.Chosen?.Name, (mine, generated, chosen) => configurations.Set(mine, generated, chosen, Projects), buildRun.IsRunningConfiguration,
             configurations.Profiles, configurations.Solution, configurations.ProfileProblems, session.BuildChoices.Offered, session.BuildChoices.Chosen)
         {
+            ManagedDevelopment = ManagedDevelopment,
+            OtherProfileNames = configurations.OtherProfileNames,
             Folder = Folder,
             WriteProfiles = WriteLaunchProfilesAsync,
             GodotSetting = settings.GodotExecutable,
@@ -628,9 +631,9 @@ public partial class MainWindow
     {
         RunConfiguration? chosen = configurations.Chosen;
         string? why = chosen is null ? null : configurations.WhyNotHere(chosen);
-        RunConfigName.Text = chosen is null ? "No configurations" : Shown(chosen);
+        RunConfigName.Text = chosen is null ? ManagedDevelopment ? "No configurations" : "Select a run target" : Shown(chosen);
         RunConfigName.Classes.Set(StyleClasses.Muted, why is not null);
-        ToolTip.SetTip(RunConfigButton, why is null ? "Run configuration" : $"{chosen!.Name} cannot run here: {why}");
+        ToolTip.SetTip(RunConfigButton, why is null ? "Run/Debug configurations" : $"{chosen!.Name} cannot run here: {why}");
     }
 
     /// <summary>The run configurations to choose from, as a menu under the toolbar widget, and Edit Configurations
@@ -638,6 +641,11 @@ public partial class MainWindow
     /// says why and Edit Configurations shows it.</summary>
     private void OnRunConfigClicked(object? sender, RoutedEventArgs e)
     {
+        if (!ManagedDevelopment)
+        {
+            ShowNativeRunPicker();
+            return;
+        }
         ContextMenu menu = new();
         foreach (RunConfiguration each in Configurations.Where(c => !c.IsScript || !c.Generated))
         {
@@ -695,4 +703,33 @@ public partial class MainWindow
         };
     }
 
+    private void ShowNativeRunPicker()
+    {
+        ProjectSession owner = session;
+        Popup popup = new()
+        {
+            PlacementTarget = RunConfigButton,
+            Placement = PlacementMode.BottomEdgeAlignedRight,
+            IsLightDismissEnabled = true,
+        };
+        RunConfigurationPicker picker = new(Configurations, owner.Configurations.Chosen, owner.Xmake?.Snapshot?.Configuration, Shown,
+            (configuration, action) => Untrusted() ?? WhyNotHere(configuration)
+                ?? (action == AppActions.Debug ? buildRun.WhyNotDebugXmake(configuration) : null),
+            (configuration, action) =>
+            {
+                popup.IsOpen = false;
+                if (ReferenceEquals(session, owner) && SelectConfiguration(configuration.Name) && action is not null)
+                {
+                    Request(action);
+                }
+            }, () =>
+            {
+                popup.IsOpen = false;
+                Request(AppActions.EditConfigurations);
+            }, () => popup.IsOpen = false);
+        popup.Child = PopupFrame.Framed(picker);
+        popup.Closed += (_, _) => Root.Children.Remove(popup);
+        Root.Children.Add(popup);
+        popup.IsOpen = true;
+    }
 }

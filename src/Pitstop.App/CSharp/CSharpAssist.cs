@@ -3,6 +3,7 @@ using Pitstop.App.Workspace;
 using Pitstop.Core;
 using Pitstop.Languages.CSharp;
 using Pitstop.Lsp;
+using Pitstop.Text;
 
 namespace Pitstop.App.CSharp;
 
@@ -31,7 +32,14 @@ internal sealed partial class CSharpAssist(AssistContext context, PopupPlacement
                 }
                 if (served.Supports("signatureHelpProvider"))
                 {
-                    parameters.AfterTyped(last);
+                    if (served.LanguageId == LanguageIds.Cpp && text.Length == 1 && last is '<' or '>' && served.SignatureTriggers.Contains(text))
+                    {
+                        parameters.AfterCppAngle(last);
+                    }
+                    else
+                    {
+                        parameters.AfterTyped(last);
+                    }
                 }
             }
             return true;
@@ -106,7 +114,28 @@ internal sealed partial class CSharpAssist(AssistContext context, PopupPlacement
             }
             if (native.Lsp is { } cpp && cpp.Supports("hoverProvider"))
             {
-                await QuickInfo.ServerHoverAsync(cpp, card, offset, cancel);
+                try
+                {
+                    TextSnapshot source = document.Text.Snapshot;
+                    Hover? hover = await cpp.HoverAsync(offset, cancel);
+                    cancel.ThrowIfCancellationRequested();
+                    if (hover is null || !Current())
+                    {
+                        return true;
+                    }
+                    card.AddCppHover(hover);
+                    if (cpp.LanguageId == LanguageIds.Cpp && card is InfoCard shown
+                        && await CppTemplateHover.ResolveAsync(context, document, cpp, hover, offset, cancel) is { } template && Current())
+                    {
+                        shown.AddTemplate(template, () => context.Navigate((template.Path, template.Position)));
+                    }
+
+                    bool Current() => document.Text.Snapshot == source && native.Lsp == cpp && context.ServerOf(document) == native;
+                }
+                catch (LanguageServerFailed)
+                {
+                    // If template resolution fails, the regular hover and any diagnostics are still useful.
+                }
             }
             return true;
         }

@@ -125,6 +125,7 @@ public sealed class ProblemsModel
     private ProblemsTab? rowsOf;
 
     public ProblemsModel() => Refresh();
+    internal bool ManagedDevelopment { get; set; } = true;
 
     /// <summary>A problem's fixes asked for (Alt+Enter on it): the editor goes there and offers them.</summary>
     public event EventHandler<Problem>? FixRequested;
@@ -314,6 +315,7 @@ public sealed class ProblemsModel
     {
         ProblemsTab.Solution => solution is not null,
         ProblemsTab.HotReload => hotReload is not null,
+        ProblemsTab.Toolset or ProblemsTab.Bindings => ManagedDevelopment,
         ProblemsTab.Containers => containers.Count + containerFiles.Count > 0 || Shown == ProblemsTab.Containers,
         ProblemsTab.Godot => godot is not null,
         ProblemsTab.Breakpoints => breakpoints.Count > 0 || Shown == ProblemsTab.Breakpoints,
@@ -359,7 +361,13 @@ public sealed class ProblemsModel
         get;
         set
         {
-            field = (value == ProblemsTab.Solution && solution is null) || (value == ProblemsTab.HotReload && hotReload is null) ? ProblemsTab.File : value;
+            field = value switch
+            {
+                ProblemsTab.Solution when solution is null => ProblemsTab.File,
+                ProblemsTab.HotReload when hotReload is null => ProblemsTab.File,
+                ProblemsTab.Toolset or ProblemsTab.Bindings when !ManagedDevelopment => ProblemsTab.File,
+                _ => value,
+            };
             Refresh();
         }
     }

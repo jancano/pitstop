@@ -114,7 +114,7 @@ public sealed class ProjectSession : IAsyncDisposable
         this.setup = setup;
         Folder = folder;
         reached = folder is null ? null : FoundPaths.Reach(folder);
-        Configurations = new RunConfigurations(folder, () => Workspace);
+        Configurations = new RunConfigurations(folder, () => Workspace) { ManagedDevelopment = setup.ManagedDevelopment };
         // Made again as the projects are read, evaluated, unloaded or a single-file AppHost comes: what the folder holds too.
         Configurations.Changed += (_, _) => FollowHolds(projects: true);
         Aspire = new AspireController(this, setup.StateFolder);
@@ -267,7 +267,7 @@ public sealed class ProjectSession : IAsyncDisposable
         ProjectSession session = new(setup, folder)
         {
             NamedSolution = named,
-            Xmake = new(folder, setup.EvaluateXmake ?? ((root, output, cancel) => new XmakeService(setup.Settings().NativeTools.Xmake)
+            Xmake = new(folder, setup.EvaluateXmake ?? ((root, output, cancel) => new XmakeService(setup.Settings().EffectiveNativeTools.XmakeExecutable)
                 .EvaluateAsync(root, output, cancel))),
             LocalHistory = History.LocalHistory.Open(folder, setup.StateFolder, setup.HistoryKeeping),
             ahead = ahead,
@@ -275,20 +275,20 @@ public sealed class ProjectSession : IAsyncDisposable
         };
         session.Cpp = new(folder, setup.StateFolder, session.Xmake!, setup.StartClangd ?? ((root, database, logs, cancel) =>
         {
-            Settings.NativeToolPaths paths = setup.Settings().NativeTools;
-            return Pitstop.Cpp.Clangd.StartAsync(root, database, logs, paths.Clangd, paths.LlvmBin, cancel);
+            Settings.NativeToolPaths paths = setup.Settings().EffectiveNativeTools;
+            return Pitstop.Cpp.Clangd.StartAsync(root, database, logs, paths.Clangd, paths.LlvmDirectory, cancel);
         }));
         session.Modules = new(session.Xmake!)
         {
             CreateScanner = () =>
             {
-                Settings.NativeToolPaths paths = setup.Settings().NativeTools;
-                return new Pitstop.Modules.ModuleScanner(paths.ScanDeps, paths.LlvmBin);
+                Settings.NativeToolPaths paths = setup.Settings().EffectiveNativeTools;
+                return new Pitstop.Modules.ModuleScanner(paths.ScanDeps, paths.LlvmDirectory);
             },
         };
         session.Performance = new(session.Xmake!, session.Cpp, session.Modules, setup.Editors, setup.StateFolder, setup.Settings().CppPerformance)
         {
-            ConfiguredLlvmBin = () => setup.Settings().NativeTools.LlvmBin,
+            ConfiguredLlvmBin = () => setup.Settings().EffectiveNativeTools.LlvmDirectory,
         };
         session.Configurations.Xmake = session.Xmake;
         if (session.Xmake is { } native)

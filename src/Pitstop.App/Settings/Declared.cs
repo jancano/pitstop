@@ -195,7 +195,7 @@ public static class Declared
 
     public static readonly ToggleSetting ShowNavigationBar = new(s => s.ShowNavigationBar, (s, v) => s with { ShowNavigationBar = v },
         new(D.EditorPage, "Show navigation bar", "breadcrumbs path namespace type member outline structure jump appearance",
-            "Over each editor, where its caret is: a C# file's namespace, type and member, each listing what stands beside it."));
+            "Show the file path and available symbol breadcrumbs above the editor."));
 
     public static readonly ToggleSetting RainbowBraces = new(s => s.RainbowBraces, (s, v) => s with { RainbowBraces = v },
         new(D.EditorPage, "Rainbow braces", "brackets parentheses colour color nesting"));
@@ -612,8 +612,8 @@ public static class Declared
 
     public static readonly ToggleSetting McpServer = new(s => s.McpServer, (s, v) => s with { McpServer = v },
         new(D.McpPage, "Enable MCP Server", D.McpWords,
-            "Agents started with pitstop --mcp-attach can use this window without asking to: read and change files, build, run and "
-            + "debug, use Git, NuGet and the terminal. Off, the window asks before letting each agent in. Either way, the window asks "
+            "Allow agents started with pitstop --mcp-attach to connect to this window without asking. When disabled, the window asks "
+            + "before letting each agent in. Either way, the window asks "
             + "before each call of a tool that changes anything beyond saving, stopping and stepping, unless you allowed that tool, or every "
             + "tool at the agent's request, for the agent's session."));
 
@@ -624,14 +624,12 @@ public static class Declared
 
     public static readonly ToggleSetting TraceProtocols = new(s => s.TraceProtocols, (s, v) => s with { TraceProtocols = v },
         new(D.DiagnosticsPage, "Trace protocol messages",
-            "trace log lsp dap json-rpc language server debugger adapter vstest tests messages verbose mcp agent calls",
-            "Every message to and from the C# language server, the debugger and the test runner is written to lsp.log, dap.log "
-            + "and vstest.log in the logs folder (Help, Show Log), and each agent's MCP call, with what it waited on and for how "
-            + "long, to mcp.log."));
+            "trace log lsp dap json-rpc language server debugger adapter messages verbose mcp agent calls",
+            "Write detailed messages from supported language servers, debug adapters and MCP calls to the logs folder (Help, Show Log)."));
 
     public static readonly ToggleSetting LogEveryProgram = new(s => s.LogEveryProgram, (s, v) => s with { LogEveryProgram = v },
-        new(D.DiagnosticsPage, "Log every program started", "debug log processes programs commands git dotnet exit code time",
-            "Each program the IDE runs (git, dotnet, the servers) is written to pitstop.log with its exit code and time. "
+        new(D.DiagnosticsPage, "Log every program started", "debug log processes programs commands git exit code time",
+            "Each program the IDE runs is written to pitstop.log with its exit code and time. "
             + "Otherwise only those that fail or take a second or more are."));
 
     public static readonly ChoiceSetting<Pitstop.Editor.KeymapPreset> Keymap = new(s => s.Keymap, (s, v) => s with { Keymap = v });

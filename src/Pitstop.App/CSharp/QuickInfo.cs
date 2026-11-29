@@ -29,6 +29,8 @@ internal sealed class QuickInfo
     /// <summary>Where a card of a value was placed: the line's top it hangs from, in the layer, and whether it stands over
     /// the line, so a card that grows as its rows open stays beside the line and inside the editor.</summary>
     private (Point Line, bool Above)? valuesPlace;
+    private (Point Line, int Offset, bool ByKey)? documentationPlace;
+    private Workspace.OpenDocument? pinnable;
 
     /// <summary>The diff's side the card was last asked for, while it is one (<see cref="ShowIn"/>); null for the active editor.</summary>
     private DiffSide? side;
@@ -59,7 +61,14 @@ internal sealed class QuickInfo
                 Leave();
             }
         };
-        hoverCard.SizeChanged += (_, _) => KeepValuesPlaced();
+        hoverCard.SizeChanged += (_, _) =>
+        {
+            KeepValuesPlaced();
+            if (hoverCard.IsVisible && documentationPlace is { } place)
+            {
+                popups.Place(hoverCard, place.Line, above: false);
+            }
+        };
     }
 
     private CodeEditor Editor => context.Editor;
@@ -99,6 +108,11 @@ internal sealed class QuickInfo
         if (hoverCard.IsVisible && hoverCard.Values is { } values)
         {
             values.FocusRow();
+            return;
+        }
+        if (hoverCard.IsVisible && documentationPlace is { ByKey: true } place && place.Offset == context.Caret)
+        {
+            PinDocumentation();
             return;
         }
         IdeErrors.Observe(Show(context.Caret, Editor.PointOf(context.Caret), byKey: true));
@@ -176,6 +190,7 @@ internal sealed class QuickInfo
         CancellationTokenSource cancel = new();
         hovering = cancel;
         ForgetValues();
+        hoverCard.IsVisible = false;
         hoverCard.Clear();
         side = over;
         foreach (Marker marker in (over?.Editor ?? Editor).MarkersAt(offset))
@@ -206,6 +221,7 @@ internal sealed class QuickInfo
             {
                 if ((over?.File ?? context.Editors.Active) is { } shown)
                 {
+                    int before = hoverCard.PartCount;
                     await context.Languages.HoverAsync(hoverCard, shown, offset, cancel.Token);
                     cancel.Token.ThrowIfCancellationRequested();
                     MarkerList findings = shown.Decorations.PerformanceMarkers;
@@ -213,6 +229,11 @@ internal sealed class QuickInfo
                         .TakeWhile(item => item.Range.Start <= offset).Where(item => item.Range.End > offset).Take(3))
                     {
                         hoverCard.AddPerformance(finding.Message);
+                    }
+                    if (over is null && context.Editors.Active == shown && hoverCard.PartCount > before)
+                    {
+                        pinnable = shown;
+                        hoverCard.OfferPin(PinDocumentation);
                     }
                 }
             }
@@ -226,11 +247,28 @@ internal sealed class QuickInfo
             hoverCard.IsVisible = false;
             return;
         }
+        if (pinnable is not null)
+        {
+            TextSnapshot source = Editor.Document.Snapshot;
+            int top = source.GetLineStart(source.GetLineFromOffset(Math.Min(offset, source.Length)));
+            documentationPlace = (new Point(point.X, Editor.PointOf(top).Y), offset, byKey);
+        }
         Place(offset, point, values, debuggerValue, over);
         if (byKey)
         {
             Said();
         }
+    }
+
+    private void PinDocumentation()
+    {
+        if (pinnable is not { } shown || context.Editors.Active != shown || !hoverCard.IsVisible)
+        {
+            return;
+        }
+        Hide();
+        context.Editors.PinDocumentation(hoverCard, shown.Path, context.Browse);
+        Editor.Focus();
     }
 
     /// <summary>The card shown, its words told to a screen reader.</summary>
@@ -388,6 +426,8 @@ internal sealed class QuickInfo
         hoverGone.Dispose();
         hoverGone = default;
         valuesPlace = null;
+        documentationPlace = null;
+        pinnable = null;
     }
 
     /// <summary>The card for an inlay hint the pointer rests on: what the server says of it (a type's description, a

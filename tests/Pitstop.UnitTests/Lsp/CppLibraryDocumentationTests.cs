@@ -5,6 +5,19 @@ namespace Pitstop.UnitTests.Lsp;
 
 public sealed class CppLibraryDocumentationTests
 {
+    [Theory]
+    [InlineData("push_back", "end of the container")]
+    [InlineData("reserve", "capacity")]
+    public void A_confirmed_standard_receiver_recovers_member_documentation_without_a_hover_header(string member, string summary)
+    {
+        (string header, string prose, string link) = Assert.IsType<(string, string, string)>(CppReferenceDocumentation.FindMember("std::vector<int>", member));
+        Assert.Equal("<vector>", header);
+        Assert.Contains(summary, prose, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains($"cpp/container/vector/{member}", link, StringComparison.Ordinal);
+        Assert.Null(CppReferenceDocumentation.FindMember("project::vector<int>", member));
+        Assert.Null(CppReferenceDocumentation.FindMember("vector<int>", member));
+    }
+
     private const string Printf = """
         ### function `printf`
 

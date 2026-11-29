@@ -29,13 +29,33 @@ internal static partial class CppReferenceDocumentation
 
     internal static (string Summary, string Reference)? Find(string header, string kind, string name, string signature)
     {
-        if (!header.StartsWith('<') || !header.EndsWith('>') || Symbol(kind, name, signature) is not { } symbol
-            || !(Volatile.Read(ref refreshed)?.Current ?? CppReferenceIndex.Bundled).Articles.TryGetValue((header, symbol),
-                out (string Path, string Summary) article))
+        if (!header.StartsWith('<') || !header.EndsWith('>') || Symbol(kind, name, signature) is not { } symbol)
         {
             return null;
         }
+        return Find(Volatile.Read(ref refreshed)?.Current ?? CppReferenceIndex.Bundled, header, symbol);
+    }
 
+    /// <summary>Lookup from an already verified, fully qualified standard-library receiver type.</summary>
+    internal static (string Header, string Summary, string Reference)? FindMember(string type, string member)
+    {
+        if (Normalize(type) is not { } owner || !owner.StartsWith("std::", StringComparison.Ordinal) || Normalize(member) != member
+            || member.Contains(':'))
+        {
+            return null;
+        }
+        CppReferenceIndex.Snapshot index = Volatile.Read(ref refreshed)?.Current ?? CppReferenceIndex.Bundled;
+        string symbol = $"{owner}::{member}";
+        return index.UniqueHeader(symbol) is { } header && Find(index, header, symbol) is { } found
+            ? (header, found.Summary, found.Reference) : null;
+    }
+
+    private static (string Summary, string Reference)? Find(CppReferenceIndex.Snapshot index, string header, string symbol)
+    {
+        if (!index.Articles.TryGetValue((header, symbol), out (string Path, string Summary) article))
+        {
+            return null;
+        }
         string summary = MarkdownPunctuation().Replace(article.Summary, match => $"&#{(int)match.Value[0]};");
         return (summary, $"[cppreference · `{symbol}`](https://en.cppreference.com/{article.Path})");
     }

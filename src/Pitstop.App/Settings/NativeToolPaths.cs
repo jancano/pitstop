@@ -1,14 +1,14 @@
-using System.Text.Json;
 using Pitstop.Core;
-using Pitstop.Cpp;
 using Pitstop.Modules;
 using Pitstop.NativeDebug;
 using Pitstop.Xmake;
 
 namespace Pitstop.App.Settings;
 
-public sealed record NativeToolPaths
+public sealed partial record NativeToolPaths
 {
+    internal ManagedNativeToolchain? Download { get; init; }
+    public string? Compiler { get; init; }
     public string? Xmake { get; init; }
     public string? Xrepo { get; init; }
     public string? LlvmBin { get; init; }
@@ -19,7 +19,195 @@ public sealed record NativeToolPaths
     public string? Tidy { get; init; }
     public string? LldbDap { get; init; }
 
+    internal string? XmakeExecutable => Xmake ?? Environment.GetEnvironmentVariable(XmakeService.ExecutableVariable)
+        ?? ManagedNativeToolchain.Current?.XmakeExecutable;
+
+    internal string? LlvmDirectory => LlvmBin ?? Environment.GetEnvironmentVariable(Pitstop.Cpp.Clangd.LlvmBinVariable)
+        ?? ManagedNativeToolchain.Current?.LlvmBin;
+
+    internal NativeToolPaths WithDownloadDefaults(ManagedNativeToolchain download) => this with
+    {
+        Download = download,
+        Compiler = Compiler ?? download.CompilerExecutable,
+        Xmake = Xmake ?? download.XmakeExecutable,
+        LlvmBin = LlvmBin ?? (download.Definition.IsLlvm ? download.LlvmBin : null),
+    };
+
     internal static string Tool(string name) => OperatingSystem.IsWindows() ? name + ".exe" : name;
+
+    internal static NativeToolPaths FromCompiler(string compiler)
+    {
+        string? directory = Path.GetDirectoryName(compiler);
+        return new() { Compiler = compiler, LlvmBin = Sibling("clangd") is not null ? directory : null, Clang = Sibling("clang") };
+
+        string? Sibling(string name) => directory is not null && Path.Combine(directory, Tool(name)) is { } path && File.Exists(path) ? path : null;
+    }
+
+    internal NativeToolPaths PreferProfileTools()
+    {
+        if (LlvmBin is not { } bin || !Path.IsPathFullyQualified(bin))
+        {
+            return this;
+        }
+        return this with
+        {
+            Clangd = Clangd ?? Sibling("clangd"),
+            ScanDeps = ScanDeps ?? Sibling("clang-scan-deps"),
+            LldbDap = LldbDap ?? Sibling("lldb-dap"),
+        };
+
+        string? Sibling(string name)
+        {
+            string path = Path.Combine(bin, Tool(name));
+            return File.Exists(path) ? path : null;
+        }
+    }
+
+    internal static IEnumerable<string> InstalledCompilers(string? llvm)
+    {
+        List<string> directories = [.. Programs.PathFolders().Where(Path.IsPathFullyQualified)];
+        if (llvm is not null && Path.IsPathFullyQualified(llvm))
+        {
+            directories.Insert(0, llvm);
+        }
+        if (OperatingSystem.IsWindows())
+        {
+            directories.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "LLVM", "bin"));
+            string drive = Path.GetPathRoot(Environment.SystemDirectory)!;
+            foreach (string variant in new[] { "ucrt64", "mingw64", "clang64" })
+            {
+                directories.Add(Path.Combine(drive, "msys64", variant, "bin"));
+            }
+            string host = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture
+                == System.Runtime.InteropServices.Architecture.Arm64 ? "arm64" : "x64";
+            string[] programs = [Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)];
+            foreach (string root in programs.Where(Path.IsPathFullyQualified).Distinct(PathNames.Comparer))
+            {
+                foreach (string release in Subdirectories(Path.Combine(root, "Microsoft Visual Studio")))
+                {
+                    foreach (string edition in Subdirectories(release))
+                    {
+                        string msvc = Path.Combine(edition, "VC", "Tools", "MSVC");
+                        directories.AddRange(Subdirectories(msvc).Select(version => Path.Combine(version, "bin", host == "arm64" ? "Hostarm64" : "Hostx64", host)));
+                    }
+                }
+            }
+        }
+        string[] names = OperatingSystem.IsWindows() ? ["clang++", "g++", "cl"] : ["clang++", "g++"];
+        return directories.Distinct(PathNames.Comparer)
+            .SelectMany(directory => names.Select(name => Path.Combine(directory, Tool(name))))
+            .Where(File.Exists).Take(32);
+
+        static string[] Subdirectories(string folder)
+        {
+            try
+            {
+                return Directory.Exists(folder) ? Directory.EnumerateDirectories(folder).Take(32).ToArray() : [];
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                return [];
+            }
+        }
+    }
+
+    internal static string CompilerName(string path)
+    {
+        string name = Path.GetFileNameWithoutExtension(path);
+        return name switch
+        {
+            "clang" or "clang++" => "Clang",
+            "gcc" or "g++" => "GCC",
+            "cl" => "MSVC",
+            _ => Path.GetFileName(path),
+        };
+    }
+
+    internal static async Task<string?> CompilerVersionAsync(string path, Func<string, bool> allowed, CancellationToken cancel)
+    {
+        try
+        {
+            if (!allowed(PathNames.Canonical(path)))
+            {
+                return null;
+            }
+            string kind = CompilerName(path);
+            if (kind == "MSVC" && OperatingSystem.IsWindows()
+                && System.Diagnostics.FileVersionInfo.GetVersionInfo(path).FileVersion is { Length: > 0 } metadata)
+            {
+                return $"MSVC {metadata}";
+            }
+            if (kind is not ("Clang" or "GCC"))
+            {
+                return null;
+            }
+            ChildResult result = await Read(["--version"]).ConfigureAwait(false);
+            if (!result.Succeeded)
+            {
+                return null;
+            }
+            System.Text.RegularExpressions.Match match = System.Text.RegularExpressions.Regex.Match(result.Output,
+                @"\bclang version (\d+\.\d+(?:\.\d+){0,2})\b", System.Text.RegularExpressions.RegexOptions.NonBacktracking);
+            if (match.Success)
+            {
+                return $"Clang {match.Groups[1].Value}";
+            }
+            if (kind == "GCC")
+            {
+                result = await Read(["-dumpfullversion"]).ConfigureAwait(false);
+                return result.Succeeded && Version.TryParse(result.Output.Trim(), out Version? version) ? $"GCC {version}" : null;
+            }
+            return null;
+
+            Task<ChildResult> Read(string[] args) => ChildProcesses.RunAsync(ChildProcesses.Command(path, args, Path.GetTempPath()),
+                limit: TimeSpan.FromSeconds(3), cancel: cancel, mostOutput: 4096);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or TimeoutException or System.ComponentModel.Win32Exception)
+        {
+            return null;
+        }
+    }
+
+    internal IReadOnlyDictionary<string, string>? TerminalVariables(Func<string, string?> inherited)
+    {
+        ManagedNativeToolchain? managed = Download ?? ManagedNativeToolchain.Current;
+        Dictionary<string, string> overrides = new(StringComparer.OrdinalIgnoreCase);
+        Add(XmakeService.ExecutableVariable, Xmake);
+        Add(Pitstop.Cpp.Clangd.LlvmBinVariable, LlvmBin);
+        Add(Pitstop.Cpp.Clangd.ExecutableVariable, Clangd);
+        Add(ModuleScanner.ExecutableVariable, ScanDeps);
+        Add(LldbDiscovery.AdapterVariable, LldbDap);
+        if (LlvmBin is { } bin && Path.IsPathFullyQualified(bin) && Directory.Exists(bin))
+        {
+            Add(ManagedNativeToolchain.LlvmRootVariable, Directory.GetParent(bin)?.FullName);
+        }
+        string?[] paths = [Parent(Compiler), LlvmBin, Parent(Xmake), Parent(Xrepo)];
+        IReadOnlyDictionary<string, string>? defaults = managed?.TerminalVariables(name => overrides.GetValueOrDefault(name) ?? inherited(name));
+        if (defaults is null && overrides.Count == 0 && paths.All(path => path is null))
+        {
+            return null;
+        }
+        Dictionary<string, string> variables = new(defaults ?? overrides, StringComparer.OrdinalIgnoreCase);
+        foreach ((string name, string value) in overrides)
+        {
+            variables[name] = value;
+        }
+        string[] existing = (variables.GetValueOrDefault("PATH") ?? inherited("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries);
+        variables["PATH"] = string.Join(Path.PathSeparator, paths.OfType<string>()
+            .Where(path => Path.IsPathFullyQualified(path) && Directory.Exists(path) && (managed is null || !PathNames.Same(path, managed.XmakeBin)))
+            .Concat(existing).Distinct(PathNames.Comparer));
+        return variables;
+
+        static string? Parent(string? path) => path is not null && Path.IsPathFullyQualified(path) && File.Exists(path) ? Path.GetDirectoryName(path) : null;
+        void Add(string name, string? value)
+        {
+            if (!string.IsNullOrWhiteSpace(value) && Path.IsPathFullyQualified(value))
+            {
+                overrides[name] = value;
+            }
+        }
+    }
 
     internal static string? Find(string name, string? explicitPath, params string?[] directories)
     {
@@ -31,133 +219,5 @@ public sealed record NativeToolPaths
         string file = Tool(name);
         return directories.OfType<string>().Where(Path.IsPathFullyQualified).Select(directory => Path.Combine(directory, file))
             .FirstOrDefault(File.Exists) ?? Programs.OnPath(file);
-    }
-
-    internal async Task<string> InspectAsync(Func<string, bool> allowed, CancellationToken cancel)
-    {
-        List<string> report = [];
-        string scratch = Directory.CreateTempSubdirectory("pitstop-native-tools-").FullName;
-        try
-        {
-            string? llvm = LlvmBin ?? Environment.GetEnvironmentVariable(Pitstop.Cpp.Clangd.LlvmBinVariable);
-            string? xmake = null;
-            string? bin = llvm;
-            if (llvm is not null && (!Path.IsPathFullyQualified(llvm) || !Directory.Exists(llvm)))
-            {
-                report.Add("LLVM: enter the full path of the LLVM bin directory.");
-            }
-            await Examine("Xmake", async () =>
-            {
-                string program = Choose("xmake", Xmake ?? Environment.GetEnvironmentVariable(XmakeService.ExecutableVariable));
-                XmakeInstallation tool = await new XmakeService(program).DiscoverAsync(scratch, cancel).ConfigureAwait(false);
-                xmake = tool.Executable;
-                return $"{tool.BuildVersion} — {tool.Executable}";
-            }).ConfigureAwait(false);
-            await Examine("Xrepo", async () =>
-            {
-                string? directory = xmake is null ? null : Path.GetDirectoryName(xmake);
-                string? program = Find("xrepo", Xrepo, directory);
-                if (OperatingSystem.IsWindows() && (program is null || Path.GetExtension(program).Equals(".bat", StringComparison.OrdinalIgnoreCase)))
-                {
-                    string? batch = program ?? (directory is null ? null : Path.Combine(directory, "xrepo.bat"));
-                    if (batch is not null && File.Exists(batch) && allowed(PathNames.Canonical(batch)))
-                    {
-                        string launcher = Choose("xmake", Path.Combine(Path.GetDirectoryName(batch)!, "xmake.exe"));
-                        return (await VersionAsync(launcher, ["lua", "private.xrepo", "--version"]).ConfigureAwait(false)) + $" — {batch}";
-                    }
-                }
-                return await BannerAsync("xrepo", program).ConfigureAwait(false);
-            }).ConfigureAwait(false);
-            await Examine("clangd", async () =>
-            {
-                string? configured = Clangd ?? Environment.GetEnvironmentVariable(Pitstop.Cpp.Clangd.ExecutableVariable);
-                string? stock = OperatingSystem.IsWindows() ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "LLVM", "bin") : null;
-                string program = Choose("clangd", configured ?? (llvm is not null ? Path.Combine(llvm, Tool("clangd")) : null), stock);
-                ClangdInstallation tool = await Pitstop.Cpp.Clangd.DiscoverAsync(scratch, program, llvm, cancel).ConfigureAwait(false);
-                bin ??= Path.GetDirectoryName(program);
-                return $"{tool.Version} — {program} — {(tool.Modules ? "named-module flag available" : "named-module flag unavailable")}";
-            }).ConfigureAwait(false);
-            await Examine("Clang", () => BannerAsync("clang", Clang, bin)).ConfigureAwait(false);
-            await Examine("clang-scan-deps", async () =>
-            {
-                string program = Choose("clang-scan-deps", ScanDeps ?? Environment.GetEnvironmentVariable(ModuleScanner.ExecutableVariable), bin);
-                string banner = await VersionAsync(program, ["--version"]).ConfigureAwait(false);
-                string database = Path.Combine(scratch, "compile_commands.json");
-                AtomicFile.Write(database, "[]"u8);
-                ChildResult scan = await RunAsync(program, ["-format=p1689", "-j", "1", $"-compilation-database={database}"]).ConfigureAwait(false);
-                if (scan.Succeeded)
-                {
-                    using JsonDocument format = JsonDocument.Parse(scan.Output);
-                    if (JsonMembers.Value(format.RootElement, "rules") is { ValueKind: JsonValueKind.Array })
-                    {
-                        return $"{banner} — {program} — P1689 probe succeeded";
-                    }
-                }
-                return $"{banner} — {program} — P1689 probe failed";
-            }).ConfigureAwait(false);
-            await Examine("clang-format", () => BannerAsync("clang-format", Format, bin)).ConfigureAwait(false);
-            await Examine("clang-tidy", () => BannerAsync("clang-tidy", Tidy, bin)).ConfigureAwait(false);
-            await Examine("lldb-dap", async () =>
-            {
-                LldbInstallation installation = await LldbDiscovery.DiscoverAsync(LldbDap, bin, cancel, allowed).ConfigureAwait(false);
-                return $"adapter {installation.AdapterVersion} · LLDB {installation.LldbVersion} · {installation.AdapterArchitecture} · {installation.Adapter}\n"
-                    + "Verified profile: Windows x64 with LLVM-MinGW 23.1.6, libc++ and Xmake 3.1.2.";
-            }).ConfigureAwait(false);
-            if (bin is not null && Path.GetDirectoryName(bin) is { } install)
-            {
-                report.Add($"LLVM installation: {install}");
-                string standard = Path.Combine(install, "share", "libc++", "v1", "std.cppm");
-                if (File.Exists(standard))
-                {
-                    report.Add($"Standard library module source: {standard}");
-                }
-                string sdk = Path.Combine(install, "include", "windows.h");
-                if (File.Exists(sdk))
-                {
-                    report.Add($"MinGW-w64 Windows SDK headers: {Path.GetDirectoryName(sdk)}");
-                }
-            }
-            return string.Join("\n", report);
-        }
-        finally
-        {
-            Directory.Delete(scratch, recursive: true);
-        }
-
-        string Choose(string name, string? configured, params string?[] directories)
-        {
-            string program = Find(name, configured, directories) ?? throw new IOException($"Install {name} and add it to PATH or set its absolute path above.");
-            return allowed(PathNames.Canonical(program)) ? program : throw new IOException("Trust the workspace before probing tools it contains.");
-        }
-        async Task<string> BannerAsync(string name, string? configured, params string?[] directories)
-        {
-            string program = Choose(name, configured, directories);
-            return (await VersionAsync(program, ["--version"]).ConfigureAwait(false)) + $" — {program}";
-        }
-        async Task<string> VersionAsync(string program, string[] arguments)
-        {
-            ChildResult result = await RunAsync(program, arguments).ConfigureAwait(false);
-            if (!result.Succeeded)
-            {
-                throw new IOException($"Could not read the version from {program}. {result.Error.Trim()}");
-            }
-            return string.Join(" ", result.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Take(3));
-        }
-        Task<ChildResult> RunAsync(string program, string[] arguments) =>
-            ChildProcesses.RunAsync(ChildProcesses.Command(program, arguments, scratch), limit: TimeSpan.FromSeconds(10), cancel: cancel);
-
-        async Task Examine(string name, Func<Task<string>> read)
-        {
-            cancel.ThrowIfCancellationRequested();
-            try
-            {
-                report.Add($"{name}: {await read().ConfigureAwait(false)}");
-            }
-            catch (Exception error) when (error is IOException or XmakeException or ClangdException or NativeDebugException or TimeoutException
-                or UnauthorizedAccessException or System.ComponentModel.Win32Exception or ArgumentException or JsonException)
-            {
-                report.Add($"{name}: {error.Message}");
-            }
-        }
     }
 }

@@ -53,6 +53,8 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
     private readonly Func<string> folder;
     private int opened;
     private bool firstComing;
+    internal bool ManagedDevelopment { get; init; } = true;
+    internal Func<NativeToolPaths> NativeTools { get; init; } = () => new();
 
     /// <param name="folder">Where a new shell starts: the folder the window holds or is opening, else the home folder.</param>
     public TerminalPanel(Func<string> folder)
@@ -212,7 +214,7 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
     /// for every folder (<see cref="Dotnet.Apart"/>), the shell finds its dotnet first, through the installation's folder
     /// where it holds .NET's layout alone, else one lending it that dotnet alone (<see cref="Dotnet.PathFolder"/>), and has
     /// the installation as DOTNET_ROOT; elsewhere its environment is the IDE's.</summary>
-    private static async Task StartShellAsync(TerminalSession session, string at, (string App, string[] Arguments)? shell)
+    private async Task StartShellAsync(TerminalSession session, string at, (string App, string[] Arguments)? shell)
     {
         if (shell is { } given && string.IsNullOrWhiteSpace(given.App))
         {
@@ -221,9 +223,11 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
         (FirstOnPath? first, string zsh) = await BackgroundWork.Run(() =>
         {
             string zsh = FirstOnPath.ZshFolder(Path.Combine(State.StateStore.DefaultRoot, "cache", "terminal"));
-            return (Dotnet.Apart(at) is { } root ? new FirstOnPath(Dotnet.PathFolder(root, State.StateStore.DefaultRoot), RuntimeVariables.Root, root, zsh) : null, zsh);
+            return (ManagedDevelopment && Dotnet.Apart(at) is { } root
+                ? new FirstOnPath(Dotnet.PathFolder(root, State.StateStore.DefaultRoot), RuntimeVariables.Root, root, zsh) : null, zsh);
         });
-        await session.StartAsync(at, shell?.App, shell?.Arguments, first: first, marks: zsh);
+        await session.StartAsync(at, shell?.App, shell?.Arguments,
+            NativeTools().TerminalVariables(Environment.GetEnvironmentVariable), first: first, marks: zsh);
     }
 
     /// <summary>The name of the tab agents' commands run in.</summary>

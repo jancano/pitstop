@@ -85,7 +85,7 @@ public static class McpTools
     internal static IReadOnlySet<string> ManagedOnly { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
         BreakpointSet, DebugAttach, DebugContinue, DebugEvaluate, DebugInput, DebugPause, DebugSetNextStatement,
-        DebugStart, DebugState, DebugStep, GodotEditor, HotReload, NugetInstall, NugetSearch, Profile, Refactor, TestsList, TestsRun,
+        DebugStart, DebugState, DebugStep, FindSymbol, GodotEditor, HotReload, NugetInstall, NugetSearch, Profile, Refactor, TestsList, TestsRun,
     };
 
     /// <summary>The tools a window whose folder is not trusted refuses, each with why: those that run the open folder's code

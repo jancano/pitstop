@@ -326,6 +326,8 @@ public sealed partial class EditorArea : UserControl
     /// <summary>The layer over the active group's window of editors that completion and the code actions' popups sit on.</summary>
     public Canvas AssistLayer => ActiveFrame.Assist;
 
+    internal void PinDocumentation(CSharp.InfoCard card, string path, Action<Uri> browse) => ActiveFrame.PinDocumentation(card, path, browse);
+
     private IEnumerable<EditorGroup> AllGroups => frames.SelectMany(f => f.Groups);
 
     private EditorFrame ActiveFrame => FrameOf(activeGroup) ?? main;
@@ -1269,6 +1271,10 @@ public sealed partial class EditorArea : UserControl
             }
         }
         closedTabs.Clear();
+        foreach (EditorFrame frame in frames)
+        {
+            frame.CloseDocumentation();
+        }
         return true;
     }
 
@@ -1526,6 +1532,7 @@ public sealed partial class EditorArea : UserControl
         {
             if (frame.Window is { } window && frame.IsEmpty)
             {
+                frame.CloseDocumentation();
                 frames.Remove(frame);
                 // Closed by the person, it is closing already.
                 if (!frame.Closing)

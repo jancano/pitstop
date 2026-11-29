@@ -3,6 +3,9 @@ using Avalonia.Headless.XUnit;
 using Avalonia.VisualTree;
 using Pitstop.App;
 using Pitstop.App.Explorer;
+using Pitstop.App.Run;
+using Pitstop.App.State;
+using Pitstop.App.ToolWindows;
 using Pitstop.App.Workspace;
 using Pitstop.Core;
 using Pitstop.Xmake;
@@ -40,14 +43,40 @@ public sealed class XmakeWorkspaceLifecycleTests
             Assert.Equal("Close Project", window.Actions[AppActions.CloseSolution]?.Title);
             Assert.NotNull(window.Actions[AppActions.AttachToProcess]);
             Assert.DoesNotContain(window.Actions.All, action => action.Id is AppActions.RunTests or AppActions.ManageNuGet);
+            Assert.DoesNotContain(window.Actions.All, action => action.Id is AppActions.AttachProfiler or AppActions.MemorySnapshot);
+            Assert.Contains(window.Actions.All, action => action.Id == AppActions.ShowTerminal);
             Assert.DoesNotContain(window.Actions.All, action => action.Id is AppActions.ManageUserSecrets or AppActions.InstallWorkloads
                 or AppActions.InstallAndroidDependencies or AppActions.MakeMobileEdits or AppActions.KeepAssembliesWhole);
             Assert.False(window.Perform(AppActions.InstallWorkloads));
             Assert.False(window.DockHost.IsShown(ToolWindowIds.Debug));
+            window.BottomPanel.Problems.Shown = ProblemsTab.Bindings;
+            Assert.Equal(ProblemsTab.File, window.BottomPanel.Problems.Shown);
+            Assert.Equal("Build Workspace", window.Actions[AppActions.Build]?.Title);
+            StateDocument<RunConfigurationsState> kept = StateStore.Open(TestFolders.Create("native-run-state-")).Hold(folder).RunConfigurations;
+            kept.Set(new RunConfigurationsState
+            {
+                Configurations = [new RunConfiguration { Name = "Legacy .NET", Project = "App.csproj" }],
+                Selected = "Legacy .NET",
+            });
+            window.Session.Configurations.Keep(kept, []);
+            Assert.DoesNotContain(window.Configurations, item => item.Name == "Legacy .NET");
+            Assert.True(window.Configuration?.IsXmake);
+            window.SetConfigurations([], window.Configuration!.Name);
+            Assert.Equal("Legacy .NET", Assert.Single(kept.Value.Configurations).Name);
             Pitstop.App.Settings.SettingsDialog settings = window.ShowSettings();
             Assert.Contains(Pitstop.App.Settings.SettingsDialog.NativeToolchainsPage, settings.Pages);
             Assert.DoesNotContain(Pitstop.App.Settings.SettingsDialog.HotReloadPage, settings.Pages);
+            settings.Page = Pitstop.App.Settings.SettingsDialog.EditorPage;
+            Assert.Contains("Show parameter name hints", settings.Shown);
+            Assert.DoesNotContain("Add parentheses to a method chosen from completion", settings.Shown);
+            Assert.DoesNotContain("Format a statement on ';' and a block on '}'", settings.Shown);
+            Assert.DoesNotContain("Solution-wide analysis", settings.Shown);
             settings.Close();
+            RunConfigurationsDialog configurations = window.ShowRunConfigurations();
+            Ui.Click(configurations.AddButton);
+            Assert.Equal("Docker Compose", Assert.Single(configurations.AddMenu!.Items.OfType<MenuItem>()).Header);
+            configurations.AddMenu.Close();
+            configurations.Close();
             Assert.Null(window.Open(source));
             Assert.Equal(source, window.EditorArea.Active?.Path);
         }

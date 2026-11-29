@@ -8,7 +8,8 @@
 # artifacts/site-shots and Passenger's beside the copy, never the person's. SITE_SHOTS_FLAGS (--window-buttons by
 # default, so macOS's are in every main-window picture) is added to every capture's command line; SITE_SHOTS_REUSE=1
 # takes the pictures in the last run's copy without making it again; SITE_SHOTS_THEMES=dark (or light) takes one
-# theme's. A step's point is in the window's logical units: half the picture's pixels.
+# theme's. SITE_SHOTS_NATIVE_IDE can name a native build for the first-start tiles. A step's point is in the
+# window's logical units: half the picture's pixels.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/../.." && pwd -P)
@@ -452,21 +453,23 @@ themes() {
     encode "$work/png/themes/pitstop-$theme.png" "$images/themes-still-$theme.webp"
 }
 
-# The first start's tiles (src/Pitstop.App/Assets/FirstStart): the sample's window in Passenger's own theme and in each
+# The first start's tiles (src/Pitstop.App/Assets/FirstStart): a C++ module in Pitstop's own theme and in each
 # theme the app carries, at the tiles' size and lossless, with no window buttons, since a tile is no window of any one
 # system; and the version they are of, which the unit tests hold to the app's.
 first_start() {
     local theme=$1 look file state out="$repo/src/Pitstop.App/Assets/FirstStart" version
-    mkdir -p "$work/png/first-start" "$out"
+    local sample="$tmp/pitstop-site-shots/Modules" fixture="$repo/tests/CppWorkspaces/module-semantics"
+    mkdir -p "$work/png/first-start" "$out" "$sample"
+    cp "$fixture/evidence.cppm" "$fixture/surface.cppm" "$fixture/legacy.hpp" "$sample/"
     # Each theme's name in lower case, as --look takes it, and its pictures' name, a space a hyphen (FirstStartPictures).
     while IFS= read -r look; do
         file=${look// /-}
         state="$tmp/pitstop-site-shots/state/first-start-$file-$theme"
         rm -rf "$state"
         mkdir -p "$state"
-        # The class's doc comment, keywords, types, a lambda and numbers in the editor, the theme's own layout round it.
-        PITSTOP_SETTINGS="$state" "$passenger" "$folder/Greenhouse.slnx" --theme "$theme" --look "$look" \
-            --size 936x585 --scale 1.5 --file src/Greenhouse.Core/WateringPlan.cs --caret 4:21 \
+        python3 -I -c 'import json, sys; json.dump({"version": 1, "trusted": [sys.argv[1]]}, sys.stdout)' "$sample" > "$state/trust.json"
+        PITSTOP_SETTINGS="$state" "${SITE_SHOTS_NATIVE_IDE:-$passenger}" "$sample" --theme "$theme" --look "$look" \
+            --size 936x585 --scale 1.5 --file evidence.cppm --caret 4:15 \
             --screenshot "$work/png/first-start/$file-$theme.png"
         cwebp -quiet -lossless -z 9 "$work/png/first-start/$file-$theme.png" -o "$out/$file-$theme.webp"
         echo "site-shots: $out/$file-$theme.webp ($(($(wc -c < "$out/$file-$theme.webp") / 1024)) KB)"

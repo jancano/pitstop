@@ -804,6 +804,8 @@ public sealed class LspDocument : IDisposable
 
     public IReadOnlyList<string> CompletionTriggers => Server.CompletionTriggers;
 
+    public IReadOnlyList<string> SignatureTriggers => Server.SignatureTriggers;
+
     public bool SupportsSemanticRanges => session is RoslynSession
         || JsonMembers.Bool(JsonMembers.Object(Server.Capabilities, "semanticTokensProvider"), "range") == true;
 

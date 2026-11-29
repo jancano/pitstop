@@ -7,7 +7,6 @@ using Pitstop.App.Workspace;
 using Pitstop.Core;
 using Pitstop.Text;
 using Pitstop.Modules;
-using Pitstop.ProjectSystem;
 
 namespace Pitstop.App;
 
@@ -114,7 +113,7 @@ public partial class MainWindow
             return;
         }
         ProjectSession owner = session;
-        ModuleRenameDialog dialog = new(modules, semantics, subject, Editors, () => session == owner && !owner.IsEnded && owner.Trusted);
+        ModuleRenameDialog dialog = new(modules, semantics, subject, Editors, () => session == owner && !owner.IsEnded && owner.Trusted) { Diffs = Diffs };
         IdeErrors.Observe(dialog.ShowDialog(this));
     }
 
@@ -193,21 +192,18 @@ public partial class MainWindow
         {
             return;
         }
-        MenuItem[] choices = [.. service.AnalysisContextsFor(file.Path).OrderBy(context => context.Target, StringComparer.Ordinal)
+        CppAnalysisContextDialog.Entry[] choices = [.. service.AnalysisContextsFor(file.Path).OrderBy(context => context.Target, StringComparer.Ordinal)
             .Select(context =>
             {
-                NativeConfiguration configuration = context.Configuration;
-                string title = $"{context.Target} · {configuration.Mode} · {configuration.Architecture} · {context.Standard}";
-                MenuItem item = MenuChoice.Of(title, service.TargetFor(file.Path) == context.Target, () => service.SelectAnalysisTarget(file, context.Target));
                 string providers = string.Join(", ", session.Modules?.Snapshot?.Providers.Where(provider => provider.Unit.Context.Target == context.Target
                     && PathNames.Same(provider.Unit.Source, file.Path)).Select(provider => provider.Name).Distinct(StringComparer.Ordinal) ?? []);
-                ToolTip.SetTip(item, $"{configuration.Platform} · {configuration.Toolchain ?? "Default toolchain"}"
-                    + (providers.Length == 0 ? "" : $" · {providers}") + $"\n{string.Join(' ', context.Arguments)}");
-                return item;
+                return new CppAnalysisContextDialog.Entry(context, providers);
             })];
         if (choices.Length > 1)
         {
-            Open(new ContextMenu { ItemsSource = choices }, TargetFrameworkButton);
+            CppAnalysisContextDialog dialog = new(file.Name, choices, service.TargetFor(file.Path), context => session.Cpp == service
+                && service.AnalysisContextsFor(file.Path).Contains(context) && service.SelectAnalysisTarget(file, context.Target));
+            IdeErrors.Observe(dialog.ShowDialog(this));
         }
     }
 

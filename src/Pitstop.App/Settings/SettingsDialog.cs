@@ -135,12 +135,6 @@ public sealed partial class SettingsDialog : IdeWindow
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
         AddOptions(agents ?? Mcp.AgentSetup.Here(null, current.TerminalShell));
-        if (!actions.ManagedDevelopment)
-        {
-            options.RemoveAll(option => option.Page is HotReloadPage or GodotPage or GDScriptCodeStylePage or XamlCodeStylePage or PostfixPage or LiveTemplatesPage
-                || option.Label == Declared.CSharpFormatter.Row?.Label || option.Label == Declared.XamlWorkspace.Row?.Label
-                || option.Label == Declared.SolutionWideAnalysis.Row?.Label);
-        }
         search = SearchBox.Of("Search settings");
         search.Margin = new Thickness(PagesInset.Left, PagesInset.Top, PagesInset.Right, Gaps.Small);
         search.TextChanged += (_, _) => Filter();
@@ -306,7 +300,10 @@ public sealed partial class SettingsDialog : IdeWindow
         Add(Declared.SoundOnFoldedLine);
         Add(Declared.SoundOnChangedLine);
         Add(Declared.SoundOnBuildEnd);
-        Add(Declared.SoundOnTestsEnd);
+        if (actions.ManagedDevelopment)
+        {
+            Add(Declared.SoundOnTestsEnd);
+        }
         Add(Declared.SoundOnDebuggerStop);
         Add(Declared.SoundOnTerminalFailure);
         Add(Declared.SoundOnSaveRefused);
@@ -360,10 +357,13 @@ public sealed partial class SettingsDialog : IdeWindow
         Add(Declared.VimMode);
         Add(Declared.VimKeysToKeymap, Declared.VimKeysToKeymap.Box(Working, Change, stroke => KeymapDoes(actions, stroke)));
         Add(Declared.CloseTags);
-        Add(Declared.CompletionParentheses);
-        Add(Declared.FormatOnType);
-        Add(Declared.XamlWorkspace);
-        Add(Declared.SolutionWideAnalysis);
+        if (actions.ManagedDevelopment)
+        {
+            Add(Declared.CompletionParentheses);
+            Add(Declared.FormatOnType);
+            Add(Declared.XamlWorkspace);
+            Add(Declared.SolutionWideAnalysis);
+        }
         Add(Declared.ParameterHints);
         Add(Declared.TypeHints);
         TextBox masks = new() { Text = Working.SoftWrapFiles, PlaceholderText = "No files", IsEnabled = Working.SoftWrap };
@@ -381,7 +381,10 @@ public sealed partial class SettingsDialog : IdeWindow
         Add(Declared.ShowWhitespaces);
         Add(Declared.WheelZoom);
         Add(Declared.ReformatOnSave);
-        Add(Declared.CSharpFormatter);
+        if (actions.ManagedDevelopment)
+        {
+            Add(Declared.CSharpFormatter);
+        }
         Add(Declared.EnsureFinalLineBreak);
 
         Add(Declared.FoldFileHeader);
@@ -392,19 +395,22 @@ public sealed partial class SettingsDialog : IdeWindow
         Add(Declared.FoldComments);
         Add(Declared.FoldXmlTags);
 
-        AddXamlCodeStyle();
-        Add(Declared.GDScriptWrapLongLines);
-        Add(Declared.GDScriptLineLength);
-        Add(Declared.GDScriptBlankLines);
-        Add(Declared.GDScriptTrailingCommas);
-        Add(Declared.GDScriptFormatOnSave);
+        if (actions.ManagedDevelopment)
+        {
+            AddXamlCodeStyle();
+            Add(Declared.GDScriptWrapLongLines);
+            Add(Declared.GDScriptLineLength);
+            Add(Declared.GDScriptBlankLines);
+            Add(Declared.GDScriptTrailingCommas);
+            Add(Declared.GDScriptFormatOnSave);
 
-        Postfix = new PostfixTemplatesPane(Working, Change);
-        AddPage(PostfixPage, Postfix, "postfix templates completion expression dot autopopup "
-            + string.Join(' ', Languages.CSharp.PostfixTemplates.All.Select(t => $"{t.Name} {t.Description} {t.Example}")));
-        Templates = new LiveTemplatesPane(TemplateChange.Applied(Working.LiveTemplates), list => Change(s => s with { LiveTemplates = TemplateChange.Of(list) }));
-        AddPage(LiveTemplatesPage, Templates, "live templates c# shortcut abbreviation snippet expand tab surround with generation availability mnemonic variables macros "
-            + string.Join(' ', CSharp.LiveTemplates.BuiltIn.Select(t => $"{t.Abbreviation} {t.Description}")));
+            Postfix = new PostfixTemplatesPane(Working, Change);
+            AddPage(PostfixPage, Postfix, "postfix templates completion expression dot autopopup "
+                + string.Join(' ', Languages.CSharp.PostfixTemplates.All.Select(t => $"{t.Name} {t.Description} {t.Example}")));
+            Templates = new LiveTemplatesPane(TemplateChange.Applied(Working.LiveTemplates), list => Change(s => s with { LiveTemplates = TemplateChange.Of(list) }));
+            AddPage(LiveTemplatesPage, Templates, "live templates c# shortcut abbreviation snippet expand tab surround with generation availability mnemonic variables macros "
+                + string.Join(' ', CSharp.LiveTemplates.BuiltIn.Select(t => $"{t.Abbreviation} {t.Description}")));
+        }
 
         Add(Declared.OpenDiffsIn);
         Add(Declared.DiffHighlighting);
@@ -432,11 +438,14 @@ public sealed partial class SettingsDialog : IdeWindow
         Add(Declared.CppPerformanceDispatch);
         Add(Declared.CppPerformanceDetails);
 
-        Add(Declared.HotReloadWhileDebugging);
-        Add(Declared.HotReload);
-        Add(Declared.HotReloadOnSave);
-        Add(Declared.XamlHotReloadOnSave);
-        Add(Declared.RestartOnRudeEdit);
+        if (actions.ManagedDevelopment)
+        {
+            Add(Declared.HotReloadWhileDebugging);
+            Add(Declared.HotReload);
+            Add(Declared.HotReloadOnSave);
+            Add(Declared.XamlHotReloadOnSave);
+            Add(Declared.RestartOnRudeEdit);
+        }
         Add(Declared.WhenDebuggerStops);
         Add(Declared.AskBeforeRerun);
         Add(Declared.ConsoleBufferKb);
@@ -454,11 +463,14 @@ public sealed partial class SettingsDialog : IdeWindow
         Add(Declared.DownloadStylesheets);
         Add(Declared.DockerHubTags);
         Add(Declared.BuildKitChecks);
-        Add(Declared.GodotExecutable);
-        Add(Declared.GodotLiveValues);
-        Add(Declared.GodotTestsWindowed);
-        Add(Declared.GodotDebugPlays);
-        Add(Declared.GodotSelectionFollows);
+        if (actions.ManagedDevelopment)
+        {
+            Add(Declared.GodotExecutable);
+            Add(Declared.GodotLiveValues);
+            Add(Declared.GodotTestsWindowed);
+            Add(Declared.GodotDebugPlays);
+            Add(Declared.GodotSelectionFollows);
+        }
 
         Add(Declared.TerminalFontSize);
         Add(Declared.TerminalFontFamily);

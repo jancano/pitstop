@@ -168,8 +168,8 @@ public partial class MainWindow
         AppSettings before = settings;
         settings = next;
         session.Performance?.SetPreferences(next.CppPerformance);
-        NativeToolPaths tools = next.NativeTools;
-        NativeToolPaths previousTools = before.NativeTools;
+        NativeToolPaths tools = next.EffectiveNativeTools;
+        NativeToolPaths previousTools = before.EffectiveNativeTools;
         if ((tools.Xmake, tools.LlvmBin, tools.Clangd) != (previousTools.Xmake, previousTools.LlvmBin, previousTools.Clangd)
             && session.Xmake is { IsXmake: true } native)
         {

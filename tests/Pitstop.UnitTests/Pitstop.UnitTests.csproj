@@ -342,6 +342,7 @@
        project is the app's. -->
   <ItemGroup>
     <Compile Include="../../src/Pitstop.App/CSharp/HoverMarkdown.cs" Link="App/HoverMarkdown.cs" />
+    <Compile Include="../../src/Pitstop.App/CSharp/CppTemplateHover.cs" Link="App/CppTemplateHover.cs" />
     <Compile Include="../../src/Pitstop.App/CSharp/CppLibraryDocumentation.cs" Link="App/CppLibraryDocumentation.cs" />
     <Compile Include="../../src/Pitstop.App/CSharp/CppReferenceDocumentation.cs" Link="App/CppReferenceDocumentation.cs" />
     <Compile Include="../../src/Pitstop.App/CSharp/CppReferenceIndex.cs" Link="App/CppReferenceIndex.cs" />

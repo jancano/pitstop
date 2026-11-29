@@ -636,7 +636,7 @@ public sealed class CodeAssist
         }
         if (OverloadStep(action) is { } step)
         {
-            parameterInfo.Step(step);
+            StepOverload(step);
             return true;
         }
         if (action == EditorActions.Escape && (parameterInfo.IsVisible || quickInfo.IsVisible))
@@ -649,15 +649,27 @@ public sealed class CodeAssist
     }
 
     /// <summary>Whether Parameter Info shows a call of several overloads, which its keys step through.</summary>
-    public bool StepsOverloads => parameterInfo.Steps;
+    public bool StepsOverloads => completion.StepsOverloads || parameterInfo.Steps;
 
     /// <summary>The step a key of the editor's takes through Parameter Info's overloads while it shows several (the keys
     /// of Next and Previous Overload, <see cref="AppActions.KeysIn"/>); null for none.</summary>
     private int? OverloadStep(string action) =>
-        !parameterInfo.Steps ? null
+        !StepsOverloads ? null
         : action == AppActions.KeysIn(AppActions.NextOverload) ? 1
         : action == AppActions.KeysIn(AppActions.PreviousOverload) ? -1
         : null;
+
+    private void StepOverload(int step)
+    {
+        if (completion.StepsOverloads)
+        {
+            completion.StepOverload(step);
+        }
+        else
+        {
+            parameterInfo.Step(step);
+        }
+    }
 
     /// <summary>Closes the list of choices or rename box open in a window, as Escape there does wherever the keys are,
     /// saying whether one was.</summary>
@@ -673,13 +685,13 @@ public sealed class CodeAssist
         Code(AppActions.Complete, "Basic Completion", context => IdeErrors.Observe(completion.Start(null)), new("Code/Code Completion", 0, 0), xaml: true, msbuild: true,
             godot: true, shader: true, writes: true, config: true);
         Code(AppActions.CompleteStatement, "Complete Current Statement", _ => completion.CompleteStatement(), new("Code/Code Completion", 1, 0), server: false, syntax: true, writes: true);
-        registry.Add(new IdeAction(AppActions.NextOverload, "Next Overload", "Code", _ => parameterInfo.Step(1))
+        registry.Add(new IdeAction(AppActions.NextOverload, "Next Overload", "Code", _ => StepOverload(1))
         {
-            WhyNot = _ => parameterInfo.Steps ? null : Refusals.NoOverloadsShown,
+            WhyNot = _ => StepsOverloads ? null : Refusals.NoOverloadsShown,
         });
-        registry.Add(new IdeAction(AppActions.PreviousOverload, "Previous Overload", "Code", _ => parameterInfo.Step(-1))
+        registry.Add(new IdeAction(AppActions.PreviousOverload, "Previous Overload", "Code", _ => StepOverload(-1))
         {
-            WhyNot = _ => parameterInfo.Steps ? null : Refusals.NoOverloadsShown,
+            WhyNot = _ => StepsOverloads ? null : Refusals.NoOverloadsShown,
         });
         foreach (MemberKinds kind in MemberKindsOf.All)
         {

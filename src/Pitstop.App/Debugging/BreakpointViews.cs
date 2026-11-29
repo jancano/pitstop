@@ -293,7 +293,7 @@ public sealed class BreakpointsWindow : UserControl
     private readonly Button removeTool = ToolButtons.Of(IconKeys.Minimize, "Remove");
     private readonly StackPanel chosenPane;
     private readonly StackPanel addPane;
-    private readonly TextBox typed = SearchBox.Of("Search exception types", "An exception type: InvalidOperationException");
+    private readonly TextBox typed;
     private readonly ListBox found = new() { Classes = { StyleClasses.Tree }, Height = 210 };
     private IReadOnlyList<string> known = [];
 
@@ -304,10 +304,8 @@ public sealed class BreakpointsWindow : UserControl
         this.exceptionTypes = exceptionTypes;
         this.native = native;
         this.moduleOf = moduleOf;
-        if (native)
-        {
-            typed.PlaceholderText = "Function name, for example inspect";
-        }
+        typed = native ? SearchBox.Of("Function name", "Function name, for example inspect")
+            : SearchBox.Of("Search exception types", "An exception type: InvalidOperationException");
         Button add = ToolButtons.Of(IconKeys.Add, native ? "Add Function Breakpoint" : "Add CLR Exception Breakpoints");
         Button done = new() { Content = "Done", Classes = { StyleClasses.Primary } };
         add.Click += (_, _) => ShowAdd();

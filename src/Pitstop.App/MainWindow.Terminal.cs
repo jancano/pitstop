@@ -38,7 +38,11 @@ public partial class MainWindow
     /// <summary>The Terminal window's view, as it is first shown or asked for, with the settings in force then.</summary>
     private ToolWindows.TerminalPanel MakeTerminal()
     {
-        ToolWindows.TerminalPanel panel = terminal = new ToolWindows.TerminalPanel(() => FolderHeld ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+        ToolWindows.TerminalPanel panel = terminal = new ToolWindows.TerminalPanel(() => FolderHeld ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile))
+        {
+            ManagedDevelopment = ManagedDevelopment,
+            NativeTools = () => settings.EffectiveNativeTools,
+        };
         panel.ActionRequested += (_, action) => Request(action);
         panel.CommandFailed += (_, _) => Cue(SoundCue.TerminalCommandFailed);
         panel.Emptied += (_, _) =>
