@@ -522,6 +522,13 @@
       "pitstop.analyzers": {
         "type": "Project"
       },
+      "pitstop.cmake": {
+        "type": "Project",
+        "dependencies": {
+          "Pitstop.Core": "[0.1.0, )",
+          "Pitstop.ProjectSystem": "[0.1.0, )"
+        }
+      },
       "pitstop.core": {
         "type": "Project",
         "dependencies": {

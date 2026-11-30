@@ -36,14 +36,14 @@ public sealed partial class ModuleSemanticAnalyzer
             using CancellationTokenSource ending = CancellationTokenSource.CreateLinkedTokenSource(cancel);
             ending.CancelAfter(InspectionLimit);
             CancellationToken stop = ending.Token;
-            await using FileStream input = new(databases.Authoritative, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, true);
+            await using FileStream input = new(databases.EvaluatedBindings, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, true);
             if (input.Length > 32 * 1024 * 1024)
             {
                 return Result(InspectionStatus.Limited, "The evaluated compilation database exceeds the inspection limit.");
             }
             using JsonDocument database = await JsonDocument.ParseAsync(input, cancellationToken: stop).ConfigureAwait(false);
             CompilerRow? row = ChooseRow(workspace, new PerformanceRequest(request.File, request.Target, request.Output), database.RootElement, stop);
-            if (row is null || !PathNames.Within(row.Source, workspace.Root) || !PathNames.Within(row.Directory, workspace.Root)
+            if (row is null || !PathNames.Within(row.Source, workspace.Root) || !ReplayDirectory(workspace, row.Directory)
                 || !(SafeCompiler(row.Compiler, workspace.Root) || MatchesConfiguredLlvm(row.Compiler, workspace.Root, request.ConfiguredLlvmBin))
                 || !TryArguments(row, out string[] flags))
             {

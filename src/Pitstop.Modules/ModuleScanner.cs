@@ -49,7 +49,7 @@ public sealed class ModuleScanner
             {
                 return Failed($"No supported Clang C++ commands are available in {workspace.ProviderName}'s semantic compilation database.");
             }
-            using JsonDocument authoritative = JsonDocument.Parse(await File.ReadAllTextAsync(databases.Authoritative, stop).ConfigureAwait(false));
+            using JsonDocument authoritative = JsonDocument.Parse(await File.ReadAllTextAsync(databases.EvaluatedBindings, stop).ConfigureAwait(false));
             Dictionary<string, ImmutableDictionary<string, string>> bindings = BuildBindings(workspace.Root, authoritative.RootElement, stop);
             commands = [.. commands.Select(command => command with
             {
@@ -175,7 +175,8 @@ public sealed class ModuleScanner
             .ToLookup(row => row.source, row => row.Name, PathNames.Comparer);
         HashSet<string> targets = new(workspace.Targets.Select(target => target.Name), StringComparer.Ordinal);
         NativeConfiguration active = workspace.Configuration;
-        string configurationKey = string.Join('|', workspace.ProviderId, workspace.Root, active.Mode, active.Platform, active.Architecture, active.Toolchain);
+        string configurationKey = string.Join('|', workspace.ProviderId, workspace.Root, active.Mode, active.Platform, active.Architecture, active.Toolchain,
+            workspace.AnalysisBuildDirectory);
         foreach (JsonElement row in database.EnumerateArray())
         {
             stop.ThrowIfCancellationRequested();
@@ -210,7 +211,8 @@ public sealed class ModuleScanner
                 ModuleContext context = new(target, compiler, standard ?? "driver default", key)
                 {
                     TargetEvidence = target is null ? ModuleTargetEvidence.Unavailable : candidates.Length == 1
-                        ? ModuleTargetEvidence.SourceMembership : ModuleTargetEvidence.XmakeOutputPath,
+                        ? ModuleTargetEvidence.SourceMembership : workspace.ProviderId == "xmake"
+                            ? ModuleTargetEvidence.XmakeOutputPath : ModuleTargetEvidence.EvaluatedOutputPath,
                     ConfigurationKey = configurationKey,
                 };
                 if (target is not null && !scannedContexts.Add((source, context)))

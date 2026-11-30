@@ -35,6 +35,7 @@
     <ProjectReference Include="../../src/Pitstop.Workspace/Pitstop.Workspace.csproj" />
     <ProjectReference Include="../../src/Pitstop.Xaml/Pitstop.Xaml.csproj" />
     <ProjectReference Include="../../src/Pitstop.Xmake/Pitstop.Xmake.csproj" />
+    <ProjectReference Include="../../src/Pitstop.CMake/Pitstop.CMake.csproj" />
     <ProjectReference Include="../../src/Pitstop.Modules/Pitstop.Modules.csproj" />
     <ProjectReference Include="../../src/Pitstop.NativeDebug/Pitstop.NativeDebug.csproj" />
     <ProjectReference Include="../../src/Pitstop.Templates/Pitstop.Templates.csproj" />

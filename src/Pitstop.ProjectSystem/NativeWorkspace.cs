@@ -4,7 +4,10 @@ namespace Pitstop.ProjectSystem;
 
 public sealed record NativeConfiguration(string Mode, string Platform, string Architecture, string? Toolchain);
 
-public sealed record NativeCompilationDatabases(string Authoritative, string Semantic);
+public sealed record NativeCompilationDatabases(string Authoritative, string Semantic)
+{
+    public string EvaluatedBindings { get; init; } = Authoritative;
+}
 
 public enum NativeLanguage { Unknown, C, Cpp }
 
@@ -28,6 +31,8 @@ public interface INativeWorkspace
     IReadOnlyList<INativeTarget> Targets { get; }
     NativeCompilationDatabases? CompilationDatabases { get; }
     string? CompilationDatabaseProblem { get; }
+    string? BuildDirectory => null;
+    string? AnalysisBuildDirectory => null;
     IReadOnlyList<NativePackageInstallation> InstalledPackages => [];
     ImmutableArray<string> DependenciesOf(string target);
     string? MatchOutputTarget(string? output, IReadOnlyCollection<string> candidates);

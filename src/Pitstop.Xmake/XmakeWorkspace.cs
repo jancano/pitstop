@@ -53,6 +53,7 @@ public sealed record XmakeWorkspace(string Root, XmakeInstallation Installation,
 
     string INativeWorkspace.ProviderId => "xmake";
     string INativeWorkspace.ProviderName => "Xmake";
+    string INativeWorkspace.BuildDirectory => Configuration.BuildDirectory;
     NativeConfiguration INativeWorkspace.Configuration => new(Configuration.Mode, Configuration.Platform, Configuration.Architecture, Configuration.Toolchain);
     IReadOnlyList<INativeTarget> INativeWorkspace.Targets => (IReadOnlyList<XmakeTarget>)Targets;
     NativeCompilationDatabases? INativeWorkspace.CompilationDatabases => CompilationDatabases is { } databases

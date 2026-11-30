@@ -32,7 +32,7 @@ public sealed partial class ModuleSemanticAnalyzer
         try
         {
             CompilerRow? row;
-            await using (FileStream input = new(database.Authoritative, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, true))
+            await using (FileStream input = new(database.EvaluatedBindings, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, true))
             {
                 if (input.Length > 32 * 1024 * 1024)
                 {
@@ -41,7 +41,9 @@ public sealed partial class ModuleSemanticAnalyzer
                 using JsonDocument rows = await JsonDocument.ParseAsync(input, cancellationToken: cancel).ConfigureAwait(false);
                 row = ChooseRow(workspace, request, rows.RootElement, cancel);
             }
-            if (row is null || !(SafeCompiler(row.Compiler, workspace.Root) || MatchesConfiguredLlvm(row.Compiler, workspace.Root, request.ConfiguredLlvmBin))
+            if (row is null || !(ReplayDirectory(workspace, row.Directory)
+                    || workspace.AnalysisBuildDirectory is null && WorkspaceTrust.Trusts(row.Directory))
+                || !(SafeCompiler(row.Compiler, workspace.Root) || MatchesConfiguredLlvm(row.Compiler, workspace.Root, request.ConfiguredLlvmBin))
                 || !TryArguments(row, out string[] flags))
             {
                 return Result(PerformanceStatus.Unavailable, "The selected file needs an evaluated, replayable Clang C++ command.");
@@ -174,7 +176,6 @@ public sealed partial class ModuleSemanticAnalyzer
         string[] vfs = privateFiles is null ? [] : ["-ivfsoverlay", privateFiles.Overlay(row.Source, buffer!)];
         ClangPerformanceTree reader = new(row.Source, row.Directory, sdk,
             models.IsEmpty ? null : models.Select(model => model.Function).ToHashSet(StringComparer.Ordinal));
-        WorkspaceTrust.Check(row.Directory);
         ProcessStartInfo start = ClangAnalysisScratch.Command(row.Compiler,
             ["--no-default-config", "-stdlib=libc++", .. flags, .. vfs, "-fno-implicit-modules", "-fno-implicit-module-maps", "-w",
             "-ferror-limit=10", "-fno-caret-diagnostics", "-fsyntax-only", "-Xclang", "-ast-dump=json", "--", row.Source], row.Directory, "Clang performance analysis");

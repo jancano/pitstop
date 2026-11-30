@@ -29,6 +29,14 @@ public sealed partial class ModuleSemanticAnalyzer
     [GeneratedRegex(@"^(?:-[DUI].+|-O[0-3szg]|-g(?:[0-3]|codeview|line-tables-only)?|-W(?![alp],)[\w=+.-]+|-(?:std|stdlib|march|mtune|mcpu|mabi|fvisibility|fmacro-prefix-map|ffile-prefix-map|fdebug-prefix-map|mwindows-crt)=.+|--(?:target|sysroot)=.+|-fmodule-file=[^=]+=.+|-m(?:32|64|sse[234]?|avx2?)|-(?:f|fno-)(?:exceptions|rtti|ms-extensions|ms-compatibility|threadsafe-statics|char8_t|signed-char|unsigned-char|PIC|pic|declspec|delayed-template-parsing))$", RegexOptions.CultureInvariant)]
     private static partial Regex SupportedFlag();
 
+    private static bool ReplayDirectory(INativeWorkspace workspace, string directory)
+    {
+        string canonical = PathNames.Canonical(directory);
+        return PathNames.Within(canonical, workspace.Root)
+            || workspace.AnalysisBuildDirectory is { } build && PathNames.Within(directory, build)
+                && PathNames.Within(canonical, build);
+    }
+
     public async Task<ModuleSemantics> ScanAsync(ModuleWorkspace graph, CancellationToken cancel)
     {
         WorkspaceTrust.Check(graph.Workspace.Root);
@@ -48,7 +56,7 @@ public sealed partial class ModuleSemanticAnalyzer
                 }
                 cache = cachedAsts;
             }
-            using JsonDocument database = JsonDocument.Parse(await File.ReadAllTextAsync(databases.Authoritative, cancel).ConfigureAwait(false));
+            using JsonDocument database = JsonDocument.Parse(await File.ReadAllTextAsync(databases.EvaluatedBindings, cancel).ConfigureAwait(false));
             ILookup<string, CompilerRow> rows = ReadRows(graph.Workspace.Root, database.RootElement, cancel).ToLookup(row => row.Output, PathNames.Comparer);
             HashSet<int> providers = [.. graph.Providers.Select(provider => provider.Unit.Id)];
             TranslationUnit[] candidates = [.. graph.Units.Where(unit => providers.Contains(unit.Id) || graph.Imports(unit).Any()
