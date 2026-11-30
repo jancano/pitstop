@@ -291,9 +291,12 @@ public sealed class ModuleSemanticIntegrationTests : McpRig
                 Assert.True(window.Perform(action));
                 Window dialog = Assert.Single(window.OwnedWindows, item => item.Title == (partition ? "Rename Partition" : "Rename Module"));
                 TextBox nameField = Assert.Single(dialog.GetVisualDescendants().OfType<TextBox>(), field => field.Name == "ModuleRenameName");
-                Ui.WaitFor(() => nameField.IsFocused && nameField.SelectedText == nameField.Text, "the current name to be selected", AgentLimit);
+                Ui.WaitFor(() => nameField.IsFocused && nameField.SelectedText == nameField.Text,
+                    () => $"the current name to be selected in {dialog.Title} (focused={nameField.IsFocused}, selected={nameField.SelectedText})",
+                    TimeSpan.FromSeconds(12));
                 Assert.Empty(dialog.GetVisualDescendants().OfType<DiffView>());
-                nameField.Text = replacement;
+                dialog.KeyTextInput(replacement);
+                Assert.Equal(replacement, nameField.Text);
                 Ui.ClickButton(dialog, "Next");
                 Ui.WaitFor(() => dialog.GetVisualDescendants().OfType<Button>().Any(button => Equals(button.Content, "Apply Rename") && button.IsEnabled)
                     || dialog.GetVisualDescendants().OfType<TextBlock>().Any(block => block.Name == "ModuleRenameStatus"

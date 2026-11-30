@@ -21,7 +21,7 @@ internal sealed class ModuleRenameDialog : IdeWindow
     private readonly ModuleProvider subject;
     private readonly EditorArea editors;
     private readonly Func<bool> currentWindow;
-    private readonly TextBox name = new() { Name = "ModuleRenameName" };
+    private readonly TextBox name = new() { Name = "ModuleRenameName", ClearSelectionOnLostFocus = false };
     private readonly TextBlock status = new() { Name = "ModuleRenameStatus", TextWrapping = TextWrapping.Wrap };
     private readonly ListBox files = new() { Name = "ModuleRenameFiles", Classes = { StyleClasses.Tree } };
     private readonly ContentControl preview = new() { Name = "ModuleRenamePreview" };
