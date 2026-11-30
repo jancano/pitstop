@@ -93,6 +93,10 @@ public sealed partial class CMakeService(string? cmakeExecutable = null, string?
         {
             elapsed.Restart();
             CMakeWorkspace snapshot = CMakeFileApi.Read(root, profile, installation, operation, cancel);
+            if (profile.ConfigurePreset is not null && CMakePresetBindings.Read(root) is { } presets)
+            {
+                snapshot = snapshot with { Inputs = [.. snapshot.Inputs.Concat(presets.Inputs).Distinct(PathNames.Comparer)] };
+            }
             TimeSpan replyTime = elapsed.Elapsed;
             snapshot = await ReadCompilerTargetAsync(snapshot, state, cancel).ConfigureAwait(false);
             elapsed.Restart();

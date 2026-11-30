@@ -14,6 +14,7 @@ internal sealed class CMakeConfigureDialog : IdeWindow
         CMakeProfile profile = session.Profile;
         ComboBox presets = new() { Name = "CMakeConfigurePresets", HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 250 };
         ComboBox builds = new() { Name = "CMakeBuildPresets", HorizontalAlignment = HorizontalAlignment.Stretch };
+        CMakePresetBindings? bindings = null;
         CMakePreset useDirectory = new("", "Build the active directory");
         IReadOnlyList<CMakePreset> availableBuilds = profile.BuildPreset is { } known ? [new(known, null)] : [];
         CMakePreset manual = new("", "Manual configuration");
@@ -25,6 +26,7 @@ internal sealed class CMakeConfigureDialog : IdeWindow
         TextBox binary = Entry(profile.BuildDirectory, "Absolute build directory");
         binary.Name = "CMakeBuildDirectory";
         TextBox mode = Entry(profile.BuildType, "Debug");
+        mode.Name = "CMakeBuildType";
         TextBox cc = Entry(profile.CCompiler ?? tools.Clang, "CMake default");
         cc.Name = "CMakeCCompiler";
         TextBox cpp = Entry(profile.CppCompiler ?? tools.Compiler, "CMake default");
@@ -59,12 +61,13 @@ internal sealed class CMakeConfigureDialog : IdeWindow
         presets.SelectionChanged += (_, _) =>
         {
             if (presets.SelectedItem is CMakePreset { Name.Length: > 0 } preset
-                && CMakePresetBindings.DirectBuildDirectory(root, preset.Name) is { } declared)
+                && bindings?.BuildDirectory(preset.Name) is { } declared)
             {
                 binary.Text = declared;
             }
             Update();
         };
+        binary.TextChanged += (_, _) => Update();
         Update();
         DialogFooter.Question(this, "Configure CMake Project",
             [
@@ -87,6 +90,7 @@ internal sealed class CMakeConfigureDialog : IdeWindow
             {
                 string? current = (presets.SelectedItem as CMakePreset)?.Name;
                 (IReadOnlyList<CMakePreset> found, availableBuilds) = await session.PresetsAsync(stop);
+                bindings = await BackgroundWork.Run(() => CMakePresetBindings.Read(root), stop);
                 stop.ThrowIfCancellationRequested();
                 presets.ItemsSource = new[] { manual }.Concat(found).ToArray();
                 presets.SelectedItem = found.FirstOrDefault(preset => preset.Name == current) ?? manual;
@@ -110,9 +114,12 @@ internal sealed class CMakeConfigureDialog : IdeWindow
             bool manualMode = presets.SelectedItem is not CMakePreset preset || preset == manual;
             mode.IsEnabled = cc.IsEnabled = cpp.IsEnabled = toolchain.IsEnabled = manualMode;
             string? current = (builds.SelectedItem as CMakePreset)?.Name ?? profile.BuildPreset;
-            IReadOnlySet<string>? bound = !manualMode && presets.SelectedItem is CMakePreset configurePreset && binary.Text is { } path
-                && Path.IsPathFullyQualified(path) ? CMakePresetBindings.DirectBuildPresets(root, configurePreset.Name, path) : null;
-            CMakePreset[] options = [useDirectory, .. availableBuilds.Where(build => bound?.Contains(build.Name) == true).Take(100)];
+            IReadOnlySet<string>? bound = !manualMode && presets.SelectedItem is CMakePreset configurePreset && Present(binary.Text) is { } path
+                && Path.IsPathFullyQualified(path) ? bindings?.AvailableBuilds(configurePreset.Name, path) : null;
+            bool keepSaved = bindings is null && !manualMode && (presets.SelectedItem as CMakePreset)?.Name == profile.ConfigurePreset
+                && PathNames.Same(binary.Text ?? "", profile.BuildDirectory);
+            CMakePreset[] options = [useDirectory, .. availableBuilds.Where(build => bound?.Contains(build.Name) == true
+                || keepSaved && build.Name == profile.BuildPreset).Take(100)];
             builds.ItemsSource = options;
             builds.SelectedItem = options.FirstOrDefault(option => option.Name == current) ?? useDirectory;
             builds.IsEnabled = options.Length > 1;
