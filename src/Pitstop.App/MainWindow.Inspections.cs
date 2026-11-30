@@ -65,32 +65,71 @@ public partial class MainWindow
             yield break;
         }
         TextSnapshot text = file.Text.Snapshot;
-        foreach (InspectionFinding finding in current.Findings(snapshot).Where(item => item.Range.Start <= offset && offset <= item.Range.End).Take(5))
+        int version = file.Text.Version;
+        LineSpan line = text.GetLine(text.GetLineFromOffset(offset));
+        InspectionFinding[] nearby = [.. current.Findings(snapshot)
+            .Where(item => item.Range.Start <= line.End && (item.Range.End > line.Start || item.Range.Start == line.Start))
+            .OrderBy(item => Math.Max(item.Range.Start - offset, Math.Max(0, offset - item.Range.End))).Take(5)];
+        foreach (InspectionFinding finding in nearby)
         {
             TextRange range = new(finding.Range.Start, finding.Range.Length);
+            string heading = InspectionPresentation.Title(finding);
             if (!finding.Fix.IsEmpty)
             {
-                yield return Offer($"Review {finding.Title}", finding.Fix);
+                string action = finding.RuleId switch
+                {
+                    "modernize-use-nullptr" => "Replace with nullptr",
+                    "performance-move-const-arg" => "Remove ineffective std::move",
+                    _ => heading,
+                };
+                yield return Offer(action, heading, finding.Fix);
             }
             if (finding.Provider == InspectionProvider.ClangTidy && ModuleEditor.IsCode(file, finding.Range.Start + 1)
                 && TrySuppress(finding, text, file.Text.LineEnding) is { } suppression)
             {
-                yield return Offer($"Suppress {finding.RuleId} on this line", [suppression]);
+                string suppressionTitle = $"Suppress ‘{heading}’ on this line";
+                yield return Offer(nearby.Length > 1 ? suppressionTitle : "Suppress on this line", suppressionTitle, [suppression]);
             }
 
-            EditorFix Offer(string title, ImmutableArray<InspectionEdit> edits) => new(title, finding.RuleId, range, text.GetText(range))
+            EditorFix Offer(string title, string previewHeading, ImmutableArray<InspectionEdit> edits)
             {
-                Again = source => ReferenceEquals(source, text) && current.IsCurrent(snapshot) ? new(title, finding.RuleId, range, text.GetText(range))
+                TextEdit[]? changes = InspectionEdits.Combine(edits, text.Length) is { IsEmpty: false } valid ? ToTextEdits(valid) : null;
+                EditorFixPreview? preview = changes is not null
+                    ? EditorFixPreview.Create(previewHeading, text, changes, () =>
+                    {
+                        if (StillApplies())
+                        {
+                            WorkspaceEdits.ApplyTo(Editors, file, changes);
+                            Say(title);
+                        }
+                        else
+                        {
+                            Say("The source or context changed. Analyze the file again.");
+                        }
+                    }) : null;
+                EditorFix fix = new(preview is null ? $"{title}…" : title, finding.RuleId, range, text.GetText(range))
                 {
+                    Preview = preview,
                     Elsewhere = (_, _) =>
                     {
-                        IdeErrors.Observe(ReviewInspectionAsync(snapshot, finding, edits, title));
+                        IdeErrors.Observe(ReviewInspectionAsync(snapshot, finding, edits, $"Review {title}"));
                         return Task.FromResult(new RefactorOutcome("Review the proposed C++ change", null, [], []));
                     },
-                } : null,
-            };
+                };
+                return fix with { Again = source => ReferenceEquals(source, text) && StillApplies() ? fix : null };
+            }
         }
+
+        bool StillApplies() => InspectionIsCurrent(current, snapshot, file, version, text);
     }
+
+    private static TextEdit[] ToTextEdits(ImmutableArray<InspectionEdit> edits) =>
+        [.. edits.Select(edit => new TextEdit(edit.Range.Start, edit.Range.Length, edit.Replacement))];
+
+    private bool InspectionIsCurrent(InspectionWorkspaceSession current, InspectionSnapshot snapshot, OpenDocument file, int version, TextSnapshot text) =>
+        session.Inspections == current && current.IsCurrent(snapshot) && current.MayEdit(file.Path)
+        && !file.IsReadOnly && !Pitstop.Text.FileText.IsReadOnly(file.Path) && ReferenceEquals(Editors.Find(file.Path), file)
+        && file.Text.Version == version && ReferenceEquals(file.Text.Snapshot, text);
 
     private static InspectionEdit? TrySuppress(InspectionFinding finding, TextSnapshot text, string ending)
     {
@@ -134,7 +173,7 @@ public partial class MainWindow
             Say("There are no eligible corrections in this file.");
             return;
         }
-        TextEdit[] changes = [.. edits.Select(edit => new TextEdit(edit.Range.Start, edit.Range.Length, edit.Replacement))];
+        TextEdit[] changes = ToTextEdits(edits);
         FileDiff compared = FileDiff.Compare(text.ToString(), text.Apply(changes));
         DiffView preview = Diffs.ForFile(file.Name, compared, new TextDocument(compared.Text.ToString()),
             null, ("Before", "After"), file.Path, file.Path);
@@ -158,9 +197,7 @@ public partial class MainWindow
         review.Content = DialogFooter.Page(content, DialogFooter.OkCancel(apply, review.Close));
         apply.Click += (_, _) =>
         {
-            if (session.Inspections != current || !current.IsCurrent(snapshot) || !current.MayEdit(file.Path)
-                || file.IsReadOnly || Pitstop.Text.FileText.IsReadOnly(file.Path) || !ReferenceEquals(Editors.Find(file.Path), file)
-                || file.Text.Version != version || !ReferenceEquals(file.Text.Snapshot, text))
+            if (!InspectionIsCurrent(current, snapshot, file, version, text))
             {
                 summary.Text = "The source or context changed. Analyze again to prepare a new preview.";
                 apply.IsEnabled = false;

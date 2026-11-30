@@ -270,10 +270,10 @@ public sealed partial class CodeEditor
     {
         RowSpan span = view.Span;
         DrawLayer(decorations.PerformanceMarkers, performance: true);
-        DrawLayer(decorations.InspectionMarkers, performance: false);
+        DrawLayer(decorations.InspectionMarkers, performance: false, inspection: true);
         DrawLayer(decorations.Markers, performance: false);
 
-        void DrawLayer(MarkerList markers, bool performance)
+        void DrawLayer(MarkerList markers, bool performance, bool inspection = false)
         {
             for (int i = markers.FirstReaching(span.Start); i < markers.Count; i++)
             {
@@ -291,13 +291,17 @@ public sealed partial class CodeEditor
                 int to = Math.Min(marker.Range.End, span.End) - span.Start;
                 double x1 = left + XWith(view, gaps, from);
                 double x2 = left + XWith(view, gaps, to, afterHints: false);
-                if (performance)
+                if (performance || inspection && marker.Kind == MarkerKind.Info)
                 {
+                    if (inspection && x2 - x1 < metrics.CharWidth / 2)
+                    {
+                        x2 = x1 + metrics.CharWidth;
+                    }
                     x1 = Math.Max(x1, clipLeft);
                     x2 = Math.Min(x2, clipRight);
                     if (x2 > x1)
                     {
-                        context.FillRectangle(palette.PerformanceHint, new Rect(x1, y + metrics.LineHeight - 2, x2 - x1, 1));
+                        context.FillRectangle(performance ? palette.PerformanceHint : palette.Info, new Rect(x1, y + metrics.LineHeight - 2, x2 - x1, 1));
                     }
                     continue;
                 }

@@ -221,14 +221,21 @@ internal sealed class QuickInfo
             {
                 if ((over?.File ?? context.Editors.Active) is { } shown)
                 {
+                    int preceding = hoverCard.PartCount;
+                    MarkerList inspections = shown.Decorations.InspectionMarkers;
+                    foreach (Marker finding in inspections.Skip(inspections.FirstReaching(offset))
+                        .TakeWhile(item => item.Range.Start <= offset)
+                        .Where(item => item.Range.Contains(offset) || item.Range == new TextRange(offset, 0)).Take(4))
+                    {
+                        hoverCard.AddInspection(finding.Message, finding.Kind);
+                    }
                     int before = hoverCard.PartCount;
                     await context.Languages.HoverAsync(hoverCard, shown, offset, cancel.Token);
                     cancel.Token.ThrowIfCancellationRequested();
-                    MarkerList inspections = shown.Decorations.InspectionMarkers;
-                    foreach (Marker finding in inspections.Skip(inspections.FirstReaching(offset))
-                        .TakeWhile(item => item.Range.Start <= offset).Where(item => item.Range.End >= offset).Take(4))
+                    bool symbol = hoverCard.PartCount > before;
+                    if (symbol && before > preceding)
                     {
-                        hoverCard.AddPerformance(finding.Message);
+                        hoverCard.InsertSectionDivider(before);
                     }
                     MarkerList findings = shown.Decorations.PerformanceMarkers;
                     foreach (Marker finding in findings.Skip(findings.FirstReaching(offset))
@@ -248,7 +255,7 @@ internal sealed class QuickInfo
                 return;
             }
         }
-        if ((hoverCard.IsEmpty && values is null) || completing())
+        if ((hoverCard.IsEmpty && values is null) || completing() || popups.Modal is not null)
         {
             hoverCard.IsVisible = false;
             return;

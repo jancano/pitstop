@@ -42,7 +42,14 @@ public sealed class CppInspectionTests : McpRig
                 set_kind("binary")
                 add_files("fixture.cpp", "extra.cpp")
             """);
-        const string original = "#include <vector>\n// Unicode: 🛠\nint* nothing() { return 0; }\nint main() { std::vector<int> data; return data.empty() && nothing() == nullptr ? 0 : 1; }\n";
+        string original = "#include <vector>\n// Unicode: 🛠\nint* nothing() {\n    return 0;\n}\n\nint main() {\n    std::vector<int> data;\n    return data.empty() && nothing() == nullptr ? 0 : 1;\n}\n";
+        if (standard == 23)
+        {
+            original = "#include <utility>\n" + original + "\nint moved(int value) {\n    return std::move(value);\n}\n";
+            TestFolders.Write(root, ".pitstop/inspections.json", """
+                {"schemaVersion":1,"rules":{"performance-move-const-arg":{"enabled":true}}}
+                """);
+        }
         string file = TestFolders.Write(root, "fixture.cpp", original);
         string extra = TestFolders.Write(root, "extra.cpp", "int* extra() { return 0; }\n");
         TestFolders.Write(root, ".clang-tidy", "Checks: '-*'\nExtraArgs: ['-this-option-is-intentionally-invalid']\n");
@@ -88,29 +95,50 @@ public sealed class CppInspectionTests : McpRig
                 Point point = window.EditorArea.CodeEditor.TranslatePoint(window.EditorArea.CodeEditor.PointOf(finding.Range.Start)
                     + new Point(2, window.EditorArea.CodeEditor.LineHeight / 2), window)!.Value;
                 window.MouseMove(point);
-                WaitFor(() => window.Assist.HoverText?.Contains(finding.RuleId, StringComparison.Ordinal) == true, "inspection tooltip");
+                WaitFor(() => window.Assist.HoverText?.Contains("dedicated null pointer constant", StringComparison.Ordinal) == true, "inspection tooltip");
+                Assert.DoesNotContain(finding.RuleId, window.Assist.HoverText!, StringComparison.Ordinal);
                 CaptureTooltip(window, finding);
                 window.MouseMove(new Point(900, 230));
+                InspectionFinding move = Assert.Single(snapshot.Findings, item => item.RuleId == "performance-move-const-arg");
+                int offset = original.IndexOf("move(value)", StringComparison.Ordinal) + 1;
+                point = window.EditorArea.CodeEditor.TranslatePoint(window.EditorArea.CodeEditor.PointOf(offset)
+                    + new Point(2, window.EditorArea.CodeEditor.LineHeight / 2), window)!.Value;
+                window.MouseMove(point);
+                WaitFor(() => window.Assist.HoverText is { } hover && hover.Contains("Ineffective std::move", StringComparison.Ordinal)
+                    && hover.Contains("<utility>", StringComparison.Ordinal), "inspection and clangd symbol documentation together");
+                Assert.StartsWith("Ineffective std::move", window.Assist.HoverText, StringComparison.Ordinal);
+                CaptureTooltip(window, move);
+                window.MouseMove(new Point(900, 230));
             }
-            Ui.Run(window, AppActions.QuickFix);
-            WaitFor(() => window.Assist.Offered.Contains("Review Use nullptr"), "native fix in Context Actions");
+            ShowActions();
             if (standard == 23)
             {
                 Capture(window, "inspection-context-actions");
-            }
-            int option = window.Assist.Offered.ToList().IndexOf("Review Use nullptr");
-            for (int index = 0; index < option; index++)
-            {
                 Ui.Press(window, "Down");
+                WaitFor(() => InlinePreview("NOLINTNEXTLINE"), "suppression preview follows selection");
+                Capture(window, "inspection-suppression-preview");
+                Ui.Press(window, "Up");
+                WaitFor(() => InlinePreview("return nullptr;"), "correction preview follows selection");
+                Ui.Press(window, "control Q");
+                Assert.False(InlinePreview("return nullptr;"));
+                Assert.Contains("Replace with nullptr", window.Assist.Offered);
+                Ui.Press(window, "Enter");
+                WaitFor(() => window.OwnedWindows.Any(owned => owned.Title == "Review Replace with nullptr"), "full review when the inline preview is hidden");
+                Window preview = Assert.Single(window.OwnedWindows, owned => owned.Title == "Review Replace with nullptr");
+                Capture(preview, "inspection-preview");
+                Ui.ClickButton(preview, "Cancel");
+                Assert.Equal(original, document.Text.Snapshot.ToString());
+                window.EditorArea.CodeEditor.GoTo(document.Text.Snapshot.GetPosition(finding.Range.Start) with { Column = 4 });
+                ShowActions();
+                Ui.Press(window, "Escape");
+                Assert.Empty(window.Assist.Offered);
+                Assert.False(InlinePreview("return nullptr;"));
+                Assert.Equal(original, document.Text.Snapshot.ToString());
+                ShowActions();
             }
             Ui.Press(window, "Enter");
-            WaitFor(() => window.OwnedWindows.Any(owned => owned.Title == "Review Use nullptr"), "the review dialog");
-            Window preview = Assert.Single(window.OwnedWindows, owned => owned.Title == "Review Use nullptr");
-            if (standard == 23)
-            {
-                Capture(preview, "inspection-preview");
-            }
-            Ui.ClickButton(preview, "Apply");
+            Assert.DoesNotContain(window.OwnedWindows, owned => owned.Title == "Review Replace with nullptr");
+            Assert.False(InlinePreview("return nullptr;"));
             Assert.Contains("return nullptr;", document.Text.Snapshot.ToString(), StringComparison.Ordinal);
             Assert.Equal(original, File.ReadAllText(file));
             Assert.Empty(document.Decorations.InspectionMarkers);
@@ -158,6 +186,16 @@ public sealed class CppInspectionTests : McpRig
                 Capture(settings, "inspection-settings");
                 settings.Close();
             }
+
+            bool InlinePreview(string code) => window.GetVisualDescendants().OfType<Border>()
+                .Any(card => card.Name == "ContextActionPreview" && card.IsVisible
+                    && card.GetVisualDescendants().OfType<ColouredCode>().Any(line => line.Code.Contains(code, StringComparison.Ordinal)));
+
+            void ShowActions()
+            {
+                Ui.Run(window, AppActions.QuickFix);
+                WaitFor(() => window.Assist.Offered.Contains("Replace with nullptr") && InlinePreview("return nullptr;"), "inline inspection preview in Context Actions");
+            }
         }
         finally
         {
@@ -196,17 +234,22 @@ public sealed class CppInspectionTests : McpRig
         try
         {
             window.SetRenderScaling(2);
+            bool symbol = finding.RuleId == "performance-move-const-arg";
+            int offset = symbol ? window.EditorArea.Active!.Text.Snapshot.ToString().IndexOf("move(value)", StringComparison.Ordinal) + 1 : finding.Range.Start;
+            string scene = symbol ? "inspection-symbol-hover" : "inspection-tooltip";
             foreach ((string name, ThemeVariant theme) in new[] { ("light", ThemeVariant.Light), ("dark", ThemeVariant.Dark) })
             {
                 window.RequestedThemeVariant = theme;
                 window.MouseMove(new Point(900, 235));
                 Ui.Settle();
                 CodeEditor editor = window.EditorArea.CodeEditor;
-                Point point = editor.TranslatePoint(editor.PointOf(finding.Range.Start) + new Point(2, editor.LineHeight / 2), window)!.Value;
+                Point point = editor.TranslatePoint(editor.PointOf(offset) + new Point(2, editor.LineHeight / 2), window)!.Value;
                 window.MouseMove(point);
-                Ui.WaitFor(() => window.Assist.HoverText?.Contains(finding.RuleId, StringComparison.Ordinal) == true, "visible inspection explanation");
+                Ui.WaitFor(() => window.Assist.HoverText is { } hover && (symbol
+                    ? hover.StartsWith("Ineffective std::move", StringComparison.Ordinal) && hover.Contains("<utility>", StringComparison.Ordinal)
+                    : hover.Contains("dedicated null pointer constant", StringComparison.Ordinal)), "visible inspection explanation");
                 using WriteableBitmap frame = window.CaptureRenderedFrame() ?? throw new InvalidOperationException("Inspection tooltip did not render.");
-                frame.Save(Path.Combine(folder, $"inspection-tooltip-{name}.png"), PngBitmapEncoderOptions.Default);
+                frame.Save(Path.Combine(folder, $"{scene}-{name}.png"), PngBitmapEncoderOptions.Default);
             }
         }
         finally

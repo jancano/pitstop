@@ -394,7 +394,8 @@ public sealed class InspectionWorkspaceSession
                 InspectionSeverity.Error => MarkerKind.Error,
                 InspectionSeverity.Warning => MarkerKind.Warning,
                 _ => MarkerKind.Info,
-            }, $"{item.Title} · {item.RuleId}\n{item.Message}"))]);
+            }, InspectionPresentation.HoverText(item))
+            { Code = item.RuleId })]);
     }
 
     private void OnDocumentChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)

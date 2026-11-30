@@ -483,13 +483,70 @@ internal sealed class InfoCard : Border, IHoverCard, IHeldToEditor, IHeardPopup
         }
     }
 
+    internal void AddInspection(string message, MarkerKind kind)
+    {
+        Classes.Add(StyleClasses.DocumentationCard);
+        AddSectionDivider();
+        string[] words = message.Split('\n', 2);
+        RowIcon icon = new()
+        {
+            DataKey = kind == MarkerKind.Info ? IconKeys.Info : kind == MarkerKind.Error ? IconKeys.Error : IconKeys.Problems,
+            ForegroundKey = kind == MarkerKind.Error ? TokenKeys.Error : kind == MarkerKind.Warning ? TokenKeys.Warning : TokenKeys.Icon,
+            Margin = new Thickness(0, 0, Gaps.Small, 0), VerticalAlignment = VerticalAlignment.Top,
+        };
+        DockPanel.SetDock(icon, Dock.Left);
+        parts.Children.Add(new DockPanel { Children = { icon, new SelectableWords
+        {
+            Text = words[0], TextWrapping = TextWrapping.Wrap, Classes = { StyleClasses.Caption, StyleClasses.Strong },
+        } } });
+        if (words.Length > 1)
+        {
+            SelectableWords explanation = new() { Text = words[1], TextWrapping = TextWrapping.Wrap, Classes = { StyleClasses.Caption } };
+            explanation.Bind(TextBlock.ForegroundProperty, explanation.GetResourceObservable(TokenKeys.Text));
+            parts.Children.Add(explanation);
+        }
+    }
+
+    internal void AddFixPreview(EditorFixPreview preview, Languages.Language language)
+    {
+        Classes.Add(StyleClasses.DocumentationCard);
+        parts.Children.Add(new TextBlock { Text = preview.Heading, Classes = { StyleClasses.Caption, StyleClasses.Strong }, TextWrapping = TextWrapping.Wrap });
+        AddSectionDivider();
+        StackPanel code = new();
+        foreach (FixPreviewLine line in preview.Lines)
+        {
+            TextBlock label = new()
+            {
+                Text = $"{line.Change} {line.Number}", Classes = { StyleClasses.Caption, StyleClasses.Code },
+                Padding = new Thickness(Gaps.Small, 0), TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
+                MinWidth = 42,
+            };
+            label.Bind(TextBlock.ForegroundProperty, label.GetResourceObservable(line.Change == '+' ? TokenKeys.Vcs_Added : TokenKeys.TextMuted));
+            DockPanel.SetDock(label, Dock.Left);
+            ColouredCode source = ColouredCode.Of(line.Text.Length == 0 ? " " : line.Text, language);
+            source.Classes.Add(StyleClasses.DocumentationSignature);
+            source.Padding = new Thickness(Gaps.Small, 0, Gaps.Small, 0);
+            DockPanel row = new() { Children = { label, source } };
+            if (line.Change != ' ')
+            {
+                row.Bind(DockPanel.BackgroundProperty, row.GetResourceObservable(line.Change == '+' ? TokenKeys.Diff_Added : TokenKeys.Diff_Deleted));
+            }
+            code.Children.Add(row);
+        }
+        parts.Children.Add(code);
+        AddSectionDivider();
+        parts.Children.Add(MutedText.Caption("Enter to apply"));
+    }
+
     internal void AddSectionDivider()
     {
         if (!IsEmpty)
         {
-            parts.Children.Add(new Border { Classes = { StyleClasses.DocumentationDivider } });
+            InsertSectionDivider(parts.Children.Count);
         }
     }
+
+    internal void InsertSectionDivider(int index) => parts.Children.Insert(index, new Border { Classes = { StyleClasses.DocumentationDivider } });
 
     internal void AddCompletionMarkdown(string text)
     {
@@ -1072,6 +1129,12 @@ public sealed class ChoicePopup : FittingFrame, IHeardPopup, IHeldToEditor
         Titles = [.. choices.Select(c => c.Text)];
         Details = [.. choices.Select(c => c.Detail)];
         bool numbered = choices.Any(c => c.Mnemonic is not null);
+        bool preview = choices.Any(c => c.Value is EditorFix { Preview: not null });
+        if (preview)
+        {
+            Classes.Add(StyleClasses.DocumentationCard);
+            Widest = PopupFrame.Narrow;
+        }
         Padding = ListRow.PopupList;
         list = new ListBox
         {
@@ -1083,7 +1146,7 @@ public sealed class ChoicePopup : FittingFrame, IHeardPopup, IHeldToEditor
         // The popup is the list a screen reader meets, its rows straight under it.
         AutomationProperties.SetAccessibilityView(list, AccessibilityView.Raw);
         ReusedRows.Use(list, () => ChoiceRow(numbered));
-        Child = new StackPanel
+        StackPanel body = new()
         {
             Spacing = Gaps.Tight,
             Children =
@@ -1092,6 +1155,13 @@ public sealed class ChoicePopup : FittingFrame, IHeardPopup, IHeldToEditor
                 list,
             },
         };
+        if (preview)
+        {
+            TextBlock shortcut = MutedText.Caption("Ctrl+Q  Toggle preview");
+            shortcut.Margin = new Thickness(Gaps.Wide, Gaps.Tight);
+            body.Children.Add(shortcut);
+        }
+        Child = body;
         ListKeys.Act(list, new ListActs { Open = Choose, Keys = TakeDigit });
         list.SelectionChanged += (_, _) => Moved?.Invoke(this, list.SelectedItem as Choice);
         Dispatcher.UIThread.Post(() => ListKeys.Hold(list, chooseFirst: true), DispatcherPriority.Loaded);
@@ -1106,6 +1176,8 @@ public sealed class ChoicePopup : FittingFrame, IHeardPopup, IHeldToEditor
 
     /// <summary>Where the choice selected stands among <see cref="Titles"/>; -1 with none.</summary>
     public int ChosenAt => list.SelectedIndex;
+
+    internal Choice? Selected => list.SelectedItem as Choice;
 
     /// <summary>The choice made.</summary>
     public event EventHandler<Choice>? Done;
@@ -1132,7 +1204,8 @@ public sealed class ChoicePopup : FittingFrame, IHeardPopup, IHeldToEditor
         TextBlock text = new() { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         TextBlock detail = ListRow.DetailText();
         detail.MaxWidth = 460;
-        DockPanel row = new() { Height = ListRow.Height, Children = { digit, detail, text } };
+        RowIcon icon = new() { DataKey = IconKeys.Edit, ForegroundKey = TokenKeys.Icon, Margin = new Thickness(0, 0, Gaps.Small, 0), [DockPanel.DockProperty] = Dock.Left };
+        DockPanel row = new() { Height = ListRow.Height, Children = { digit, icon, detail, text } };
         AutomationProperties.SetLabeledBy(row, text);
         string? detailFont = null;
         return row.Showing<Choice>(choice =>
@@ -1140,6 +1213,7 @@ public sealed class ChoicePopup : FittingFrame, IHeardPopup, IHeldToEditor
             digit.Text = choice.Mnemonic?.ToString();
             digit.Foreground = InfoCard.Brush(TokenKeys.TextMuted);
             text.Text = choice.Text;
+            icon.IsVisible = choice.Value is EditorFix { Preview: not null };
             detail.Text = choice.Detail;
             detail.Foreground = InfoCard.Brush(TokenKeys.TextMuted);
             detail.Resource(TextBlock.FontFamilyProperty, ref detailFont, choice.DetailIsCode ? CodeFonts.Key : null);

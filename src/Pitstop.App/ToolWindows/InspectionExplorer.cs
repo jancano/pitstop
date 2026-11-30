@@ -20,9 +20,11 @@ internal sealed class InspectionExplorer : DockPanel
     private readonly ComboBox group = Picker("Group by", ["File", "Target", "Module", "Rule", "Severity"]);
     private readonly ListBox list = new() { Name = "CodeAnalysisFindings", Classes = { StyleClasses.Tree } };
     private readonly TextBlock progress = MutedText.Caption("");
+    private readonly TextBlock heading = new() { Classes = { StyleClasses.Strong }, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock detail = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock origin = MutedText.Caption("");
     private readonly Button analyze = new() { Name = "AnalyzeCppScope", Content = "Analyze" };
-    private readonly Button cancel = new() { Content = "Cancel", IsEnabled = false };
+    private readonly Button cancel = new() { Content = "Cancel", IsVisible = false };
     private readonly Button review = new() { Name = "ReviewCppInspection", Content = "Review Fix", IsEnabled = false };
     private readonly Button cleanup = new() { Name = "ReviewCppCleanup", Content = "Review Cleanup" };
     private InspectionWorkspaceSession? session;
@@ -33,12 +35,11 @@ internal sealed class InspectionExplorer : DockPanel
     {
         analyze.Classes.Add(StyleClasses.Primary);
         Button settings = ToolButtons.Of(IconKeys.Settings, "Inspection Settings", () => Configure?.Invoke());
-        ToolFlow inputs = new() { Spacing = Gaps.Small, Children = { scope, subject, directory, ToolFlow.Spring(), analyze, cancel, settings } };
-        ToolFlow filters = new() { Spacing = Gaps.Small, Children = { search, provider, severity, group } };
+        ToolFlow inputs = new() { Spacing = Gaps.Small, Children = { scope, subject, directory, analyze, cancel, search, provider, severity, group, settings } };
         ToolFlow.SetFills(search, new ToolLayout.Fills(150));
         Children.Add(ToolBars.Top(new StackPanel
         {
-            Margin = new Thickness(Gaps.Normal, Gaps.Small), Spacing = Gaps.Small, Children = { inputs, filters, progress },
+            Margin = new Thickness(Gaps.Normal, Gaps.Small), Spacing = Gaps.Small, Children = { inputs, progress },
         }));
         AutomationProperties.SetName(list, "Code analysis findings");
         ReusedRows.Use(list, () =>
@@ -51,8 +52,8 @@ internal sealed class InspectionExplorer : DockPanel
             icon.Margin = new Thickness(0, 0, Gaps.Normal, 0);
             return new DockPanel { Children = { icon, words } }.Showing<Row>(row =>
             {
-                title.Text = row.Finding.Title;
-                file.Text = $"{row.Group} · {Path.GetFileName(row.Snapshot.Context.File)} · {row.Finding.RuleId}";
+                title.Text = InspectionPresentation.Title(row.Finding);
+                file.Text = group.SelectedIndex <= 0 ? row.Location : $"{row.Group} · {row.Location}";
                 icon.DataKey = row.Finding.Severity == InspectionSeverity.Error ? IconKeys.Error : row.Finding.Severity == InspectionSeverity.Warning ? IconKeys.Problems : IconKeys.Info;
                 icon.ForegroundKey = row.Finding.Severity == InspectionSeverity.Error ? TokenKeys.Error : row.Finding.Severity == InspectionSeverity.Warning ? TokenKeys.Warning : TokenKeys.TextMuted;
             });
@@ -62,7 +63,7 @@ internal sealed class InspectionExplorer : DockPanel
             Content = new StackPanel
             {
                 Margin = new Thickness(Gaps.Normal), Spacing = Gaps.Small,
-                Children = { detail, new ToolFlow { Spacing = Gaps.Small, Children = { review, cleanup } } },
+                Children = { heading, detail, origin, new ToolFlow { Spacing = Gaps.Small, Children = { review, cleanup } } },
             },
         }, "3*,1,2*"));
         scope.SelectionChanged += (_, _) => Subjects();
@@ -196,12 +197,33 @@ internal sealed class InspectionExplorer : DockPanel
             running = null;
             if (ReferenceEquals(current, session))
             {
-                coverage = $"{(stop.IsCancellationRequested ? "Canceled · " : "")}{Counts()} · {findings} new findings";
+                coverage = $"{(stop.IsCancellationRequested ? "Canceled · " : "")}{Counts()} · {Plural.Of(findings, "finding")}";
             }
             Draw();
         }
 
-        string Counts() => $"{ready} analyzed · {limited} limited · {failed} failed · {skipped} skipped or unavailable · {candidates.Length - ready - limited - failed - skipped} pending";
+        string Counts()
+        {
+            List<string> counts = [$"{ready} of {candidates.Length} analyzed"];
+            if (limited > 0)
+            {
+                counts.Add($"{limited} limited");
+            }
+            if (failed > 0)
+            {
+                counts.Add($"{failed} failed");
+            }
+            if (skipped > 0)
+            {
+                counts.Add($"{skipped} skipped or unavailable");
+            }
+            int pending = candidates.Length - ready - limited - failed - skipped;
+            if (pending > 0 && stop.IsCancellationRequested)
+            {
+                counts.Add($"{pending} pending");
+            }
+            return string.Join(" · ", counts);
+        }
     }
 
     private IEnumerable<(string File, string? Target, string? Output)> Candidates(InspectionWorkspaceSession current)
@@ -228,16 +250,17 @@ internal sealed class InspectionExplorer : DockPanel
     private void Draw()
     {
         analyze.IsEnabled = running is null && session is { IsReady: true, ConfigurationProblem: null };
-        cancel.IsEnabled = running is not null;
+        cancel.IsVisible = running is not null;
         progress.Text = coverage ?? session?.Status ?? "Open a trusted C++ workspace.";
         string query = search.Text?.Trim() ?? "";
         Row? previous = list.SelectedItem as Row;
         InspectionWorkspaceSession? current = session;
         Row[] rows = current is null ? [] : [.. current.Snapshots
-            .SelectMany(snapshot => current.Findings(snapshot).Select(finding => new Row(snapshot, finding, Group(snapshot, finding))))
+            .SelectMany(snapshot => current.Findings(snapshot).Select(finding => new Row(snapshot, finding, Group(snapshot, finding),
+                current.Root is { } root ? Path.GetRelativePath(root, snapshot.Context.File) : Path.GetFileName(snapshot.Context.File))))
             .Where(row => (provider.SelectedIndex <= 0 || row.Finding.Provider.ToString() == provider.SelectedItem as string)
                 && (severity.SelectedIndex <= 0 || row.Finding.Severity.ToString() == severity.SelectedItem as string)
-                && (query.Length == 0 || $"{row.Snapshot.Context.File} {row.Finding.Title} {row.Finding.RuleId} {row.Finding.Message}"
+                && (query.Length == 0 || $"{row.Snapshot.Context.File} {InspectionPresentation.Title(row.Finding)} {row.Finding.RuleId} {row.Finding.Message}"
                     .Contains(query, StringComparison.OrdinalIgnoreCase)))
             .OrderBy(row => row.Group, StringComparer.Ordinal).ThenBy(row => row.Snapshot.Context.File, StringComparer.Ordinal)
             .ThenBy(row => row.Finding.Range.Start).Take(DisplayLimit + 1)];
@@ -262,8 +285,11 @@ internal sealed class InspectionExplorer : DockPanel
     private void Describe()
     {
         Row? row = list.SelectedItem as Row;
-        detail.Text = row is null ? "Select a finding to inspect its evidence."
-            : $"{row.Finding.Title}\n{row.Finding.Message}\n\n{row.Finding.Provider} · {row.Finding.Evidence}\n{row.Snapshot.Context.Target} · {row.Snapshot.Context.Standard}";
+        heading.Text = row is null ? "Select a finding" : InspectionPresentation.Title(row.Finding);
+        detail.Text = row is null ? null : InspectionPresentation.Explanation(row.Finding);
+        detail.IsVisible = !string.IsNullOrEmpty(detail.Text);
+        origin.Text = row is null ? null : $"{InspectionPresentation.Provider(row.Finding.Provider)} · {row.Finding.RuleId}";
+        origin.IsVisible = row is not null;
         review.IsEnabled = row?.Finding.Fix.IsEmpty == false;
         cleanup.IsEnabled = running is null && session?.Snapshots.Any(snapshot => snapshot.Status == InspectionStatus.Ready) == true;
     }
@@ -283,5 +309,5 @@ internal sealed class InspectionExplorer : DockPanel
         return input;
     }
 
-    private sealed record Row(InspectionSnapshot Snapshot, InspectionFinding Finding, string Group);
+    private sealed record Row(InspectionSnapshot Snapshot, InspectionFinding Finding, string Group, string Location);
 }

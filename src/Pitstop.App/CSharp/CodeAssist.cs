@@ -20,6 +20,8 @@ namespace Pitstop.App.CSharp;
 /// in place of a range.</summary>
 public sealed record EditorFix(string Title, string Detail, TextRange Range, string Text)
 {
+    internal EditorFixPreview? Preview { get; init; }
+
     /// <summary>The fix worked out again on the file's text as it stands when it is chosen, null when that text no longer
     /// has what it fixes; none for a fix made as it was offered.</summary>
     public Func<TextSnapshot, EditorFix?>? Again { get; init; }
@@ -703,7 +705,11 @@ public sealed class CodeAssist
             });
         }
         // Passenger's own fixes first, which a file the server does not read (a XAML file) may have too.
-        registry.Add(new IdeAction(AppActions.QuickFix, "Show Context Actions", "Code", context => IdeErrors.Observe(actions.ShowFixes(AppActions.QuickFix)))
+        registry.Add(new IdeAction(AppActions.QuickFix, "Show Context Actions", "Code", context =>
+        {
+            quickInfo.Hide();
+            IdeErrors.Observe(actions.ShowFixes(AppActions.QuickFix));
+        })
         {
             WhyNot = context => (actions.OwnFixes(context.File, context.Editor.Selections.Primary.Caret).Count > 0 ? null : WhyNot(context, server: true, xaml: true))
                 ?? context.ReadOnlyWhy,

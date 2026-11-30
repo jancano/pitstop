@@ -229,12 +229,18 @@ internal sealed partial class CodeActions(AssistContext context, PopupPlacement 
             context.Say(only is null ? "No fixes or refactorings here" : "No refactorings here");
             return;
         }
-        List<Choice> choices = [.. own.Select(f => new Choice(f.Title, f.Detail, f)), .. listed.Select(r => new Choice(r.Title, r.Keys, r)),
+        List<Choice> choices = [.. own.Select(f => new Choice(f.Title, f.Preview is null ? f.Detail : "", f)), .. listed.Select(r => new Choice(r.Title, r.Keys, r)),
             .. linted.Select(f => new Choice(f.Title, CodeActionKinds.Shown(f.Action.Kind), f)), .. actions.Select(a => new Choice(a.Title, CodeActionKinds.Shown(a.Kind), a))];
-        popups.ShowModal(new ChoicePopup(title, choices), primary.Caret, what, choice =>
+        bool previews = own.Any(fix => fix.Preview is not null);
+        ChoicePopup menu = new(previews ? "Context Actions" : title, choices);
+        Func<EditorFix?> shown = () => null;
+        popups.ShowModal(menu, primary.Caret, what, choice =>
         {
             switch (choice?.Value)
             {
+                case EditorFix { Preview: { } preview } fix when ReferenceEquals(shown(), fix) && context.Editors.Active == document:
+                    preview.Apply();
+                    return Task.CompletedTask;
                 case EditorFix fix:
                     return ApplyOwnFix(document, fix);
                 case OwnRefactoring refactoring:
@@ -251,6 +257,10 @@ internal sealed partial class CodeActions(AssistContext context, PopupPlacement 
                     return Task.CompletedTask;
             }
         });
+        if (previews && popups.Modal == menu)
+        {
+            shown = FollowFixPreview(menu, document);
+        }
     }
 
     private static readonly Task<IReadOnlyList<EditorFix>> NoFixes = Task.FromResult<IReadOnlyList<EditorFix>>([]);

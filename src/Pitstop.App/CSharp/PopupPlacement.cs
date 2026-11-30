@@ -283,6 +283,16 @@ internal sealed class PopupPlacement
         Canvas.SetTop(card, Math.Max(room.Y, Math.Min(y, room.Bottom - card.DesiredSize.Height)));
     }
 
+    internal bool PlaceFixPreview(InfoCard card, ChoicePopup choices)
+    {
+        Heard(card);
+        PlaceBeside(card, choices);
+        Rect bounds = new(new Point(Canvas.GetLeft(card), Canvas.GetTop(card)), card.DesiredSize);
+        Rect menu = new(new Point(Canvas.GetLeft(choices), Canvas.GetTop(choices)), Measured(choices));
+        Rect room = Held.Deflate(Edge);
+        return bounds.Bottom <= room.Bottom && bounds.Right <= room.Right && !bounds.Intersects(menu);
+    }
+
     /// <summary>How far a popup placed at a line keeps from the editor's right edge.</summary>
     private const double RightEdge = 8;
 
