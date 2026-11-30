@@ -315,6 +315,8 @@ public partial class MainWindow
     private void Bind(ProjectSession next)
     {
         session = next;
+        Pitstop.App.Agents.AgentTasks.WorkspaceChanged(this, next);
+        agentWorkspace?.Bind(next);
         next.Performance?.Show(Editors.Active);
         next.Inspections?.Show(Editors.Active);
         inspectionExplorer?.Bind(next.Inspections);

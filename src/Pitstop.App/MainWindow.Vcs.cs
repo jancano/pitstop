@@ -111,6 +111,8 @@ public partial class MainWindow
             Tools = () => gitView?.Tabs,
         });
         AddVcsActions();
+        AddGitWorktrees();
+        AddAgentWorkspace();
         AddHistoryActions();
         AddMergeConflicts();
         // Back from another program, the open files take what it changed on disk, and Git is read again.
@@ -125,6 +127,7 @@ public partial class MainWindow
     private ToolWindows.CommitView MakeCommit()
     {
         ToolWindows.CommitView view = commitView = new ToolWindows.CommitView(session.Vcs);
+        view.MessagePreferences = () => (Settings.Agents, Settings.CommitMessages);
         view.OpenRequested += (_, path) => OpenFile(path);
         view.ActionRequested += (_, action) => Request(action);
         view.DiffRequested += (_, path) => IdeErrors.Observe(ShowChosenDiffAsync(path));

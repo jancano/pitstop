@@ -215,7 +215,10 @@ public static partial class McpHost
         McpServerPrimitiveCollection<McpServerTool> collection = [];
         foreach (McpServerTool tool in ToolsFor(managed))
         {
-            collection.Add(new ConnectedTool(tool, window, connection, tools));
+            if (connection.TaskScope is not { } scope || scope.Includes(tool.ProtocolTool.Name))
+            {
+                collection.Add(new ConnectedTool(tool, window, connection, tools));
+            }
         }
         return new McpServerOptions
         {

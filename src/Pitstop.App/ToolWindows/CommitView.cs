@@ -174,7 +174,7 @@ public sealed class CommitFolder(string key, string name, int depth, IReadOnlyLi
 /// under their folders, each folder with a box for every file under it. Double-click opens a file's diff, or a
 /// conflicted file's merge; Rollback puts the chosen ones back. In a folder of no repository it shows its empty state
 /// alone.</summary>
-public sealed class CommitView : DockPanel, IOwnKeys
+public sealed partial class CommitView : DockPanel, IOwnKeys
 {
     /// <summary>A check box's box, as the theme draws one with no words.</summary>
     private const double CheckWidth = 20;
@@ -375,7 +375,11 @@ public sealed class CommitView : DockPanel, IOwnKeys
             MaxHeight = 220,
             Margin = new Thickness(ListRow.TextStart, Gaps.Tight, ListRow.TextStart, Gaps.Normal),
         };
-        message.TextChanged += (_, _) => UpdateButtons();
+        message.TextChanged += (_, _) =>
+        {
+            messageRevision++;
+            UpdateButtons();
+        };
         // Ctrl+Enter (Cmd+Enter on the Mac) commits, seen as it tunnels: the box takes any Enter as a new line first.
         message.AddHandler(KeyDownEvent, (_, e) =>
         {
@@ -402,7 +406,7 @@ public sealed class CommitView : DockPanel, IOwnKeys
         {
             [DockProperty] = Dock.Bottom,
             BorderThickness = Hairlines.Above,
-            Child = new ScrollViewer { Content = new StackPanel { Children = { underWay, options, unsigned, movesOffer, message, buttons } } },
+            Child = new ScrollViewer { Content = new StackPanel { Children = { underWay, options, unsigned, movesOffer, MessageTools(), message, buttons } } },
         };
         form.Bind(Border.BorderBrushProperty, form.GetResourceObservable(TokenKeys.Divider));
 
@@ -443,6 +447,7 @@ public sealed class CommitView : DockPanel, IOwnKeys
     /// <summary>Lists another folder's changes from now on, its session's working tree in place of the last's.</summary>
     public void Bind(VcsController next)
     {
+        StopMessageGeneration();
         vcs.Changed -= OnChanged;
         vcs.BusyChanged -= OnBusyChanged;
         vcs.Refreshed -= OnSigning;

@@ -365,4 +365,7 @@
             CopyToOutputDirectory="PreserveNewest" Visible="false" />
     </ItemGroup>
   </Target>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Pitstop.Tests" />
+  </ItemGroup>
 </Project>

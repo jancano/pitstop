@@ -710,6 +710,9 @@ public static class AppActions
     // from the lists).
     public const string DiffJumpToSource = "app.vcs.diffJumpToSource";
     public const string ShowGit = "app.vcs.showGit";
+    public const string GitWorktrees = "app.vcs.worktrees";
+    public const string AgentWorkspace = "app.agents.workspace";
+    public const string AgentExplain = "app.agents.explain";
     public const string Annotate = "app.vcs.annotate";
     public const string UpdateProject = "app.vcs.update";
     public const string Fetch = "app.vcs.fetch";

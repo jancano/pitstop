@@ -34,14 +34,14 @@ public sealed class McpNativeProductTests : McpRig
         Assert.True(managedAction.IsError);
         Assert.Contains("managed development profile", Text(managedAction), StringComparison.Ordinal);
         string status = Text(await Result(client, McpTools.ModuleWorkspace));
-        Assert.Contains("trusted Xmake workspace", status, StringComparison.Ordinal);
+        Assert.Contains("trusted native workspace", status, StringComparison.Ordinal);
         Assert.DoesNotContain("this project must not be evaluated", status, StringComparison.Ordinal);
 
         string trust = Path.Combine(OwnState, "trust.json");
         AtomicFile.Write(trust, JsonSerializer.SerializeToUtf8Bytes(new { version = 1, trusted = new[] { PathNames.Canonical(root) } }));
         await WaitForStatus(XmakeService.ExecutableVariable);
         File.Delete(trust);
-        await WaitForStatus("trusted Xmake workspace");
+        await WaitForStatus("trusted native workspace");
 
         async Task WaitForStatus(string expected)
         {

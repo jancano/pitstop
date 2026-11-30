@@ -44,7 +44,7 @@ public sealed partial class PitstopTools(MainWindow window, AgentConnection? con
     private static TimeSpan GrammarLimit => Waits.Of(TimeSpan.FromSeconds(60));
 
     /// <summary>The folder open in the window as this call finds it: an agent's Open makes another.</summary>
-    private ProjectSession Session => window.Session;
+    private ProjectSession Session => connection?.TaskScope?.Session ?? window.Session;
 
     /// <summary>The session's builds, runs and debug launches as the window shows them.</summary>
     private BuildRunController Builds => window.Builds;
@@ -1476,7 +1476,7 @@ public sealed partial class PitstopTools(MainWindow window, AgentConnection? con
     }
 
     [McpServerTool(Name = McpTools.Outline, Title = "A file's structure", ReadOnly = true), Description(
-        "A file's structure, indented, each part with its line: C#'s types and members, a web language's symbols, XAML's " +
+        "A file's structure, indented, each part with its line: C, C++ and C# types and members, a web language's symbols, XAML's " +
         "elements with what names them (x:Class, x:Name, x:Key, a style's selector), an MSBuild file's properties with their " +
         "values, items, targets and imports, a Godot scene's nodes with their scripts, instances and signals' connections, a " +
         "Markdown file's headings.")]
@@ -3103,6 +3103,10 @@ public sealed partial class PitstopTools(MainWindow window, AgentConnection? con
                     {
                         // A project file the agent edited a moment ago, through edit or its own shell, the folder's watcher may not have heard of yet.
                         await Session.ProjectsAsWrittenAsync(AgentCall.Say, cancel);
+                    }
+                    if (connection?.TaskScope?.WorkspaceRefusal(window) is { } refused)
+                    {
+                        throw new InvalidOperationException(refused);
                     }
                     return await work();
                 }

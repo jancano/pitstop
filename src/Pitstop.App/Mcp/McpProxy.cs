@@ -825,6 +825,7 @@ public sealed partial class McpProxy
             return [];
         }
         return Directory.EnumerateFiles(sockets, "*.sock")
+            .Where(path => !path.EndsWith("-task.sock", StringComparison.Ordinal))
             .Where(path => processId is not int pid || McpHost.ProcessOf(path) == pid)
             .Select(path => (Path: path, Holding: McpHost.Holding(McpHost.WindowFolder(path), here)))
             .Where(socket => processId is not null || socket.Holding >= 0)

@@ -27,6 +27,10 @@ internal static class Program
             return 0;
         }
         StartedAt = Stopwatch.GetTimestamp();
+        if (args is [Mcp.TaskAgentScope.BridgeArgument])
+        {
+            return Synchronously.Run(Mcp.TaskAgentScope.BridgeAsync);
+        }
         // Run by git to ask for a login: the window answers, and nothing of the IDE starts.
         if (Pitstop.Vcs.GitAskPass.Answer(args) is int asked)
         {

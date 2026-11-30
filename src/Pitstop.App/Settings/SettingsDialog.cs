@@ -43,6 +43,8 @@ public sealed partial class SettingsDialog : IdeWindow
     public const string GodotPage = "Godot";
     public const string KeymapPage = "Keymap";
     public const string McpPage = "MCP Server";
+    public const string AiAgentsPage = "AI Agents";
+    public const string CommitMessagesPage = "Commit Messages";
     public const string DiscordPage = "Discord";
     public const string DiagnosticsPage = "Diagnostics";
 
@@ -61,7 +63,7 @@ public sealed partial class SettingsDialog : IdeWindow
     public static readonly string[] DiscordChoices = ["Pitstop only", "The project", "The project and the active file"];
 
     private static readonly string[] Order = [Appearance, SystemPage, AccessibilityPage, TrustPage, UpdatesPage, ExplorerPage, EditorPage, CodeFoldingPage, PostfixPage, XamlCodeStylePage, GDScriptCodeStylePage, LiveTemplatesPage,
-        VersionControlPage, NativeToolchainsPage, CppInspectionsPage, CppPerformancePage, BuildPage, RunPage, HotReloadPage, NodePage, EslintPage, PrettierPage, SchemasPage, StylesheetsPage, DockerPage, GodotPage, TerminalPage, McpPage, DiscordPage, DiagnosticsPage, KeymapPage];
+        VersionControlPage, CommitMessagesPage, NativeToolchainsPage, CppInspectionsPage, CppPerformancePage, BuildPage, RunPage, HotReloadPage, NodePage, EslintPage, PrettierPage, SchemasPage, StylesheetsPage, DockerPage, GodotPage, TerminalPage, AiAgentsPage, McpPage, DiscordPage, DiagnosticsPage, KeymapPage];
 
     /// <summary>The names of Attributes format's choices, in <see cref="Pitstop.Xaml.Features.XamlAttributeStyle"/>'s
     /// order.</summary>
@@ -429,6 +431,7 @@ public sealed partial class SettingsDialog : IdeWindow
             "build tool window open progress view start implicitly run debug profile before launch toolset presentation");
         Add(Declared.ShowBuildResults);
         AddNativeToolchains();
+        AddAgentSettings();
         AddCppInspectionSettings();
         Add(Declared.CppPerformanceEnabled);
         Add(Declared.CppPerformancePresentation);

@@ -40,8 +40,6 @@
     <!-- The inspector's frame events, which a test tells as an app's inspector does. -->
     <Compile Include="../../src/Pitstop.Inspector/FrameWire.cs" Link="FrameWire.cs" />
     <!-- What Passenger's Hot Reload hook says, and the name its thread goes by in a debugged program. -->
-    <Compile Include="../../src/Pitstop.UpdateHandlers/Wire.cs" Link="UpdateHandlersWire.cs" />
-    <Compile Include="../../src/Pitstop.App/Settings/ManagedNativeToolchain.cs" Link="ManagedNativeToolchain.cs" />
     <!-- The ways one test holds many checks, a table of rows and a flow of steps (tests/Shared), linked into both test
          projects. -->
     <Compile Include="../Shared/*.cs" LinkBase="Shared" />

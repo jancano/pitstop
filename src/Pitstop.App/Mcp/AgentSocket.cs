@@ -20,6 +20,7 @@ public sealed class AgentSocket : IDisposable
 
     private readonly MainWindow window;
     private readonly Socket listener;
+    private readonly TaskAgentScope? scope;
     private readonly CancellationTokenSource closed = new();
 
     /// <summary>Cancelled, and made anew, when the person shuts out the agents connected (Enable MCP Server turned off).</summary>
@@ -32,10 +33,11 @@ public sealed class AgentSocket : IDisposable
     /// <summary>How long the next line written to an agent stalls, in ticks, until a write takes it (<see cref="StallNextLine"/>).</summary>
     private long nextLineStall;
 
-    private AgentSocket(MainWindow window, string path, Socket listener)
+    private AgentSocket(MainWindow window, string path, Socket listener, TaskAgentScope? scope)
     {
         this.window = window;
         this.listener = listener;
+        this.scope = scope;
         Path = path;
         // Not held: it listens for as long as the window does.
         IdeErrors.Observe(BackgroundWork.Unheld(AcceptAsync));
@@ -45,12 +47,14 @@ public sealed class AgentSocket : IDisposable
     public string Path { get; }
 
     /// <summary>Listens for the window's agents, or throws saying why it cannot.</summary>
-    public static AgentSocket Open(MainWindow window)
+    public static AgentSocket Open(MainWindow window) => Open(window, null);
+
+    internal static AgentSocket Open(MainWindow window, TaskAgentScope? scope)
     {
         // The folder is the user's alone: nobody else reaches the IDE through it.
         string folder = McpHost.OwnSocketFolder();
         McpHost.RemoveStale();
-        string path = System.IO.Path.Combine(folder, $"{Environment.ProcessId}-{Interlocked.Increment(ref opened)}.sock");
+        string path = System.IO.Path.Combine(folder, $"{Environment.ProcessId}-{Interlocked.Increment(ref opened)}{(scope is null ? "" : "-task")}.sock");
         // Only a dead Passenger that had this process's number leaves one by this name.
         File.Delete(path);
         Socket listener = new(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
@@ -64,7 +68,7 @@ public sealed class AgentSocket : IDisposable
             listener.Dispose();
             throw;
         }
-        return new AgentSocket(window, path, listener);
+            return new AgentSocket(window, path, listener, scope);
     }
 
     /// <summary>Writes the window's open folder beside the socket, as it opens and changes: whole, so an agent choosing a
@@ -158,11 +162,15 @@ public sealed class AgentSocket : IDisposable
     private async Task ServeAsync(Socket client)
     {
         using CancellationTokenSource gone = CancellationTokenSource.CreateLinkedTokenSource(closed.Token, letIn.Token);
-        AgentConnection connection = new(gone.Token, attached: true);
+        AgentConnection connection = new(gone.Token, attached: true) { TaskScope = scope };
         clients[client] = new Served(connection, gone);
         try
         {
             await using NetworkStream stream = new(client, ownsSocket: true);
+            if (scope is not null && !await scope.AuthenticateAsync(stream, gone.Token))
+            {
+                return;
+            }
             // Its tools are made once a process, off the UI thread, which the first connection's would hold; nothing drawn changes.
             McpServerOptions options = await BackgroundWork.Unheld(() => McpHost.Options(window, connection));
             StreamServerTransport transport = new(stream, new Lines(stream, this), "pitstop");
@@ -262,6 +270,7 @@ public enum Admission
 /// <see cref="MainWindow.AgentAnswerLimit"/>. UI thread only, but for <see cref="Gone"/>.</summary>
 public sealed class AgentConnection(CancellationToken gone, bool attached)
 {
+    internal TaskAgentScope? TaskScope { get; init; }
     /// <summary>What every tool at once is asked, allowed and denied under for the session (request_full_access).</summary>
     private const string EveryTool = McpTools.RequestFullAccess;
 
@@ -609,7 +618,8 @@ internal sealed class ConnectedTool(McpServerTool tool, MainWindow? window, Agen
         string? refused = await UiThread.InvokeAsync(() =>
         {
             connection.Named(request.Server.ClientInfo);
-            return connection.AdmitAsync(window!, told, cancel);
+            return connection.TaskScope?.Refusal(window!, shown.Name, request.Params?.Arguments) is { } scope
+                ? Task.FromResult<string?>(scope) : connection.AdmitAsync(window!, told, cancel);
         });
         // A folder not trusted runs none of its code, nor are its feeds asked, for any agent: the person trusts it first.
         if (refused is null && McpTools.Untrusted.TryGetValue(shown.Name, out string? untrusted)
@@ -620,6 +630,10 @@ internal sealed class ConnectedTool(McpServerTool tool, MainWindow? window, Agen
         if (refused is null && Asks(shown) && !ChangesNothing(shown, request.Params?.Arguments))
         {
             refused = await UiThread.InvokeAsync(() => connection.AllowAsync(window!, shown, request.Params?.Arguments, told, cancel));
+        }
+        if (refused is null && connection.TaskScope is { } bound)
+        {
+            refused = await UiThread.InvokeAsync(() => bound.Refusal(window!, shown.Name, request.Params?.Arguments));
         }
         if (refused is not null)
         {

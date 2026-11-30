@@ -86,6 +86,10 @@ public sealed partial class PitstopTools
         {
             return new MSBuildServed(document, msbuild);
         }
+        if (document.Language.Service == Languages.LanguageService.Clangd)
+        {
+            return await ServeCppAsync(document, cancel);
+        }
         // A GDScript is Passenger's own reading's where no Godot server serves it: one is asked for only by what that can't answer.
         if (Session.Web?.For(document) is { Kind: WebServerKind.GDScript, Lsp: null } script)
         {
@@ -128,7 +132,42 @@ public sealed partial class PitstopTools
             return new ServerServed(document, document.Language.Name, lsp);
         }
         throw new InvalidOperationException($"Pitstop has no code help for {LanguageOf(document)} files such as {name}: the code tools answer C#, Razor, "
-            + "XAML, JavaScript, TypeScript, HTML, CSS, SCSS, Less, JSON, YAML, Dockerfiles, MSBuild files, Gherkin's .feature files and Godot's scenes and shaders");
+            + "C and C++, XAML, JavaScript, TypeScript, HTML, CSS, SCSS, Less, JSON, YAML, Dockerfiles, MSBuild files, Gherkin's .feature files and Godot's scenes and shaders");
+    }
+
+    private async Task<ServerServed> ServeCppAsync(OpenDocument document, CancellationToken cancel)
+    {
+        ProjectSession current = Session;
+        if (!current.Trusted || current.Cpp is not { } language || current.Native is not { IsNative: true })
+        {
+            throw new InvalidOperationException("Open a trusted native workspace to use clangd code tools.");
+        }
+        if (current.NativeWorkspace?.CompilationDatabases is null && !current.Native.IsEvaluating)
+        {
+            throw new InvalidOperationException(language.State ?? "Configure the native project to provide compile commands to clangd.");
+        }
+        bool waiting = language.For(document)?.Lsp is null;
+        if (waiting)
+        {
+            AgentCall.Say("Waiting for clangd to read the task's compilation context");
+            try
+            {
+                await When(() => language.For(document)?.Lsp is not null || current.IsEnded || !current.Trusted
+                    || language.State?.StartsWith("clangd could not start", StringComparison.Ordinal) == true, ServerLimit, cancel,
+                    On(h => language.Changed += h, h => language.Changed -= h),
+                    On(h => current.TrustChanged += h, h => current.TrustChanged -= h));
+            }
+            finally
+            {
+                AgentCall.Say(null);
+            }
+        }
+        if (current.IsEnded || !current.Trusted || !ReferenceEquals(current, window.Session))
+        {
+            throw new InvalidOperationException("The clangd workspace changed before its code tool was ready.");
+        }
+        return language.For(document)?.Lsp is { } server ? new ServerServed(document, document.Language.Name, server)
+            : throw new InvalidOperationException(language.State ?? Refusals.StillStarting("clangd", ServerLimit));
     }
 
     /// <summary>An MSBuild file's elements, indented, each with its line: a property or metadata with its value as written,

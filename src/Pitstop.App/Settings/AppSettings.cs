@@ -92,6 +92,8 @@ public sealed record AppSettings : IStateDocument<AppSettings>
     public bool Ligatures { get; init; }
     public bool ShowLineNumbers { get; init; } = true;
     public NativeToolPaths NativeTools { get; init; } = new();
+    public Pitstop.App.Agents.AgentPreferences Agents { get; init; } = new();
+    public Pitstop.App.Agents.CommitMessagePreferences CommitMessages { get; init; } = new();
     public IReadOnlyList<NativeToolchainProfile> NativeToolchains { get; init; } = [];
     public IReadOnlyDictionary<string, NativeToolPaths> NativeToolchainOverrides { get; init; } = new Dictionary<string, NativeToolPaths>();
     public string? ActiveNativeToolchain { get; init; }
@@ -659,6 +661,8 @@ public sealed record AppSettings : IStateDocument<AppSettings>
                 && !string.IsNullOrWhiteSpace(profile.Id) && ManagedNativeToolchain.ReleaseFor(profile.Id) is null)
                 .DistinctBy(profile => profile.Id).ToArray() ?? [],
             NativeToolchainOverrides = NativeToolchainOverrides ?? defaults.NativeToolchainOverrides,
+            Agents = Agents ?? defaults.Agents,
+            CommitMessages = CommitMessages ?? defaults.CommitMessages,
             NodeInterpreter = string.IsNullOrWhiteSpace(NodeInterpreter) ? null : NodeInterpreter.Trim(),
             EslintPackage = string.IsNullOrWhiteSpace(EslintPackage) ? null : EslintPackage.Trim(),
             EslintFiles = string.IsNullOrWhiteSpace(EslintFiles) ? defaults.EslintFiles : EslintFiles.Trim(),
