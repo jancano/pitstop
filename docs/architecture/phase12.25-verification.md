@@ -1,5 +1,7 @@
 # Phase 12.25 verification
 
+Phase 12.25 verification is complete for the Windows x64 reference profile.
+
 The supplied specification was `docs/Phase12.25.md`. The reference profile used for native verification is Windows x64, Git 2.45.1, Xmake 3.1.2, CMake 4.3.1 with Ninja 1.13.2, and LLVM-MinGW 23.1.6. Codex CLI 0.172.0 returned an authenticated ChatGPT account, five available models, and a thread with the requested workspace and read-only sandbox in the direct protocol probe. The public What The Commit text endpoint returned a valid plain-text response.
 
 Locked restore and `just build` completed with zero warnings and errors. The unfiltered unit suite passed 700 tests and reported eight skips for platform, fixture or opt-in conditions.
@@ -44,6 +46,17 @@ The CMake publication suite used 10, 100, 500 and 1,000 named modules. Figures a
 
 This publication suite measures CMake and the shared native semantic pipeline. The two-task Codex and MCP scenarios use the separate real module examples.
 
+## Peak pending agent callbacks
+
+`AgentEventQueueTests` measures the handoff from the agent sessions to the Avalonia dispatcher using Pitstop's existing named background-work tracking. The headless desktop test opens a conversation panel for each session, starts the protocol fixture's burst, and holds the dispatcher until all session notifications have arrived and each panel's refresh is pending. With the dispatcher held, callbacks accumulate until the measurement. Each turn produces 595 protocol notifications and two local send notifications.
+
+| Concurrent tasks | Session notifications | Peak conversation refresh callbacks | Peak task-state callbacks | Peak total | After draining |
+|---|---:|---:|---:|---:|---:|
+| 1 | 597 | 1 | 1 | 2 | 0 |
+| 2 | 1,194 | 2 | 2 | 4 | 0 |
+
+Each panel displayed its final response after the dispatcher resumed. Three runs produced the same peaks and drained to zero. The counts cover work waiting in Pitstop's UI dispatcher. The stdio reader dispatches decoded protocol messages serially.
+
 ## Visual verification
 
 The gallery contains 31 pairs of light and dark Avalonia renders. They cover agent settings, discovery, task creation and selection, worktrees, two live sessions, streaming, scoped MCP activity, approval, plans, review and its line-range comments, interruption, archiving, missing worktrees, provider failure, and the commit-message actions and their result states. The gallery labels captures from the local protocol fixture. The real CMake and Xmake runs and real provider discovery have separate captions.
@@ -51,6 +64,8 @@ The gallery contains 31 pairs of light and dark Avalonia renders. They cover age
 ## Reproduce
 
 Run locked restore and the full `Pitstop.slnx` build before testing. Run `AgentWorktreeTests`, `AgentProtocolTests` and `AgentNativeWorktreeTests` from `tests/Pitstop.Tests/Pitstop.Tests.csproj`. Set `PITSTOP_TEST_LLVM_MINGW` to the reference toolchain root and `PITSTOP_XMAKE` to Xmake. Set `PITSTOP_VERIFY_CODEX` to an authenticated installed Codex executable to opt into sending the synthetic protocol test prompts. Set `PITSTOP_VERIFY_WHATTHECOMMIT=1` to exercise the network-backed Random control. The deterministic provider test uses a local Python JSON-RPC fixture. `PITSTOP_TEST_AGENT_TIMINGS` records worktree measurements and `PITSTOP_TEST_MODULE_SEMANTIC_SHOTS` captures the light and dark screenshots.
+
+Run `just test FullyQualifiedName~AgentEventQueueTests 1` to repeat the queue measurement with the Python fixture. Set `PITSTOP_TEST_AGENT_TIMINGS` to save the one- and two-task readings as JSON.
 
 ## Windows distribution
 
