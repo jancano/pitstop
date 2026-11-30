@@ -153,6 +153,7 @@ public sealed class InspectionWorkspaceSession
         && (current.BuildDirectory is null || !PathNames.Within(file, current.BuildDirectory))
         && !PathNames.Within(file, Path.Combine(current.Root, ".xmake"))
         && !ReadOnlyFiles.Holds(file)
+        && !current.Targets.Any(target => target.IsGeneratedSource(file))
         && current.Targets.Any(target => target.SourceFiles.Contains(file, PathNames.Comparer));
 
     internal InspectionSnapshot? For(OpenDocument document) => IsReady

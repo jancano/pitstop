@@ -53,12 +53,12 @@ public sealed class CppInspectionTests : McpRig
             }
             original = "#include <utility>\n" + original + "\nint moved(int value) {\n    return std::move(value);\n}\n";
             TestFolders.Write(root, ".pitstop/inspections.json", """
-                {"schemaVersion":1,"rules":{"performance-move-const-arg":{"enabled":true}}}
+                {"schemaVersion":1,"rules":{"performance-move-const-arg":{"enabled":true},"modernize-use-using":{"enabled":true}}}
                 """);
         }
         TestFolders.Write(root, "xmake.lua", project);
         string file = TestFolders.Write(root, "fixture.cpp", original);
-        string extra = TestFolders.Write(root, "extra.cpp", "int* extra() { return 0; }\n");
+        string extra = TestFolders.Write(root, "extra.cpp", "typedef int Count;\nint* extra() { return 0; }\n");
         TestFolders.Write(root, ".clang-tidy", "Checks: '-*'\nExtraArgs: ['-this-option-is-intentionally-invalid']\n");
         ProcessStartInfo configure = ChildProcesses.Command(xmake!,
             ["f", "-m", "debug", "-p", "mingw", "--toolchain=llvm", $"--mingw={llvm}", $"--sdk={llvm}", "--require=no", "-y"], root);
@@ -171,11 +171,23 @@ public sealed class CppInspectionTests : McpRig
                 Window plan = Assert.Single(window.OwnedWindows, owned => owned.Title == "Review C++ Code Cleanup");
                 ListBox files = Assert.Single(plan.GetVisualDescendants().OfType<ListBox>(), view => view.Name == "InspectionCleanupFiles");
                 WaitFor(() => files.ItemCount == 2, "both cleanup files in the preview");
+                ComboBox cleanupProfile = Assert.Single(plan.GetVisualDescendants().OfType<ComboBox>(), picker => picker.Name == "CppCleanupProfile");
+                cleanupProfile.SelectedIndex = 1;
+                WaitFor(() => files.ItemCount == 2, "both files with verified modernization corrections");
+                CheckBox extraFile = Assert.Single(plan.GetVisualDescendants().OfType<CheckBox>(), check => check.Content is "extra.cpp");
+                files.SelectedItem = extraFile.DataContext;
+                WaitFor(() => plan.GetVisualDescendants().OfType<CheckBox>().Any(check => check.Content is "Use an alias declaration"),
+                    "the selectable typedef correction");
+                CheckBox alias = Assert.Single(plan.GetVisualDescendants().OfType<CheckBox>(), check => check.Content is "Use an alias declaration");
+                alias.IsChecked = false;
+                Assert.Contains("typedef int Count;", File.ReadAllText(extra), StringComparison.Ordinal);
+                alias.IsChecked = true;
                 Capture(plan, "inspection-cleanup");
                 Ui.ClickButton(plan, "Apply Cleanup");
                 Assert.Contains("return nullptr;", document.Text.Snapshot.ToString(), StringComparison.Ordinal);
                 Assert.Equal(original, File.ReadAllText(file));
                 Assert.Contains("return nullptr;", File.ReadAllText(extra), StringComparison.Ordinal);
+                Assert.Contains("using Count = int;", File.ReadAllText(extra), StringComparison.Ordinal);
 
                 SettingsDialog settings = window.ShowSettings();
                 settings.Page = SettingsDialog.CppInspectionsPage;
