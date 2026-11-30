@@ -9,15 +9,24 @@ public enum InspectionCategory { Correctness, Performance, ModernCpp, Lifetime, 
 public enum InspectionProvider { ClangTidy, PerformanceInsights, ModuleIntelligence }
 public enum InspectionProfile { Recommended, Strict, Performance, ModernCpp, Minimal }
 
+public sealed record InspectionOption(string Id, string Title, bool DefaultValue, bool WithholdFixWhenEnabled = false);
+
 public sealed record InspectionRule(string Id, string Title, InspectionCategory Category, InspectionProvider Provider,
     InspectionSeverity Severity, bool DefaultEnabled, bool Cleanup = false, int MinimumCpp = 0)
 {
+    public ImmutableArray<InspectionOption> Options { get; init; } = [];
+
     public string? Documentation => Provider == InspectionProvider.ClangTidy
         ? $"https://clang.llvm.org/extra/clang-tidy/checks/{Id[..Id.IndexOf('-')]}/{Id[(Id.IndexOf('-') + 1)..]}.html"
         : null;
 }
 
-public sealed record InspectionOverride(bool? Enabled = null, InspectionSeverity? Severity = null);
+public sealed record InspectionOverride(bool? Enabled = null, InspectionSeverity? Severity = null)
+{
+    public ImmutableDictionary<string, bool>? Options { get; init; }
+    [JsonIgnore]
+    public bool IsEmpty => Enabled is null && Severity is null && Options is not { Count: > 0 };
+}
 
 public sealed record InspectionPreferences
 {
@@ -28,7 +37,10 @@ public sealed record InspectionPreferences
     public ImmutableDictionary<InspectionCategory, InspectionOverride> Categories { get; init; } = ImmutableDictionary<InspectionCategory, InspectionOverride>.Empty;
 }
 
-public sealed record EffectiveInspection(InspectionRule Rule, bool Enabled, InspectionSeverity Severity, string Origin);
+public sealed record EffectiveInspection(InspectionRule Rule, bool Enabled, InspectionSeverity Severity, string Origin)
+{
+    public ImmutableDictionary<string, bool> Options { get; init; } = ImmutableDictionary<string, bool>.Empty;
+}
 
 public static class InspectionCatalog
 {
@@ -39,9 +51,12 @@ public static class InspectionCatalog
         Tidy("modernize-use-override", "Mark overrides explicitly", InspectionCategory.ModernCpp, InspectionSeverity.Suggestion, minimumCpp: 11, enabled: false),
         Tidy("modernize-use-using", "Use an alias declaration", InspectionCategory.ModernCpp, InspectionSeverity.Suggestion, minimumCpp: 11, enabled: false),
         Tidy("readability-simplify-boolean-expr", "Simplify boolean expressions", InspectionCategory.Readability, InspectionSeverity.Suggestion, enabled: false),
-        Tidy("performance-for-range-copy", "Avoid unnecessary range loop copies", InspectionCategory.Performance, InspectionSeverity.Suggestion, minimumCpp: 11),
+        Tidy("performance-for-range-copy", "Avoid unnecessary range loop copies", InspectionCategory.Performance, InspectionSeverity.Suggestion, minimumCpp: 11)
+            with { Options = [new("WarnOnAllAutoCopies", "Also report intentional auto copies", false, WithholdFixWhenEnabled: true)] },
         Tidy("performance-unnecessary-copy-initialization", "Unnecessary copy initialization", InspectionCategory.Performance, InspectionSeverity.Suggestion),
-        Tidy("performance-move-const-arg", "Move from const data", InspectionCategory.Performance, InspectionSeverity.Suggestion, minimumCpp: 11, enabled: false),
+        Tidy("performance-move-const-arg", "Move from const data", InspectionCategory.Performance, InspectionSeverity.Suggestion, minimumCpp: 11, enabled: false)
+            with { Options = [new("CheckMoveToConstRef", "Check moves passed to const references", true),
+                new("CheckTriviallyCopyableMove", "Check moves of trivially copyable types", true)] },
         Tidy("bugprone-use-after-move", "Possible use after move", InspectionCategory.Lifetime, InspectionSeverity.Warning, minimumCpp: 11, enabled: false),
         .. Enum.GetValues<Performance.PerformanceCategory>().Select(category => new InspectionRule(PerformanceId(category), category.ToString(),
             InspectionCategory.Performance, InspectionProvider.PerformanceInsights, InspectionSeverity.Hint, true)),
@@ -73,6 +88,17 @@ public static class InspectionCatalog
         {
             throw new JsonException("The inspection profile has an unsupported schema or unknown rule.");
         }
+        foreach ((string id, InspectionOverride setting) in settings.Rules)
+        {
+            if (setting.Options?.Keys.FirstOrDefault(key => !Find(id)!.Options.Any(option => option.Id == key)) is { } unknown)
+            {
+                throw new JsonException($"Inspection {id} does not support the option {unknown}.");
+            }
+        }
+        if (settings.Categories.Values.Any(setting => setting.Options is { Count: > 0 }))
+        {
+            throw new JsonException("Inspection options belong to individual rules.");
+        }
         return settings;
     }
 
@@ -94,7 +120,10 @@ public static class InspectionCatalog
                 InspectionProfile.ModernCpp => rule.Category is InspectionCategory.ModernCpp or InspectionCategory.Readability,
                 _ => rule.DefaultEnabled,
             };
-            EffectiveInspection setting = new(rule, enabled, rule.Severity, profileOrigin);
+            EffectiveInspection setting = new(rule, enabled, rule.Severity, profileOrigin)
+            {
+                Options = rule.Options.ToImmutableDictionary(option => option.Id, option => option.DefaultValue, StringComparer.Ordinal),
+            };
             setting = Override(setting, user.Categories.GetValueOrDefault(rule.Category), "User category");
             setting = Override(setting, user.Rules.GetValueOrDefault(rule.Id), "User rule");
             setting = Override(setting, project?.Categories.GetValueOrDefault(rule.Category), "Project category");
@@ -102,9 +131,20 @@ public static class InspectionCatalog
         })];
     }
 
-    private static EffectiveInspection Override(EffectiveInspection setting, InspectionOverride? change, string origin) =>
-        change is null || change is { Enabled: null, Severity: null } ? setting
-            : setting with { Enabled = change.Enabled ?? setting.Enabled, Severity = change.Severity ?? setting.Severity, Origin = origin };
+    private static EffectiveInspection Override(EffectiveInspection setting, InspectionOverride? change, string origin)
+    {
+        if (change is null || change.IsEmpty)
+        {
+            return setting;
+        }
+        ImmutableDictionary<string, bool> options = setting.Options;
+        if (change.Options is { Count: > 0 } changes && (origin is "User rule" or "Project rule"))
+        {
+            options = options.SetItems(changes.Where(option => options.ContainsKey(option.Key)));
+        }
+        return setting with { Enabled = change.Enabled ?? setting.Enabled, Severity = change.Severity ?? setting.Severity,
+            Options = options, Origin = change is { Enabled: null, Severity: null } ? setting.Origin : origin };
+    }
 
     private static InspectionRule Tidy(string id, string title, InspectionCategory category, InspectionSeverity severity,
         bool cleanup = false, int minimumCpp = 0, bool enabled = true) => new(id, title, category, InspectionProvider.ClangTidy,

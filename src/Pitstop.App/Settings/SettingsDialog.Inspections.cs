@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -23,6 +24,7 @@ public sealed partial class SettingsDialog
         Button export = new() { Content = "Export Profile" };
         ComboBox enabled = new() { ItemsSource = new[] { "Use profile", "Enabled", "Disabled" } };
         ComboBox severity = new() { ItemsSource = new[] { "Use profile" }.Concat(Enum.GetNames<InspectionSeverity>()).ToArray() };
+        StackPanel optionFields = new() { Spacing = Gaps.Small };
         TextBlock details = new() { TextWrapping = TextWrapping.Wrap };
         TextBlock status = FormRows.Note(ProjectInspections is null ? "User profile" : "User profile with project overrides");
         CheckBox automatic = Check(Working.CppInspectOnEdit, value => Change(all => all with { CppInspectOnEdit = value }));
@@ -33,11 +35,13 @@ public sealed partial class SettingsDialog
             TextBlock rule = new() { TextTrimming = TextTrimming.CharacterEllipsis };
             return rule.Showing<InspectionRule>(item => rule.Text = $"{item.Category} · {item.Title}");
         });
-        PaneSplit split = new(rules, new StackPanel
+        StackPanel fields = new()
         {
             Margin = new Thickness(Gaps.Normal, 0), Spacing = Gaps.Small,
-            Children = { details, FormRows.Of("Enablement", enabled), FormRows.Of("Severity", severity) },
-        }, "1*,1,1*");
+            Children = { details, FormRows.Of("Enablement", enabled), FormRows.Of("Severity", severity), optionFields },
+        };
+        FormRows.Scope(fields);
+        PaneSplit split = new(rules, fields, "1*,1,1*");
         AddPage(CppInspectionsPage, new StackPanel
         {
             Spacing = Gaps.Small,
@@ -50,6 +54,8 @@ public sealed partial class SettingsDialog
         }, "clang-tidy c++ checks profiles severity warnings refactoring cleanup");
 
         bool updating = false;
+        InspectionRule? displayedRule = null;
+        Dictionary<string, (ComboBox Choice, TextBlock Effective)> optionControls = [];
         profiles.SelectionChanged += (_, _) =>
         {
             if (!updating && profiles.SelectedItem is InspectionProfile profile)
@@ -78,11 +84,16 @@ public sealed partial class SettingsDialog
             {
                 return;
             }
-            InspectionOverride value = new(enabled.SelectedIndex == 0 ? null : enabled.SelectedIndex == 1,
-                severity.SelectedIndex > 0 ? (InspectionSeverity)(severity.SelectedIndex - 1) : null);
+            InspectionOverride local = Working.CppInspections.Rules.GetValueOrDefault(rule.Id) ?? new();
+            SetRule(rule, local with { Enabled = enabled.SelectedIndex <= 0 ? null : enabled.SelectedIndex == 1,
+                Severity = severity.SelectedIndex > 0 ? (InspectionSeverity)(severity.SelectedIndex - 1) : null });
+        }
+
+        void SetRule(InspectionRule rule, InspectionOverride value)
+        {
             Change(all => all with { CppInspections = all.CppInspections with
             {
-                Rules = value is { Enabled: null, Severity: null } ? all.CppInspections.Rules.Remove(rule.Id)
+                Rules = value.IsEmpty ? all.CppInspections.Rules.Remove(rule.Id)
                     : all.CppInspections.Rules.SetItem(rule.Id, value),
             } });
             Describe();
@@ -91,14 +102,33 @@ public sealed partial class SettingsDialog
         void Describe()
         {
             updating = true;
-            if (rules.SelectedItem is InspectionRule rule)
+            InspectionRule? chosen = rules.SelectedItem as InspectionRule;
+            if (chosen != displayedRule)
+            {
+                displayedRule = chosen;
+                optionControls.Clear();
+                optionFields.Children.Clear();
+                if (chosen is not null)
+                {
+                    AddOptions(chosen);
+                }
+            }
+            if (chosen is { } rule)
             {
                 InspectionOverride? local = Working.CppInspections.Rules.GetValueOrDefault(rule.Id);
                 EffectiveInspection effective = InspectionCatalog.Resolve(Working.CppInspections, ProjectInspections).Single(item => item.Rule.Id == rule.Id);
-                details.Text = $"{rule.Title}\n{rule.Id}\n{rule.Provider}\n\n{(effective.Enabled ? effective.Severity.ToString() : "Off")} · {effective.Origin}";
+                string compatibility = rule.MinimumCpp == 0 ? "" : $" · C++{rule.MinimumCpp} or later";
+                details.Text = $"{rule.Title}\n{rule.Id}\n{rule.Provider}{compatibility}\n\n{(effective.Enabled ? effective.Severity.ToString() : "Off")} · {effective.Origin}";
                 enabled.SelectedIndex = local?.Enabled is bool on ? on ? 1 : 2 : 0;
                 severity.SelectedIndex = local?.Severity is { } level ? (int)level + 1 : 0;
                 enabled.IsEnabled = severity.IsEnabled = true;
+                foreach ((string id, (ComboBox Choice, TextBlock Note) controls) in optionControls)
+                {
+                    controls.Choice.SelectedIndex = local?.Options?.TryGetValue(id, out bool value) == true ? value ? 1 : 2 : 0;
+                    string origin = ProjectInspections?.Rules.GetValueOrDefault(rule.Id)?.Options?.ContainsKey(id) == true ? "Project rule"
+                        : controls.Choice.SelectedIndex > 0 ? "User rule" : "Default";
+                    controls.Note.Text = $"{(effective.Options[id] ? "Enabled" : "Disabled")} · {origin}";
+                }
             }
             else
             {
@@ -106,6 +136,28 @@ public sealed partial class SettingsDialog
                 enabled.IsEnabled = severity.IsEnabled = false;
             }
             updating = false;
+        }
+
+        void AddOptions(InspectionRule rule)
+        {
+            foreach (InspectionOption option in rule.Options)
+            {
+                ComboBox choice = new() { ItemsSource = new[] { "Use default", "Enabled", "Disabled" } };
+                TextBlock note = FormRows.Note("");
+                AutomationProperties.SetName(choice, option.Title);
+                optionControls.Add(option.Id, (choice, note));
+                optionFields.Children.Add(FormRows.Of(option.Title, choice, [note]));
+                choice.SelectionChanged += (_, _) =>
+                {
+                    if (updating || displayedRule != rule)
+                    {
+                        return;
+                    }
+                    InspectionOverride local = Working.CppInspections.Rules.GetValueOrDefault(rule.Id) ?? new();
+                    ImmutableDictionary<string, bool> options = local.Options ?? ImmutableDictionary<string, bool>.Empty;
+                    SetRule(rule, local with { Options = choice.SelectedIndex <= 0 ? options.Remove(option.Id) : options.SetItem(option.Id, choice.SelectedIndex == 1) });
+                };
+            }
         }
 
         void Filter()

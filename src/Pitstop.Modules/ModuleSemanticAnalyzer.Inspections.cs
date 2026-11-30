@@ -85,9 +85,13 @@ public sealed partial class ModuleSemanticAnalyzer
             string[] arguments = [row.Compiler, "--no-default-config", .. library, .. flags, "-fno-implicit-modules", "-fno-implicit-module-maps", "-ferror-limit=10", "-c", row.Source];
             AtomicFile.Write(privateFiles.FilePath("compile_commands.json"),
                 JsonSerializer.SerializeToUtf8Bytes(new[] { new { directory = row.Directory, file = row.Source, arguments } }));
+            Dictionary<string, string> checkOptions = active.Values.SelectMany(setting => setting.Options.Select(option =>
+                (Key: $"{setting.Rule.Id}.{option.Key}", Value: option.Value ? "true" : "false")))
+                .ToDictionary(option => option.Key, option => option.Value, StringComparer.Ordinal);
+            string configuration = JsonSerializer.Serialize(new { InheritParentConfig = false, FormatStyle = "none", CheckOptions = checkOptions });
             string[] options =
             [
-                "--config={\"InheritParentConfig\":false,\"FormatStyle\":\"none\"}",
+                "--config=" + configuration,
                 "--checks=-*," + string.Join(',', active.Keys), "--quiet", "--export-fixes=" + report,
                 "-p=" + privateFiles.DirectoryPath, .. (overlay is null ? Array.Empty<string>() : new[] { "--vfsoverlay=" + overlay }), row.Source,
             ];

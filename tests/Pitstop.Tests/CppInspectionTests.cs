@@ -144,6 +144,17 @@ public sealed class CppInspectionTests : McpRig
 
                 SettingsDialog settings = window.ShowSettings();
                 settings.Page = SettingsDialog.CppInspectionsPage;
+                Ui.Settle();
+                ComboBox presets = Assert.Single(settings.GetVisualDescendants().OfType<ComboBox>(),
+                    picker => AutomationProperties.GetName(picker) == "Inspection profile");
+                presets.SelectedItem = InspectionProfile.Strict;
+                ListBox inspectionRules = Assert.Single(settings.GetVisualDescendants().OfType<ListBox>(), list => list.Name == "CppInspectionRules");
+                inspectionRules.SelectedItem = InspectionCatalog.Find("performance-move-const-arg");
+                Ui.Settle();
+                ComboBox trivialMoves = Assert.Single(settings.GetVisualDescendants().OfType<ComboBox>(),
+                    picker => AutomationProperties.GetName(picker) == "Check moves of trivially copyable types");
+                trivialMoves.SelectedIndex = 2;
+                Assert.False(settings.Working.CppInspections.Rules["performance-move-const-arg"].Options!["CheckTriviallyCopyableMove"]);
                 Capture(settings, "inspection-settings");
                 settings.Close();
             }

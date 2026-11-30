@@ -32,6 +32,27 @@ public sealed class InspectionCatalogTests
     }
 
     [Fact]
+    public void Validated_boolean_options_merge_per_rule_and_round_trip()
+    {
+        const string id = "performance-move-const-arg";
+        InspectionPreferences user = InspectionCatalog.Parse("""
+            {"rules":{"performance-move-const-arg":{"enabled":true,"options":{"CheckTriviallyCopyableMove":false,"CheckMoveToConstRef":false}}}}
+            """);
+        InspectionPreferences project = InspectionCatalog.Parse("""
+            {"rules":{"performance-move-const-arg":{"options":{"CheckTriviallyCopyableMove":true}}}}
+            """);
+        EffectiveInspection rule = InspectionCatalog.Resolve(InspectionCatalog.Parse(InspectionCatalog.Serialize(user)), project)
+            .Single(item => item.Rule.Id == id);
+        Assert.True(rule.Enabled);
+        Assert.True(rule.Options["CheckTriviallyCopyableMove"]);
+        Assert.False(rule.Options["CheckMoveToConstRef"]);
+        Assert.Equal("User rule", rule.Origin);
+        Assert.Throws<JsonException>(() => InspectionCatalog.Parse("""{"rules":{"performance-move-const-arg":{"options":{"UnknownOption":true}}}}"""));
+        Assert.Throws<JsonException>(() => InspectionCatalog.Parse("""{"categories":{"performance":{"options":{"CheckMoveToConstRef":false}}}}"""));
+        Assert.Throws<JsonException>(() => InspectionCatalog.Parse("""{"rules":{"performance-move-const-arg":{"options":{"CheckMoveToConstRef": "false"}}}}"""));
+    }
+
+    [Fact]
     public void Report_maps_unicode_offsets_and_rejects_foreign_replacements()
     {
         string file = Path.GetFullPath("test.cpp");
@@ -92,7 +113,13 @@ public sealed class InspectionCatalogTests
             string database = Path.Combine(root, "compile_commands.json");
             string bin = Path.Combine(llvm!, "bin");
             string compiler = Path.Combine(bin, "clang++.exe");
-            File.WriteAllText(file, "int *example() { return 0; }");
+            File.WriteAllText(file, """
+                #include <string>
+                #include <utility>
+                int *example() { return 0; }
+                int take(int x) { return std::move(x); }
+                void clear_copies(std::string (&values)[2]) { for (auto value : values) value.clear(); }
+                """);
             string[] arguments = [compiler, "-std=c++17", "-c", file, "-o", output];
             File.WriteAllText(database, JsonSerializer.Serialize(new[] { new { directory = root, file, arguments } }));
             RecordedWorkspace workspace = new(root, new(database, database));
@@ -105,6 +132,23 @@ public sealed class InspectionCatalogTests
             Assert.True(result.Status == InspectionStatus.Ready, result.Detail);
             Assert.Equal("sample", result.Context.Target);
             Assert.Single(result.Findings, finding => finding.RuleId == "modernize-use-nullptr");
+            InspectionPreferences moves = InspectionCatalog.Parse("""
+                {"rules":{"performance-move-const-arg":{"enabled":true}}}
+                """);
+            InspectionPreferences noTrivialMoves = InspectionCatalog.Parse("""
+                {"rules":{
+                    "performance-move-const-arg":{"options":{"CheckTriviallyCopyableMove":false}},
+                    "performance-for-range-copy":{"options":{"WarnOnAllAutoCopies":true}}
+                }}
+                """);
+            InspectionSnapshot on = await analyzer.InspectAsync(workspace, request, state, InspectionCatalog.Resolve(moves), cancel);
+            InspectionSnapshot off = await analyzer.InspectAsync(workspace, request, state, InspectionCatalog.Resolve(moves, noTrivialMoves), cancel);
+            Assert.True(on.Status == InspectionStatus.Ready, on.Detail);
+            Assert.True(off.Status == InspectionStatus.Ready, off.Detail);
+            Assert.Single(on.Findings, finding => finding.RuleId == "performance-move-const-arg");
+            Assert.DoesNotContain(off.Findings, finding => finding.RuleId == "performance-move-const-arg");
+            Assert.DoesNotContain(on.Findings, finding => finding.RuleId == "performance-for-range-copy");
+            Assert.Empty(Assert.Single(off.Findings, finding => finding.RuleId == "performance-for-range-copy").Fix);
             arguments[2] = "@project-controlled-arguments";
             File.WriteAllText(database, JsonSerializer.Serialize(new[] { new { directory = root, file, arguments } }));
             InspectionSnapshot refused = await analyzer.InspectAsync(workspace, request, state, InspectionCatalog.Resolve(new()), cancel);

@@ -58,6 +58,10 @@ internal static class ClangTidyReport
             ImmutableArray<InspectionEdit> edits = ReadEdits(message, file, directory, positions);
             ModuleSourceRange range = edits.FirstOrDefault(edit => edit.Range.Start <= offset && offset < edit.Range.End)?.Range
                 ?? new(offset, offset < positions[^1] ? 1 : 0);
+            if (rule.Rule.Options.Any(option => option.WithholdFixWhenEnabled && rule.Options.GetValueOrDefault(option.Id)))
+            {
+                edits = [];
+            }
             ImmutableArray<ModuleSourceRange> related = Child(diagnosis, "Notes") is YamlSequenceNode notes
                 ? [.. notes.Children.Where(note => InSource(note, "FilePath", file, directory) && Offset(note, "FileOffset", positions, out _))
                     .Select(note => { Offset(note, "FileOffset", positions, out int at); return new ModuleSourceRange(at, 0); })]
