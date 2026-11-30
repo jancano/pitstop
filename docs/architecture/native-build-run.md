@@ -2,6 +2,8 @@
 
 Pitstop builds and runs evaluated Xmake targets through the existing Build, Run, Problems, and Terminal windows. The reference profile is Windows x64 with Xmake/Xrepo 3.1.2 and LLVM-MinGW 23.1.6 with libc++. See the [toolchain validation](cpp-toolchain.md), [workspace provider](xmake-workspaces.md), and [clangd integration](cpp-language-intelligence.md).
 
+For the CMake provider, configure a trusted Ninja tree first and select one of its evaluated executable targets. Build, terminal launch and diagnostics use the same desktop controllers. [CMake workspaces](cmake-integration.md)
+
 ## Using the IDE
 
 1. Configure a trusted fixture with the reference toolchain and open its folder. Grant trust and wait for the Explorer to show the evaluated targets and active configuration.

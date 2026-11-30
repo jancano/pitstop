@@ -2,6 +2,8 @@
 
 Pitstop connects clangd to evaluated Xmake workspaces. The reference profile is Windows x64, Xmake 3.1.2, LLVM-MinGW 23.1.6, and libc++. [Phase 1 toolchain results](cpp-toolchain.md) · [Phase 2 workspace architecture](xmake-workspaces.md)
 
+Both evaluated Xmake and CMake workspaces supply clangd contexts. The CMake provider validates its Ninja commands and tracks the compiler-generated module maps used by the active configuration. [CMake workspaces](cmake-integration.md)
+
 ## Setup
 
 Configure the project as described in the Xmake workspace guide. Launch Pitstop with LLVM-MinGW's `bin` directory on PATH, set `PITSTOP_LLVM_BIN` to that directory, or set `PITSTOP_CLANGD` to the full executable path. The executable override takes precedence. Windows discovery also checks the conventional LLVM install directory. Open the folder, grant workspace trust, and open a native source file. The language status shows clangd, the active target context when available, and startup, refresh, or failure details.

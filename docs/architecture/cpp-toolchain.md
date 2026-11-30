@@ -1,6 +1,6 @@
 # C++ toolchain for Hello Modules
 
-C++ Performance Insights uses the verified LLVM-MinGW 23.1.6 Windows x64 compiler and its libc++ headers through the active Xmake compilation context. [Performance Insights and toolchain limits](cpp-performance-insights.md)
+C++ Performance Insights uses the verified LLVM-MinGW 23.1.6 Windows x64 compiler and its libc++ headers through the active evaluated native compilation context. [Performance Insights and toolchain limits](cpp-performance-insights.md)
 
 Phase 1 validates native tools in standalone fixtures on Windows x64. The probe in `tools/Pitstop.CppProbe` reuses the existing process and LSP libraries. The IDE does not load the fixtures.
 
@@ -9,6 +9,8 @@ Phase 1 validates native tools in standalone fixtures on Windows x64. The probe 
 Open **Settings → Native Toolchains**. **Find Installed** looks for Clang, GCC and MSVC on PATH and in common installation locations, reads compiler versions and adds profiles for those installations. Use the **+** button to select a compiler from another installation. Each profile saves its own tool paths. Long paths keep the executable name visible. Click the field to edit or copy the full path. **Check Paths** fills in discovered paths and puts errors and a path picker under the affected field. **Advanced** contains additional tools and their checks. **Test Build** compiles and links a two-file C++17 sample in a temporary folder using the selected compiler. The build and path checks show separate results and retain them when switching profiles in the same settings window. Editing a path clears the previous results for that profile.
 
 Select a profile, choose **Set Active**, then apply the settings. Pitstop uses the profile for tool discovery and adds its command directories to new integrated terminal tabs. **Automatic** keeps the original environment and path overrides. Xmake continues to select the compiler and SDK for project builds. MSVC requires the Visual Studio developer environment when used from a terminal.
+
+For CMake workspaces, **Advanced** exposes the CMake and Ninja executables. Configure presets or the compiler fields in **Configure CMake Project** control the build tree's compiler. The verified combination uses CMake 4.3.1, Ninja 1.13.2 and LLVM-MinGW 23.1.6. [CMake configuration](cmake-integration.md#open-configure-and-build)
 
 ## Install from Pitstop
 

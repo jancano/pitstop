@@ -10,8 +10,8 @@ The workspace also exposes installed package bindings. A binding includes its ev
 
 Locked restore and the complete solution build passed with zero warnings and errors. The focused module suite recorded five passes and skipped its opt-in scale benchmark. A synthetic provider resolved target ownership from its own output layout. Four focused headless checks passed, covering deterministic command selection, module navigation and saved-interface refresh with clangd, and real module scanning across Xmake configurations. These are focused checks for this boundary change.
 
-## Future CMake provider
+## CMake provider
 
-Code Analysis uses the same `INativeWorkspace` boundary for authoritative compilation rows and target ownership. The IDE session adapter currently binds it to evaluated Xmake workspaces. [C++ Code Intelligence](code-intelligence-foundation.md)
+Code Analysis uses the same `INativeWorkspace` boundary for evaluated compilation rows and target ownership. The IDE selects an active Xmake or CMake session for its shared native consumers. [C++ Code Intelligence](code-intelligence-foundation.md)
 
-A CMake provider can use the File API codemodel for target identity, sources, dependencies, compile groups and artifacts. Presets can supply configuration and toolchain identity. A provider-owned mapping from compilation database commands to codemodel targets can resolve shared-source ownership. Once a supported generator emits usable commands, clangd and P1689 can consume those commands through the same boundary. CMake build operations, CTest discovery, external package integrations and project editing will need their own capabilities when concrete consumers exist. CMake evaluation and execution must go through workspace trust and the existing cancellation lifecycle.
+`Pitstop.CMake` consumes File API codemodel, cache, toolchains and input replies for the selected Ninja tree. It resolves shared-source ownership from evaluated source membership and the per-target object path. The shared interface distinguishes the authoritative compilation database, an optional provider-evaluated view of compiler bindings, and the semantic database. An external analysis directory requires a verified provider build tree. [CMake workspaces](cmake-integration.md)

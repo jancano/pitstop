@@ -1,12 +1,12 @@
 # C++ Performance Insights
 
-Pitstop uses the installed Clang to identify source-level C++ operations in the active Xmake compilation context. Evidence for selected copies, moves and storage is distinct from library behavior, possible runtime effects and optimization opportunities. Runtime counts and physical memory placement need separate evidence.
+Pitstop uses the installed Clang to identify source-level C++ operations in the active native compilation context. Evidence for selected copies, moves and storage is distinct from library behavior, possible runtime effects and optimization opportunities. Runtime counts and physical memory placement need separate evidence.
 
-The verified profile is Windows x64, LLVM-MinGW 23.1.6 with libc++, Xmake/Xrepo 3.1.2 and C++23 or C++26. Other profiles and files without an evaluated C++ command show an unavailable state. [Compiler and analyzer probes](cpp-performance-probes.md)
+The verified profile is Windows x64 with LLVM-MinGW 23.1.6 and libc++. It includes Xmake/Xrepo 3.1.2 and the CMake 4.3.1 Ninja provider. A CMake command awaiting module maps needs a build before it can supply complete compiler evidence. Files without an eligible command show an unavailable state. [Compiler and analyzer probes](cpp-performance-probes.md) · [CMake verification](cmake-phase12-verification.md)
 
 ## Use Performance Insights
 
-- Choose **View → Toggle C++ Performance Overlay** while editing a source in a trusted Xmake workspace. The temporary overlay uses solid underlines with details on hover. It includes quiet facts such as storage duration, trivial copies and reference binding. Toggle it again to use your saved preferences.
+- Choose **View → Toggle C++ Performance Overlay** while editing a source in a trusted, configured Xmake or CMake workspace. The temporary overlay uses solid underlines with details on hover. It includes quiet facts such as storage duration, trivial copies and reference binding. Toggle it again to use your saved preferences.
 - In **Settings → C++ Performance Insights**, enable automatic analysis, choose underlines, hints, both or Explorer only, and select inspection groups. **Include low-impact details** enables additional storage, lifetime and reference annotations. Automatic analysis and visual hints are off initially.
 - Hover a marked expression or hint. The card explains the operation and the evidence. Inspect the initialization around `std::move` to see whether Clang selected a copy, move or reference binding. **Named return value candidate** means optional elision. **Direct construction from a prvalue** shows where the language constructs the destination directly.
 - Open **View → Performance Insights**, choose a scope, then **Analyze**. Search by name, file, type or finding, or filter by category or evidence. Select **Go to Source** for the site and **Go to Declaration** when available. Counts describe static findings. A workspace pass is explicit and bounded to 80 files. Narrow the scope to inspect other files.

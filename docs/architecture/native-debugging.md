@@ -2,6 +2,8 @@
 
 Pitstop debugs evaluated executable targets with the official LLVM `lldb-dap` adapter. The desktop and MCP use the same debugger session, source breakpoints and process ownership. Windows x64 is the verified profile with Xmake and Xrepo 3.1.2, LLVM-MinGW Clang and LLDB 23.1.6, and libc++. Xmake Debug builds on this profile provide PE/COFF images with DWARF symbols. [Debugger foundation and actual adapter capabilities](native-debugger-foundation.md)
 
+The same LLDB session can launch a CMake executable from an evaluated Ninja tree. The CMake launch plan uses the File API artifact and the current Build gate. [CMake run and debug](cmake-integration.md#open-configure-and-build)
+
 ## Debug Hello Modules
 
 1. Install Xmake 3.1.2 and the LLVM-MinGW UCRT distribution from the reference profile. Put both `bin` directories on PATH. Under **Settings → Native Toolchains**, use **Detect Toolchains** to check LLDB, or enter the full path of `lldb-dap.exe`. The reference LLVM-MinGW distribution already contains it. [Toolchain setup](cpp-toolchain.md)

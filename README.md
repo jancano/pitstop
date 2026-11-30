@@ -1,6 +1,6 @@
 # Pitstop
 
-Pitstop is an open-source, modules-first C and C++ IDE. It uses evaluated Xmake projects, clangd, and compiler dependency scans to show how named modules, partitions and targets fit together. Windows x64 is the reference platform, with native validation for C and for C++23 and C++26.
+Pitstop is an open-source, modules-first C and C++ IDE. It uses evaluated Xmake and CMake projects, clangd, and compiler dependency scans to show how named modules, partitions and targets fit together. Windows x64 is the reference platform, with native validation for C and for C++23 and C++26.
 
 ![Pitstop showing a module interface, its partition and their consumers in the dark theme](docs/screenshots/module-graph-dark.png)
 
@@ -20,7 +20,7 @@ The Windows installer is `Pitstop-windows-x64.exe`. The portable package is `Pit
 
 ## Quick start
 
-Choose **New Project** from the welcome screen or **File → New Project**. Pick an Xmake template and a compiler-verified language standard. Review the generated files, then create the project in a new directory. Pitstop opens the generated folder through normal workspace trust. For the Windows reference toolchain, configure the new project with the documented Xmake options if Xmake cannot select the toolchain on its own. [Native project setup](docs/architecture/xmake-workspaces.md) · [Local templates](docs/templates/authoring.md)
+Choose **New Project** from the welcome screen or **File → New Project**. Pick an Xmake or CMake template and a compiler-verified language standard. Review the generated files, then create the project in a new directory. Pitstop opens the generated folder through normal workspace trust. [Xmake setup](docs/architecture/xmake-workspaces.md) · [CMake setup](docs/architecture/cmake-integration.md) · [Local templates](docs/templates/authoring.md)
 
 1. Configure the [Hello Modules example](examples/hello-modules) with the reference tools. Open the folder containing its `xmake.lua` in Pitstop and grant trust after reviewing the script.
 2. Select **Xmake: hello-modules** in the toolbar and choose **Build** or **Run**. The executable prints `Hello, modules!`.
@@ -31,7 +31,7 @@ To add a native dependency, open a trusted Xmake project and choose **Tools → 
 
 ## What Pitstop supports
 
-- Xmake targets, source membership, dependencies, and active build configuration in the Explorer.
+- Xmake and CMake targets, source membership, dependencies, and active build configuration in the Explorer. CMake uses single-configuration Ninja in the verified profile. [CMake workspaces](docs/architecture/cmake-integration.md)
 - clangd completion, diagnostics, hover, navigation, reference search, and formatting. Saved interface changes trigger semantic recovery with open buffers preserved.
 - A Module Explorer and dependency graph built from compiler evidence. Follow providers, navigate partitions, inspect direct consumers and potential transitive impact, and create module source files with an editable Xmake membership suggestion when needed.
 - Inspect compiler-confirmed module declarations, implementations and re-exports. Complete symbols with verified module imports, select the analysis target for shared files, and preview module and partition renames. [Advanced module workflows](docs/architecture/advanced-module-intelligence.md#workflows)
@@ -52,7 +52,7 @@ The editor, Git, terminal and shared debugger infrastructure come from Passenger
 
 Performance Insights covers the verified Windows Clang profile. Library effects depend on resolved declarations, and availability for imported SDK declarations is limited by Clang's AST projection. Native runtime profiling is a later milestone. [Performance capability and verification report](docs/architecture/cpp-performance-insights.md#verification)
 
-The alpha validates the reference Windows x64 profile. Other Windows toolchains and Linux and macOS native workflows remain unverified. Native debugging supports evaluated default Xmake run behavior. Targets with custom run hooks require a different strategy. Unsaved module interface changes can remain stale in consumers. Module API coverage depends on compiler evidence and the selected configuration. The graph shows compilation reachability and Xmake controls which units rebuild. Included or hand-written package bindings need direct Lua edits. [Module capability and readiness report](docs/architecture/advanced-module-intelligence.md#verification-and-readiness) · [Debugger limitations](docs/architecture/advanced-native-debugging.md) · [Package manager limitations](docs/architecture/xrepo-package-management.md#mcp-and-remaining-scope)
+The alpha validates the reference Windows x64 profile. Other Windows toolchains and Linux and macOS native workflows remain unverified. Native debugging launches evaluated Ninja artifacts and Xmake targets with default run behavior. Unsaved module interface changes can remain stale in consumers. Module API coverage depends on compiler evidence and the selected configuration. The project system controls which units rebuild. Included or hand-written Xrepo bindings need direct Lua edits. [CMake readiness](docs/architecture/cmake-phase12-verification.md) · [Module capability and readiness report](docs/architecture/advanced-module-intelligence.md#verification-and-readiness) · [Debugger limitations](docs/architecture/advanced-native-debugging.md) · [Package manager limitations](docs/architecture/xrepo-package-management.md#mcp-and-remaining-scope)
 
 Report problems with the Pitstop version, toolchain versions, and a small reproducer in [GitHub Issues](https://github.com/jancano/pitstop/issues).
 

@@ -2,6 +2,8 @@
 
 Pitstop uses the active trusted Xmake workspace and Clang's P1689 dependency scan to populate the Modules view, Module Dependencies tool window, editor actions, and the read-only `module_workspace` MCP operation. The reference profile is Windows x64, Xmake/Xrepo 3.1.2, LLVM-MinGW and clangd 23.1.6, and libc++. Build and semantic compilation databases continue to follow the [Xmake workspace architecture](xmake-workspaces.md), [C++ editing](cpp-language-intelligence.md), and [native build and run](native-build-run.md).
 
+The CMake provider feeds the same dependency and semantic stages from its evaluated Ninja tree. After CMake builds the module artifacts, Pitstop expands verified module maps in its private replay database. [CMake module evidence](cmake-integration.md#provider-and-evidence)
+
 ## Evidence and model
 
 This document describes the dependency layer. Active source directives, export evidence, implementation ownership and refactoring are covered separately. [Advanced module intelligence](advanced-module-intelligence.md)
