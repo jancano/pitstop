@@ -73,7 +73,7 @@ Run `just test FullyQualifiedName~AgentEventQueueTests 1` to repeat the queue me
 
 ## Readiness boundaries
 
-- Claude Code and ACP are future provider boundaries. Codex's own authentication and conversation storage remain with Codex.
+- Claude Code can run isolated conversations and draft commit messages. Fixture protocol tests cover both paths. Claude workspace editing, MCP and tool approvals and full ACP integration remain outside this support. The earlier real authenticated provider evidence above is for Codex.
 - The task review makes observed IDE build results distinguishable from commands and claims in the provider transcript. Native build evidence covers the evaluated target. Local line and range comments track their file content and can become outdated. The comment editor and list live in task review. The Diff Viewer opens separately.
 - Project scripts with explicitly shared external output directories can defeat ordinary worktree build isolation. The fixture verification uses independently configured per-worktree outputs.
 - Package verification is scoped to the Windows native distribution. Platform behavior on Linux and macOS remains unverified.

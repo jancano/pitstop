@@ -124,6 +124,62 @@ public sealed class AmendCommitProjectionTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task Merge_message_amend_preserves_both_parents_and_describes_the_first_parent_difference()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        using IDisposable ask = WorkspaceTrust.Ask(root);
+        WorkspaceTrust.Trust(root);
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "first.txt"), "common source\n");
+            await TestGit.InitAsync(root);
+            await TestGit.RunAsync(root, "switch", "-qc", "feature");
+            File.WriteAllText(Path.Combine(root, "feature.txt"), "feature result\n");
+            await TestGit.RunAsync(root, "add", "feature.txt");
+            await TestGit.RunAsync(root, "commit", "-qm", "Feature");
+            await TestGit.RunAsync(root, "switch", "-q", "main");
+            File.WriteAllText(Path.Combine(root, "main.txt"), "main-only result\n");
+            await TestGit.RunAsync(root, "add", "main.txt");
+            await TestGit.RunAsync(root, "commit", "-qm", "Main");
+            await TestGit.RunAsync(root, "merge", "--no-ff", "-qm", "Merge feature", "feature");
+            string parents = await TestGit.RunAsync(root, "show", "-s", "--format=%P", "HEAD");
+            Git git = Assert.IsType<Git>((await Git.OpenAsync(root)).Tree);
+            CommitProjection context = await git.ProjectAmendAsync([], false, new Dictionary<string, PartialCommit>(), _ => false, 1000, cancel);
+            Assert.Contains("+feature result", context.Context, StringComparison.Ordinal);
+            Assert.DoesNotContain("main-only result", context.Context, StringComparison.Ordinal);
+            Assert.True((await git.CommitAsync([], "Review merge", amend: true)).Succeeded);
+            Assert.Equal(parents, await TestGit.RunAsync(root, "show", "-s", "--format=%P", "HEAD"));
+        }
+        finally
+        {
+            WorkspaceTrust.TakeBack(root);
+        }
+    }
+
+    [Fact]
+    public async Task Empty_amend_has_no_file_changes_to_send()
+    {
+        using IDisposable ask = WorkspaceTrust.Ask(root);
+        WorkspaceTrust.Trust(root);
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "first.txt"), "original\n");
+            await TestGit.InitAsync(root);
+            await TestGit.RunAsync(root, "commit", "--allow-empty", "-qm", "Empty change");
+            Git git = Assert.IsType<Git>((await Git.OpenAsync(root)).Tree);
+            CommitProjection context = await git.ProjectAmendAsync([], false, new Dictionary<string, PartialCommit>(),
+                _ => false, 1000, TestContext.Current.CancellationToken);
+            Assert.Empty(context.Context);
+            Assert.Equal(0, context.Excluded);
+            Assert.Equal("Empty change", await git.MessageAsync(context.Head));
+        }
+        finally
+        {
+            WorkspaceTrust.TakeBack(root);
+        }
+    }
+
     private static bool IsTextChange(string line) =>
         line.Length > 1 && line[0] is '+' or '-' && line[1] != line[0];
 }
