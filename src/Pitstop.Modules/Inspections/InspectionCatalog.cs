@@ -1,0 +1,112 @@
+using System.Collections.Immutable;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Pitstop.Modules.Inspections;
+
+public enum InspectionSeverity { Off, Hint, Information, Suggestion, Warning, Error }
+public enum InspectionCategory { Correctness, Performance, ModernCpp, Lifetime, Modules, Readability, Portability, Concurrency }
+public enum InspectionProvider { ClangTidy, PerformanceInsights, ModuleIntelligence }
+public enum InspectionProfile { Recommended, Strict, Performance, ModernCpp, Minimal }
+
+public sealed record InspectionRule(string Id, string Title, InspectionCategory Category, InspectionProvider Provider,
+    InspectionSeverity Severity, bool DefaultEnabled, bool Cleanup = false, int MinimumCpp = 0)
+{
+    public string? Documentation => Provider == InspectionProvider.ClangTidy
+        ? $"https://clang.llvm.org/extra/clang-tidy/checks/{Id[..Id.IndexOf('-')]}/{Id[(Id.IndexOf('-') + 1)..]}.html"
+        : null;
+}
+
+public sealed record InspectionOverride(bool? Enabled = null, InspectionSeverity? Severity = null);
+
+public sealed record InspectionPreferences
+{
+    public const int Schema = 1;
+    public int SchemaVersion { get; init; } = Schema;
+    public InspectionProfile? Profile { get; init; }
+    public ImmutableDictionary<string, InspectionOverride> Rules { get; init; } = ImmutableDictionary<string, InspectionOverride>.Empty;
+    public ImmutableDictionary<InspectionCategory, InspectionOverride> Categories { get; init; } = ImmutableDictionary<InspectionCategory, InspectionOverride>.Empty;
+}
+
+public sealed record EffectiveInspection(InspectionRule Rule, bool Enabled, InspectionSeverity Severity, string Origin);
+
+public static class InspectionCatalog
+{
+    public static ImmutableArray<InspectionRule> Rules { get; } =
+    [
+        Tidy("bugprone-suspicious-semicolon", "Suspicious semicolon", InspectionCategory.Correctness, InspectionSeverity.Warning),
+        Tidy("modernize-use-nullptr", "Use nullptr", InspectionCategory.ModernCpp, InspectionSeverity.Suggestion, cleanup: true, minimumCpp: 11),
+        Tidy("modernize-use-override", "Mark overrides explicitly", InspectionCategory.ModernCpp, InspectionSeverity.Suggestion, minimumCpp: 11, enabled: false),
+        Tidy("modernize-use-using", "Use an alias declaration", InspectionCategory.ModernCpp, InspectionSeverity.Suggestion, minimumCpp: 11, enabled: false),
+        Tidy("readability-simplify-boolean-expr", "Simplify boolean expressions", InspectionCategory.Readability, InspectionSeverity.Suggestion, enabled: false),
+        Tidy("performance-for-range-copy", "Avoid unnecessary range loop copies", InspectionCategory.Performance, InspectionSeverity.Suggestion, minimumCpp: 11),
+        Tidy("performance-unnecessary-copy-initialization", "Unnecessary copy initialization", InspectionCategory.Performance, InspectionSeverity.Suggestion),
+        Tidy("performance-move-const-arg", "Move from const data", InspectionCategory.Performance, InspectionSeverity.Suggestion, minimumCpp: 11, enabled: false),
+        Tidy("bugprone-use-after-move", "Possible use after move", InspectionCategory.Lifetime, InspectionSeverity.Warning, minimumCpp: 11, enabled: false),
+        .. Enum.GetValues<Performance.PerformanceCategory>().Select(category => new InspectionRule(PerformanceId(category), category.ToString(),
+            InspectionCategory.Performance, InspectionProvider.PerformanceInsights, InspectionSeverity.Hint, true)),
+        new("pitstop.modules.duplicate-import", "Duplicate named module import", InspectionCategory.Modules,
+            InspectionProvider.ModuleIntelligence, InspectionSeverity.Suggestion, true),
+    ];
+
+    private static readonly ImmutableDictionary<string, InspectionRule> ById = Rules.ToImmutableDictionary(rule => rule.Id, StringComparer.Ordinal);
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        MaxDepth = 12,
+        WriteIndented = true,
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false) },
+    };
+
+    public static InspectionRule? Find(string id) => ById.GetValueOrDefault(id);
+
+    public static string PerformanceId(Performance.PerformanceCategory category) => "pitstop.performance."
+        + (category == Performance.PerformanceCategory.IneffectiveMove ? "ineffective-move" : category.ToString().ToLowerInvariant());
+
+    public static InspectionPreferences Parse(string text)
+    {
+        InspectionPreferences settings = JsonSerializer.Deserialize<InspectionPreferences>(text, Json)
+            ?? throw new JsonException("An inspection profile must be an object.");
+        if (settings.SchemaVersion != InspectionPreferences.Schema || settings.Rules is null || settings.Categories is null
+            || settings.Rules.Any(pair => Find(pair.Key) is null || pair.Value is null) || settings.Categories.Any(pair => pair.Value is null))
+        {
+            throw new JsonException("The inspection profile has an unsupported schema or unknown rule.");
+        }
+        return settings;
+    }
+
+    public static string Serialize(InspectionPreferences preferences) => JsonSerializer.Serialize(preferences, Json);
+
+    public static ImmutableArray<EffectiveInspection> Resolve(InspectionPreferences user, InspectionPreferences? project = null,
+        InspectionProfile? temporary = null)
+    {
+        InspectionProfile profile = temporary ?? project?.Profile ?? user.Profile ?? InspectionProfile.Recommended;
+        string profileOrigin = temporary is not null ? "Analysis profile" : project?.Profile is not null ? "Project profile"
+            : user.Profile is not null ? "User profile" : "Recommended profile";
+        return [.. Rules.Select(rule =>
+        {
+            bool enabled = rule.Provider != InspectionProvider.ClangTidy || profile switch
+            {
+                InspectionProfile.Strict => true,
+                InspectionProfile.Minimal => rule.Category == InspectionCategory.Correctness,
+                InspectionProfile.Performance => rule.Category == InspectionCategory.Performance,
+                InspectionProfile.ModernCpp => rule.Category is InspectionCategory.ModernCpp or InspectionCategory.Readability,
+                _ => rule.DefaultEnabled,
+            };
+            EffectiveInspection setting = new(rule, enabled, rule.Severity, profileOrigin);
+            setting = Override(setting, user.Categories.GetValueOrDefault(rule.Category), "User category");
+            setting = Override(setting, user.Rules.GetValueOrDefault(rule.Id), "User rule");
+            setting = Override(setting, project?.Categories.GetValueOrDefault(rule.Category), "Project category");
+            return Override(setting, project?.Rules.GetValueOrDefault(rule.Id), "Project rule");
+        })];
+    }
+
+    private static EffectiveInspection Override(EffectiveInspection setting, InspectionOverride? change, string origin) =>
+        change is null || change is { Enabled: null, Severity: null } ? setting
+            : setting with { Enabled = change.Enabled ?? setting.Enabled, Severity = change.Severity ?? setting.Severity, Origin = origin };
+
+    private static InspectionRule Tidy(string id, string title, InspectionCategory category, InspectionSeverity severity,
+        bool cleanup = false, int minimumCpp = 0, bool enabled = true) => new(id, title, category, InspectionProvider.ClangTidy,
+            severity, enabled, cleanup, minimumCpp);
+}

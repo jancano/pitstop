@@ -10,7 +10,6 @@ namespace Pitstop.Modules;
 
 public sealed partial class ModuleSemanticAnalyzer
 {
-    private static readonly SemaphoreSlim PerformanceSlots = new(2);
     private static readonly TimeSpan PerformanceTimeLimit = TimeSpan.FromSeconds(25);
 
     /// <summary>Obtains one bounded Clang analysis from the same authoritative rows and safe replay used for module evidence.</summary>
@@ -29,7 +28,7 @@ public sealed partial class ModuleSemanticAnalyzer
         {
             return Result(PerformanceStatus.Unavailable, "There is no evaluated native compilation database.");
         }
-        await PerformanceSlots.WaitAsync(cancel).ConfigureAwait(false);
+        await ClangSlots.WaitAsync(cancel).ConfigureAwait(false);
         try
         {
             CompilerRow? row;
@@ -127,7 +126,7 @@ public sealed partial class ModuleSemanticAnalyzer
         }
         finally
         {
-            PerformanceSlots.Release();
+            ClangSlots.Release();
         }
 
         PerformanceSnapshot Result(PerformanceStatus status, string? detail, ImmutableArray<PerformanceFinding> findings = default) =>
@@ -170,55 +169,15 @@ public sealed partial class ModuleSemanticAnalyzer
     private static async Task<ChildRead<ClangPerformanceAst>> ReadPerformanceAstAsync(CompilerRow row, string[] flags, string sdk,
         string stateRoot, string? buffer, ImmutableArray<DeclaredLibraryEffect> models, CancellationToken cancel)
     {
-        string? contents = null;
-        string? overlay = null;
-        try
-        {
-            if (buffer is not null)
-            {
-                string root = UserTemporary.Own(UserTemporary.Of(stateRoot, "performance"));
-                string folder = UserTemporary.OfThisProcess(root);
-                string stem = Guid.NewGuid().ToString("N");
-                contents = Path.Combine(folder, stem + ".cpp");
-                overlay = Path.Combine(folder, stem + ".json");
-                cancel.ThrowIfCancellationRequested();
-                AtomicFile.Write(contents, Utf8.GetBytes(buffer));
-                byte[] spec = JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, object>
-                {
-                    ["version"] = 0,
-                    ["case-sensitive"] = !OperatingSystem.IsWindows(),
-                    ["use-external-names"] = false,
-                    ["roots"] = new[] { new Dictionary<string, string> { ["type"] = "file", ["name"] = row.Source, ["external-contents"] = contents } },
-                });
-                AtomicFile.Write(overlay, spec);
-            }
-            string[] vfs = overlay is null ? [] : ["-ivfsoverlay", overlay];
-            ClangPerformanceTree reader = new(row.Source, row.Directory, sdk,
-                models.IsEmpty ? null : models.Select(model => model.Function).ToHashSet(StringComparer.Ordinal));
-            cancel.ThrowIfCancellationRequested();
-            WorkspaceTrust.Check(row.Directory);
-            ProcessStartInfo start = ChildProcesses.WithoutLoggedArguments(ChildProcesses.Command(row.Compiler,
-                ["--no-default-config", "-stdlib=libc++", .. flags, .. vfs, "-fno-implicit-modules", "-fno-implicit-module-maps", "-w",
-                "-ferror-limit=10", "-fno-caret-diagnostics", "-fsyntax-only", "-Xclang", "-ast-dump=json", "--", row.Source], row.Directory), "Clang performance analysis");
-            return await ChildProcesses.RunAsync(start, stream => reader.ReadAsync(stream, cancel), cancel: cancel).ConfigureAwait(false);
-        }
-        finally
-        {
-            Remove(overlay);
-            Remove(contents);
-        }
-
-        static void Remove(string? file)
-        {
-            if (file is null)
-            {
-                return;
-            }
-            try
-            {
-                File.Delete(file);
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-        }
+        using ClangAnalysisScratch? privateFiles = buffer is null ? null : new(stateRoot);
+        cancel.ThrowIfCancellationRequested();
+        string[] vfs = privateFiles is null ? [] : ["-ivfsoverlay", privateFiles.Overlay(row.Source, buffer!)];
+        ClangPerformanceTree reader = new(row.Source, row.Directory, sdk,
+            models.IsEmpty ? null : models.Select(model => model.Function).ToHashSet(StringComparer.Ordinal));
+        WorkspaceTrust.Check(row.Directory);
+        ProcessStartInfo start = ClangAnalysisScratch.Command(row.Compiler,
+            ["--no-default-config", "-stdlib=libc++", .. flags, .. vfs, "-fno-implicit-modules", "-fno-implicit-module-maps", "-w",
+            "-ferror-limit=10", "-fno-caret-diagnostics", "-fsyntax-only", "-Xclang", "-ast-dump=json", "--", row.Source], row.Directory, "Clang performance analysis");
+        return await ChildProcesses.RunAsync(start, stream => reader.ReadAsync(stream, cancel), cancel: cancel).ConfigureAwait(false);
     }
 }

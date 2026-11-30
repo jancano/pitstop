@@ -17,6 +17,8 @@ public sealed partial class ModuleSemanticAnalyzer
     private const int MostAstOutput = 8 * 1024 * 1024;
     private static readonly TimeSpan TimeLimit = TimeSpan.FromSeconds(10);
     private static readonly UTF8Encoding Utf8 = new(false, true);
+    private static readonly SemaphoreSlim ClangSlots = new(2);
+    private static readonly ConcurrentDictionary<(string Compiler, long Size, long Stamp, long LibraryStamp), bool> CompilerVersions = new();
     private readonly object cacheGate = new();
     private INativeWorkspace? cachedWorkspace;
     private ConcurrentDictionary<(string Source, ModuleContext Context), CachedAst> cachedAsts = new();
@@ -64,9 +66,21 @@ public sealed partial class ModuleSemanticAnalyzer
                 }
                 CompilerRow command = matches[0];
                 bool supported = await versions.GetOrAdd(command.Compiler, compiler => new(() => SupportsAsync(compiler, graph.Workspace.Root, cancel))).Value.ConfigureAwait(false);
-                facts.Add(supported ? await AnalyzeAsync(unit, command, arguments, graph.Workspace.Root, cache,
-                    () => Interlocked.Increment(ref reused), stop).ConfigureAwait(false)
-                    : Unavailable(unit, "Source and API analysis requires the verified Clang 23.1.6 profile."));
+                if (!supported)
+                {
+                    facts.Add(Unavailable(unit, "Source and API analysis requires the verified Clang 23.1.6 profile."));
+                    return;
+                }
+                await ClangSlots.WaitAsync(stop).ConfigureAwait(false);
+                try
+                {
+                    facts.Add(await AnalyzeAsync(unit, command, arguments, graph.Workspace.Root, cache,
+                        () => Interlocked.Increment(ref reused), stop).ConfigureAwait(false));
+                }
+                finally
+                {
+                    ClangSlots.Release();
+                }
             }).ConfigureAwait(false);
             WorkspaceTrust.Check(graph.Workspace.Root);
             return new(graph, facts) { ReusedAsts = reused };
@@ -83,9 +97,22 @@ public sealed partial class ModuleSemanticAnalyzer
         try
         {
             WorkspaceTrust.Check(root);
-            ChildResult result = await ChildProcesses.RunAsync(ChildProcesses.Command(compiler, ["--no-default-config", "--version"], root),
+            FileInfo tool = new(compiler);
+            FileInfo runtime = new(Path.Combine(tool.DirectoryName!, "libclang-cpp.dll"));
+            (string Compiler, long Size, long Stamp, long LibraryStamp) key =
+                (compiler, tool.Length, tool.LastWriteTimeUtc.Ticks, runtime.LastWriteTimeUtc.Ticks);
+            if (CompilerVersions.TryGetValue(key, out bool verified))
+            {
+                return verified;
+            }
+            ChildResult result = await ChildProcesses.RunAsync(ClangAnalysisScratch.Command(compiler, ["--no-default-config", "--version"], root, "Clang version"),
                 limit: TimeLimit, cancel: cancel, mostOutput: 4096).ConfigureAwait(false);
-            return result.Succeeded && VerifiedVersion().IsMatch(result.Output);
+            verified = result.Succeeded && VerifiedVersion().IsMatch(result.Output);
+            if (verified && CompilerVersions.Count < 16)
+            {
+                CompilerVersions.TryAdd(key, verified);
+            }
+            return verified;
         }
         catch (Exception error) when (error is IOException or TimeoutException or Win32Exception or ChildOutputException)
         {
@@ -178,8 +205,8 @@ public sealed partial class ModuleSemanticAnalyzer
         Task<ChildResult> RunAsync(string[] mode, int mostOutput)
         {
             WorkspaceTrust.Check(root);
-            return ChildProcesses.RunAsync(ChildProcesses.Command(command.Compiler,
-                ["--no-default-config", .. arguments, "-fno-implicit-modules", "-fno-implicit-module-maps", .. mode, "--", unit.Source], command.Directory),
+            return ChildProcesses.RunAsync(ClangAnalysisScratch.Command(command.Compiler,
+                ["--no-default-config", .. arguments, "-fno-implicit-modules", "-fno-implicit-module-maps", .. mode, "--", unit.Source], command.Directory, "Clang module analysis"),
                 limit: TimeLimit, cancel: cancel, mostOutput: mostOutput);
         }
     }
