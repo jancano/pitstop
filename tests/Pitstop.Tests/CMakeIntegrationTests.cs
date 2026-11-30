@@ -12,6 +12,7 @@ using Pitstop.App.Run;
 using Pitstop.CMake;
 using Pitstop.Core;
 using Pitstop.Modules;
+using Pitstop.ProjectSystem;
 using Pitstop.Tests.Debugging.Helpers;
 using Pitstop.Templates;
 using Xunit;
@@ -20,6 +21,89 @@ namespace Pitstop.Tests;
 
 public sealed class CMakeIntegrationTests : McpRig
 {
+    [Fact]
+    public async Task Resolves_and_runs_local_CMake_dependencies_in_separate_configurations()
+    {
+        string? llvm = Environment.GetEnvironmentVariable("PITSTOP_TEST_LLVM_MINGW");
+        Assert.SkipWhen(!OperatingSystem.IsWindows() || llvm is null || !File.Exists(Path.Combine(llvm, "bin", "clang++.exe")),
+            "Requires Windows x64 and the LLVM-MinGW 23.1.6 reference profile.");
+        CMakeService service = new();
+        CMakeInstallation? installation = null;
+        try
+        {
+            installation = await service.DiscoverAsync(OwnState, Cancel);
+        }
+        catch (CMakeException unavailable)
+        {
+            Assert.Skip(unavailable.Message);
+        }
+        Assert.NotNull(installation);
+        string root = PathNames.Canonical(TestFolders.Create("cmake-dependencies-"));
+        string release = PathNames.Canonical(TestFolders.Create("cmake-release-"));
+        DeleteAtEnd(root);
+        DeleteAtEnd(release);
+        string fixture = Path.Combine(Debuggees.Root, "examples", "cmake-dependencies");
+        foreach (string file in Directory.EnumerateFiles(fixture, "*", SearchOption.AllDirectories)
+            .Where(file => !PathNames.Within(file, Path.Combine(fixture, "out")) && Path.GetFileName(file) != "CMakeUserPresets.json"))
+        {
+            string destination = Path.Combine(root, Path.GetRelativePath(fixture, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            File.Copy(file, destination);
+        }
+        string compiler = Path.Combine(llvm!, "bin", "clang++.exe");
+        File.WriteAllText(Path.Combine(root, "CMakeUserPresets.json"), JsonSerializer.Serialize(new
+        {
+            version = 6,
+            configurePresets = new[]
+            {
+                new { name = "local-release", inherits = "release", binaryDir = release,
+                    cacheVariables = new { CMAKE_CXX_COMPILER = compiler, CMAKE_MAKE_PROGRAM = installation.Ninja.Path } },
+            },
+        }));
+        using IDisposable ask = WorkspaceTrust.Ask(root);
+        WorkspaceTrust.Trust(root);
+        try
+        {
+            ImmutableArray<CMakePreset> presets = await service.ListPresetsAsync(root, installation, build: false, Cancel);
+            Assert.Contains(presets, preset => preset.Name == "debug");
+            Assert.Contains(presets, preset => preset.Name == "local-release");
+            Assert.DoesNotContain(presets, preset => preset.Name == "base");
+            CMakeWorkspace debugModel = await service.ConfigureAsync(root, new(Path.Combine(root, "out", "debug"), CppCompiler: compiler), OwnState, Cancel);
+            CMakeWorkspace releaseModel = await service.ConfigureAsync(root, new(release, "Release", ConfigurePreset: "local-release"), OwnState, Cancel);
+            Assert.Equal("Debug", debugModel.Configuration.Mode, ignoreCase: true);
+            Assert.Equal("Release", releaseModel.Configuration.Mode, ignoreCase: true);
+            Assert.True(PathNames.Same(releaseModel.BuildDirectory, release));
+            Assert.True(File.Exists(Path.Combine(debugModel.BuildDirectory, "CMakeCache.txt")));
+            Assert.Empty(((INativeWorkspace)releaseModel).InstalledPackages);
+            Assert.Contains("local_math", releaseModel.DependenciesOf("dependency_demo"));
+            CMakeTarget library = releaseModel.Targets.Single(target => target.Name == "local_math");
+            CMakeTarget app = releaseModel.Targets.Single(target => target.Name == "dependency_demo");
+            Assert.Equal("SHARED_LIBRARY", library.Kind);
+            Assert.Contains(app.Sources, source => source.Generated && Path.GetFileName(source.Path) == "generated.cpp");
+            Assert.Contains(releaseModel.Inputs, path => Path.GetFileName(path) == "LocalSettingsConfig.cmake");
+            Assert.NotNull(releaseModel.CompilationDatabases);
+            Assert.Contains("LOCAL_SETTINGS_VALUE=12", File.ReadAllText(releaseModel.CompilationDatabases.Authoritative), StringComparison.Ordinal);
+            ChildResult built = await ChildProcesses.RunAsync(CMakeService.Build(releaseModel, CMakeBuildKind.Build, [app.Name]),
+                limit: AgentLimit, cancel: Cancel);
+            Assert.True(built.Succeeded, built.Output + built.Error);
+            Assert.True(File.Exists(library.Output));
+            NativeLaunchPlan launch = CMakeService.Launch(releaseModel, app.Name);
+            Assert.Contains(Path.GetDirectoryName(library.Output!), launch.RuntimeLibraryPaths, PathNames.Comparer);
+            ProcessStartInfo start = ChildProcesses.Command(launch.Executable, [], launch.WorkingDirectory);
+            foreach ((string name, string value) in launch.Environment)
+            {
+                start.Environment[name] = value;
+            }
+            ChildResult run = await ChildProcesses.RunAsync(start, limit: AgentLimit, cancel: Cancel);
+            Assert.True(run.Succeeded, run.Output + run.Error);
+            Assert.Contains("Local dependencies: 42", run.Output, StringComparison.Ordinal);
+        }
+        finally
+        {
+            WorkspaceTrust.TakeBack(root);
+        }
+    }
+
     [Fact]
     public async Task A_verified_build_preset_uses_its_real_target_list()
     {
@@ -200,6 +284,7 @@ public sealed class CMakeIntegrationTests : McpRig
         WorkspaceTrust.Trust(root);
         MainWindow window = AgentsWindow(root, languageServer: false);
         McpClient client = Await(Waiting.Apart(() => Start(["--mcp-attach", ProcessId])), "attach the CMake MCP client");
+        string? analysisDirectory = null;
         try
         {
             Assert.Null(window.Session.NativeWorkspace);
@@ -239,6 +324,8 @@ public sealed class CMakeIntegrationTests : McpRig
             Assert.Contains("23", configured.Targets.Single(target => target.Name == "arithmetic").LanguageStandards);
             Assert.Contains("awaiting module maps", configured.CompilationDatabaseProblem, StringComparison.Ordinal);
             Assert.NotNull(configured.CompilationDatabases);
+            string generation = Path.GetDirectoryName(configured.CompilationDatabases.Semantic)!;
+            analysisDirectory = Path.GetDirectoryName(generation)!;
             string authoritative = File.ReadAllText(configured.CompilationDatabases.Authoritative);
             Assert.Contains(".modmap", authoritative, StringComparison.Ordinal);
             Assert.NotEqual(configured.CompilationDatabases.Authoritative, configured.CompilationDatabases.Semantic);
@@ -259,6 +346,7 @@ public sealed class CMakeIntegrationTests : McpRig
             Assert.Null(window.OpenFile(shared));
             Ui.WaitFor(() => window.Session.Cpp?.AnalysisContextsFor(shared).Count() == 2,
                 "clangd and both evaluated shared-source contexts", AgentLimit);
+            Assert.True(File.Exists(Path.Combine(generation, "selected", "compile_commands.json")));
             string[] targets = [.. window.Session.Cpp!.AnalysisContextsFor(shared).Select(context => context.Target!).Order(StringComparer.Ordinal)];
             Assert.Equal(["cmake_alternate", "cmake_demo"], targets);
             Assert.True(window.Perform(AppActions.CppAnalysisContext));
@@ -271,16 +359,20 @@ public sealed class CMakeIntegrationTests : McpRig
             JsonElement target = Assert.Single(evaluated.GetProperty("targets").EnumerateArray());
             Assert.Equal("cmake_demo", target.GetProperty("name").GetString());
             Assert.Equal("arithmetic", target.GetProperty("dependencies")[0].GetString());
-            Ui.WaitFor(() => window.Session.Modules?.Snapshot?.Named("demo.arithmetic").Any() == true,
+            Ui.WaitFor(() => window.Session.Modules?.Snapshot?.Named("demo.arithmetic").Any() == true &&
+                window.Session.Modules.Snapshot.Named("demo.arithmetic:detail").Any(),
                 "compiler-backed CMake module graph", AgentLimit);
             ModuleProvider provider = Assert.Single(window.Session.Modules!.Snapshot!.Named("demo.arithmetic"));
             Assert.Equal("arithmetic", provider.Unit.Context.Target);
+            ModuleProvider internalPartition = Assert.Single(window.Session.Modules.Snapshot.Named("demo.arithmetic:detail"));
+            Assert.Equal("arithmetic", internalPartition.Unit.Context.Target);
             JsonElement modules = Unasked(window, client, McpTools.ModuleWorkspace, new() { ["name"] = "demo.arithmetic" });
             Assert.NotEmpty(modules.GetProperty("modules").EnumerateArray());
             Ui.WaitFor(() => window.Session.Modules?.Semantics is { } available && ReferenceEquals(available.Dependencies, window.Session.Modules.Snapshot),
                 "Clang module API from the CMake-built artifacts", TimeSpan.FromSeconds(45));
             ModuleSemantics semantic = window.Session.Modules!.Semantics!;
             Assert.True(semantic.Api(provider).Any(entry => entry.Symbol.Name == "answer"), semantic.For(provider.Unit)?.Problem);
+            Assert.DoesNotContain(semantic.Api(provider), entry => entry.Symbol.Name == "minimum_build_score");
             JsonElement api = Unasked(window, client, McpTools.ModuleSemantics, new() { ["name"] = "demo.arithmetic" });
             Assert.Contains(api.GetProperty("symbols").EnumerateArray(), symbol => symbol.GetProperty("qualifiedName").GetString() == "answer");
             Assert.Null(window.OpenFile(provider.Unit.Source));
@@ -331,5 +423,9 @@ public sealed class CMakeIntegrationTests : McpRig
             window.Close();
             WorkspaceTrust.TakeBack(root);
         }
+        Ui.AwaitPumped(window.Ended ?? Task.CompletedTask, "the CMake workspace shutdown", MainWindow.EndLimit + TimeSpan.FromSeconds(5));
+        Assert.NotNull(analysisDirectory);
+        Assert.False(Directory.Exists(analysisDirectory));
+        Assert.True(File.Exists(Path.Combine(build, "compile_commands.json")));
     }
 }

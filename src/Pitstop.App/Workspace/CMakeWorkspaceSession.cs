@@ -211,31 +211,22 @@ internal sealed class CMakeWorkspaceSession
         }
     }
 
-    public async Task CloseAsync()
+    private async Task CloseAsync()
     {
         closed = true;
         Invalidate();
-        await Task.WhenAll(configure, building).ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
-        PruneAnalysis();
+        await Task.WhenAll(configure, building).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
     }
 
-    private void PruneAnalysis()
+    public async Task RemoveAnalysisAfterAsync(Task readers)
     {
+        await Task.WhenAll(CloseAsync(), readers).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         try
         {
             if (Directory.Exists(analysis) && PathNames.Same(analysis, PathNames.Canonical(analysis))
-                && PathNames.Within(analysis, state))
+                && PathNames.Within(analysis, PathNames.Canonical(state)))
             {
-                foreach (string directory in Directory.EnumerateDirectories(analysis))
-                {
-                    string file = Path.Combine(directory, "compile_commands.json");
-                    if (PathNames.Same(directory, PathNames.Canonical(directory)) && PathNames.Within(directory, analysis))
-                    {
-                        File.Delete(file);
-                        Directory.Delete(directory);
-                    }
-                }
-                Directory.Delete(analysis);
+                Directory.Delete(analysis, recursive: true);
             }
         }
         catch (Exception problem) when (problem is IOException or UnauthorizedAccessException)

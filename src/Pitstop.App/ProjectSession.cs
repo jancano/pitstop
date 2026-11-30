@@ -2300,6 +2300,7 @@ public sealed class ProjectSession : IAsyncDisposable
         Models.Close();
         DesignTimeBuilds.Close();
         Watcher?.Dispose();
+        int firstNativeAnalysis = parts.Count;
         if (Performance is { } performance)
         {
             parts.Add(("C++ Performance Insights", performance.CloseAsync()));
@@ -2316,13 +2317,14 @@ public sealed class ProjectSession : IAsyncDisposable
         {
             parts.Add(("clangd", cpp.DisposeAsync().AsTask()));
         }
+        if (CMake is { } cmake)
+        {
+            Task analysisEnded = Task.WhenAll(parts.Skip(firstNativeAnalysis).Select(part => part.Ending));
+            parts.Add(("the CMake workspace", cmake.RemoveAnalysisAfterAsync(analysisEnded)));
+        }
         if (Xmake is { } native)
         {
             parts.Add(("the Xmake workspace", native.CloseAsync()));
-        }
-        if (CMake is { } cmake)
-        {
-            parts.Add(("the CMake workspace", cmake.CloseAsync()));
         }
         LocalHistory?.Release();
         // Files left open are the next session's to follow; what each store kept of them stays where it was carried.

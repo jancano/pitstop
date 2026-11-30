@@ -1,0 +1,2 @@
+add_library(local_math SHARED local_math.cpp)
+set_target_properties(local_math PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
