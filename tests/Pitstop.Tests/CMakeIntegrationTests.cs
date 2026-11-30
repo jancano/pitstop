@@ -686,6 +686,11 @@ public sealed class CMakeIntegrationTests : McpRig
             Assert.DoesNotContain(semantic.Api(provider), entry => entry.Symbol.Name == "minimum_build_score");
             JsonElement api = Unasked(window, client, McpTools.ModuleSemantics, new() { ["name"] = "demo.arithmetic" });
             Assert.Contains(api.GetProperty("symbols").EnumerateArray(), symbol => symbol.GetProperty("qualifiedName").GetString() == "answer");
+            JsonElement rename = Unasked(window, client, McpTools.ModuleRenamePlan,
+                new() { ["name"] = "demo.arithmetic", ["newName"] = "demo.renamed", ["target"] = "arithmetic" });
+            Assert.True(rename.TryGetProperty("files", out JsonElement renameFiles), rename.ToString());
+            Assert.Contains(renameFiles.EnumerateArray(), file => file.GetProperty("path").GetString() == "main.cpp");
+            Assert.Contains(rename.GetProperty("targets").EnumerateArray(), target => target.GetString() == "cmake_alternate");
             Assert.Null(window.OpenFile(provider.Unit.Source));
             window.ShowModules(provider.Unit.Source);
             ModuleSemanticIntegrationTests.Capture(window, "cmake-module-explorer");

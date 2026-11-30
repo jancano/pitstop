@@ -83,6 +83,14 @@ public sealed partial class ModuleSemanticAnalyzer
                     facts.Add(Unavailable(unit, "Source and API analysis requires the verified Clang 23.1.6 profile."));
                     return;
                 }
+                // The installed LLVM-MinGW driver's configuration supplies libc++. Restore that default after disabling driver configs.
+                if (OperatingSystem.IsWindows() && graph.Workspace.ProviderId == "cmake" && graph.Workspace.Configuration.Platform == "mingw"
+                    && !standardLibrary.ContainsKey(unit.Id) && !arguments.Any(argument => argument.StartsWith("-stdlib=", StringComparison.Ordinal))
+                    && Path.GetDirectoryName(Path.GetDirectoryName(command.Compiler)) is { } sdk
+                    && File.Exists(Path.Combine(sdk, "include", "c++", "v1", "__config")))
+                {
+                    arguments = ["-stdlib=libc++", .. arguments];
+                }
                 await ClangSlots.WaitAsync(stop).ConfigureAwait(false);
                 try
                 {
