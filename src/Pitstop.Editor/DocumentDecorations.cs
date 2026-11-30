@@ -15,6 +15,7 @@ public enum DecorationKind
     Bookmarks,
     Links,
     Performance,
+    Inspections,
 }
 
 /// <summary>What is drawn on one document's text for whoever shows it: its markers, inlay hints, folds, line-end
@@ -53,6 +54,7 @@ public sealed class DocumentDecorations
     public MarkerList Markers { get; private set; } = MarkerList.Empty;
 
     public MarkerList PerformanceMarkers { get; private set; } = MarkerList.Empty;
+    public MarkerList InspectionMarkers { get; private set; } = MarkerList.Empty;
 
     /// <summary>How many of the markers are errors and how many warnings.</summary>
     public (int Errors, int Warnings) Problems => Markers.Problems;
@@ -144,6 +146,16 @@ public sealed class DocumentDecorations
 
     private void MergeHints() => InlayHints = performanceHints.Count == 0 ? LanguageHints : HintList.Of([.. LanguageHints, .. performanceHints]);
 
+    public void SetInspections(IReadOnlyList<Marker> markers)
+    {
+        MarkerList layer = MarkerList.Of(markers, out _);
+        if (!ReferenceEquals(layer, InspectionMarkers))
+        {
+            InspectionMarkers = layer;
+            Changed?.Invoke(this, DecorationKind.Inspections);
+        }
+    }
+
     /// <summary>Sets the regions that fold and which of them are folded, for the text as it stands.</summary>
     public void SetFoldRegions(IReadOnlyList<FoldRegion> regions)
     {
@@ -228,6 +240,7 @@ public sealed class DocumentDecorations
         }
         // Performance offsets describe a compiler result for the previous version.
         PerformanceMarkers = MarkerList.Empty;
+        InspectionMarkers = MarkerList.Empty;
         performanceHints = HintList.Empty;
         MergeHints();
         if (FoldRegions.Count > 0)

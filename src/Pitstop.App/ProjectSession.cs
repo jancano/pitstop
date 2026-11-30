@@ -290,6 +290,11 @@ public sealed class ProjectSession : IAsyncDisposable
         {
             ConfiguredLlvmBin = () => setup.Settings().EffectiveNativeTools.LlvmDirectory,
         };
+        session.Inspections = new(session.Xmake!, session.Cpp, session.Modules, session.Performance, setup.Editors, setup.StateFolder)
+        {
+            ConfiguredLlvm = () => setup.Settings().EffectiveNativeTools.LlvmDirectory,
+        };
+        session.Inspections.SetPreferences(setup.Settings().CppInspections, setup.Settings().CppInspectOnEdit);
         session.Configurations.Xmake = session.Xmake;
         if (session.Xmake is { } native)
         {
@@ -377,6 +382,7 @@ public sealed class ProjectSession : IAsyncDisposable
     public CppLanguageService? Cpp { get; private set; }
 
     public PerformanceWorkspaceSession? Performance { get; private set; }
+    public InspectionWorkspaceSession? Inspections { get; private set; }
 
     /// <summary>Whether the folder is trusted (<see cref="WorkspaceTrust"/>), as it was as it opened or once trusted since
     /// (<see cref="Trust"/>). Untrusted, the session runs none of its code: no evaluation or design-time build of its
@@ -1841,6 +1847,7 @@ public sealed class ProjectSession : IAsyncDisposable
     {
         Cpp?.Attach(document);
         Performance?.Attach(document);
+        Inspections?.Attach(document);
         CSharp?.Attach(document);
         Web?.Attach(document);
         Xaml.Attach(document);
@@ -1889,6 +1896,7 @@ public sealed class ProjectSession : IAsyncDisposable
     {
         Cpp?.Detach(document);
         Performance?.Detach(document);
+        Inspections?.Detach(document);
         CSharp?.Detach(document);
         Web?.Detach(document);
         Xaml.Detach(document);
@@ -2106,6 +2114,7 @@ public sealed class ProjectSession : IAsyncDisposable
         Xmake?.FilesChanged(changes);
         Modules?.FilesChanged(changes);
         Performance?.FilesChanged(changes);
+        Inspections?.FilesChanged(changes);
         programArrivals?.Heard(changes.Paths);
         if (CSharp is { } csharp)
         {
@@ -2268,6 +2277,10 @@ public sealed class ProjectSession : IAsyncDisposable
         if (Performance is { } performance)
         {
             parts.Add(("C++ Performance Insights", performance.CloseAsync()));
+        }
+        if (Inspections is { } inspections)
+        {
+            parts.Add(("C++ inspections", inspections.CloseAsync()));
         }
         if (Modules is { } modules)
         {

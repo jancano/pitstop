@@ -31,6 +31,7 @@ public sealed partial class SettingsDialog : IdeWindow
     public const string BuildPage = "Build";
     public const string NativeToolchainsPage = "Native Toolchains";
     public const string CppPerformancePage = "C++ Performance Insights";
+    public const string CppInspectionsPage = "C++ Inspections";
     public const string RunPage = "Run";
     public const string HotReloadPage = "Hot Reload";
     public const string NodePage = "Node.js";
@@ -60,7 +61,7 @@ public sealed partial class SettingsDialog : IdeWindow
     public static readonly string[] DiscordChoices = ["Pitstop only", "The project", "The project and the active file"];
 
     private static readonly string[] Order = [Appearance, SystemPage, AccessibilityPage, TrustPage, UpdatesPage, ExplorerPage, EditorPage, CodeFoldingPage, PostfixPage, XamlCodeStylePage, GDScriptCodeStylePage, LiveTemplatesPage,
-        VersionControlPage, NativeToolchainsPage, CppPerformancePage, BuildPage, RunPage, HotReloadPage, NodePage, EslintPage, PrettierPage, SchemasPage, StylesheetsPage, DockerPage, GodotPage, TerminalPage, McpPage, DiscordPage, DiagnosticsPage, KeymapPage];
+        VersionControlPage, NativeToolchainsPage, CppInspectionsPage, CppPerformancePage, BuildPage, RunPage, HotReloadPage, NodePage, EslintPage, PrettierPage, SchemasPage, StylesheetsPage, DockerPage, GodotPage, TerminalPage, McpPage, DiscordPage, DiagnosticsPage, KeymapPage];
 
     /// <summary>The names of Attributes format's choices, in <see cref="Pitstop.Xaml.Features.XamlAttributeStyle"/>'s
     /// order.</summary>
@@ -428,6 +429,7 @@ public sealed partial class SettingsDialog : IdeWindow
             "build tool window open progress view start implicitly run debug profile before launch toolset presentation");
         Add(Declared.ShowBuildResults);
         AddNativeToolchains();
+        AddCppInspectionSettings();
         Add(Declared.CppPerformanceEnabled);
         Add(Declared.CppPerformancePresentation);
         Add(Declared.CppPerformanceAllocations);

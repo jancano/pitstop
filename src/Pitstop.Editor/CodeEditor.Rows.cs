@@ -557,6 +557,13 @@ public sealed partial class CodeEditor
             key.Add(markers[i].Range, start, end);
             key.Add((int)markers[i].Kind);
         }
+        MarkerList inspections = decorations.InspectionMarkers;
+        for (int i = inspections.FirstReaching(start); i < inspections.Count && inspections[i].Range.Start <= end; i++)
+        {
+            key.Add(nameof(DocumentDecorations.InspectionMarkers));
+            key.Add(inspections[i].Range, start, end);
+            key.Add((int)inspections[i].Kind);
+        }
         MarkerList performance = decorations.PerformanceMarkers;
         for (int i = performance.FirstReaching(start); i < performance.Count && performance[i].Range.Start < end; i++)
         {

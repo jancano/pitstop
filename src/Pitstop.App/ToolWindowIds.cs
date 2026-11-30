@@ -24,6 +24,7 @@ public static class ToolWindowIds
     public const string Hierarchy = "hierarchy";
     public const string ModuleGraph = "moduleGraph";
     public const string PerformanceExplorer = "performanceExplorer";
+    public const string CodeAnalysis = "codeAnalysis";
     public const string Endpoints = "endpoints";
     public const string Requests = "requests";
     public const string LiveTree = "liveTree";

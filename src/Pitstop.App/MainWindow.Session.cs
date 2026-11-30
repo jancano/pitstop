@@ -316,6 +316,8 @@ public partial class MainWindow
     {
         session = next;
         next.Performance?.Show(Editors.Active);
+        next.Inspections?.Show(Editors.Active);
+        inspectionExplorer?.Bind(next.Inspections);
         performanceExplorer?.Bind(next.Performance);
         Explorer.BindXmake(next.Xmake);
         Explorer.Modules = next.Modules;

@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Pitstop.App.State;
+using Pitstop.Modules.Inspections;
 using Pitstop.Vcs;
 
 namespace Pitstop.App.Settings;
@@ -21,6 +22,8 @@ public sealed record AppSettings : IStateDocument<AppSettings>
     public const string DefaultSoftWrapFiles = "*.md; *.txt; *.rst; *.adoc";
 
     public PerformancePreferences CppPerformance { get; init; } = new();
+    public InspectionPreferences CppInspections { get; init; } = new();
+    public bool CppInspectOnEdit { get; init; }
 
     /// <summary>Dark or light, or as the system is.</summary>
     public ThemeChoice Theme { get; init; } = ThemeChoice.System;

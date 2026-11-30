@@ -136,6 +136,7 @@ public partial class MainWindow : IdeWindow
         AddHierarchy();
         AddModules();
         AddPerformanceInsights();
+        AddCppInspections();
         AddFileOperations();
         AcceptDrops(this);
         AddFileProperties();
@@ -199,6 +200,7 @@ public partial class MainWindow : IdeWindow
         Editors.ActiveChanged += (_, _) => session.CSharp?.FollowIndent(Editors.Active);
         Editors.ActiveChanged += (_, _) => session.CSharp?.Shown(Editors.Active);
         Editors.ActiveChanged += (_, _) => session.Performance?.Show(Editors.Active);
+        Editors.ActiveChanged += (_, _) => session.Inspections?.Show(Editors.Active);
         // The indent widget and the line break follow a file's .editorconfig changed, or its save; the context widget, its contexts.
         Editors.Opened += (_, document) => document.PropertyChanged += (_, e) =>
         {
@@ -367,7 +369,7 @@ public partial class MainWindow : IdeWindow
         assist.EditorFixes = (file, offset) => [.. Pitstop.App.LiveTree.BindingErrors.Fixes(file, offset, session.FailedBindings.Select(b => b.Failure)),
             .. session.Web?.Checks.Fixes(file, offset) ?? [], .. assist.AspireFixes(file, offset), .. assist.ComposeReadFixes(file, offset),
             .. assist.ConfigurationFixes(file, offset), .. assist.LocalizationFixes(file, offset), .. assist.GodotFixes(file, offset, session.GodotMarks),
-            .. MobileFixes(file, offset), .. PackageFixes(file, offset)];
+            .. MobileFixes(file, offset), .. PackageFixes(file, offset), .. InspectionFixes(file, offset)];
         assist.AskValue = AskValueAsync;
         assist.ConfirmFix = (title, text, yes) => Confirm(title, text, yes);
         // The session as each call finds it.

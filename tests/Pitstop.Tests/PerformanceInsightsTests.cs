@@ -241,9 +241,11 @@ public sealed class PerformanceInsightsTests : McpRig
             byte[] before = File.ReadAllBytes(database);
             long choosing = Stopwatch.GetTimestamp();
             Assert.True(window.Perform(AppActions.CppAnalysisContext));
-            ContextMenu contexts = Assert.IsType<ContextMenu>(window.OpenContextMenu);
-            MenuItem item = Assert.Single(contexts.Items.OfType<MenuItem>(), choice => choice.Header?.ToString()?.StartsWith(newTarget, StringComparison.Ordinal) == true);
-            Ui.Choose(contexts, item.Header!.ToString()!);
+            Window contexts = Assert.Single(window.OwnedWindows, item => item.Title == "C++ Analysis Context");
+            ListBox targets = Assert.Single(contexts.GetVisualDescendants().OfType<ListBox>(), list => list.Name == "CppAnalysisTargets");
+            Assert.Equal(2, targets.ItemCount);
+            targets.SelectedIndex = 1 - targets.SelectedIndex;
+            Ui.ClickButton(contexts, "Use Context");
             WaitFor(() => Current(shared) is { Status: PerformanceStatus.Ready } context && context.Context.Target == newTarget, "replacement target findings");
             timings["contextSwitchSeconds"] = Stopwatch.GetElapsedTime(choosing).TotalSeconds;
             Assert.Equal(newTarget == "performance-app", Current(shared)!.Findings.Any(item => item.Id == "clang.new"));

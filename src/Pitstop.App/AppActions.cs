@@ -338,6 +338,7 @@ public static class AppActions
     public const string PerformanceExplorer = "app.cpp.performanceExplorer";
     public const string TogglePerformanceOverlay = "app.cpp.performanceOverlay";
     public const string ModulePerformance = "app.modules.performance";
+    public const string AnalyzeCppCode = "app.cpp.analyzeCode";
     public const string InspectModuleApi = "app.modules.inspectApi";
     public const string RenameModule = "app.modules.rename";
     public const string RenamePartition = "app.modules.renamePartition";

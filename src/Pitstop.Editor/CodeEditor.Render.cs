@@ -270,6 +270,7 @@ public sealed partial class CodeEditor
     {
         RowSpan span = view.Span;
         DrawLayer(decorations.PerformanceMarkers, performance: true);
+        DrawLayer(decorations.InspectionMarkers, performance: false);
         DrawLayer(decorations.Markers, performance: false);
 
         void DrawLayer(MarkerList markers, bool performance)

@@ -224,6 +224,12 @@ internal sealed class QuickInfo
                     int before = hoverCard.PartCount;
                     await context.Languages.HoverAsync(hoverCard, shown, offset, cancel.Token);
                     cancel.Token.ThrowIfCancellationRequested();
+                    MarkerList inspections = shown.Decorations.InspectionMarkers;
+                    foreach (Marker finding in inspections.Skip(inspections.FirstReaching(offset))
+                        .TakeWhile(item => item.Range.Start <= offset).Where(item => item.Range.End >= offset).Take(4))
+                    {
+                        hoverCard.AddPerformance(finding.Message);
+                    }
                     MarkerList findings = shown.Decorations.PerformanceMarkers;
                     foreach (Marker finding in findings.Skip(findings.FirstReaching(offset))
                         .TakeWhile(item => item.Range.Start <= offset).Where(item => item.Range.End > offset).Take(3))

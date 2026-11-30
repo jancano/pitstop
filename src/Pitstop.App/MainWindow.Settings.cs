@@ -136,6 +136,7 @@ public partial class MainWindow
         }
         session.CSharp?.Hints = (next.ParameterHints, next.TypeHints);
         session.Performance?.SetPreferences(next.CppPerformance);
+        session.Inspections?.SetPreferences(next.CppInspections, next.CppInspectOnEdit);
         visualSettings = next;
     }
 
@@ -168,6 +169,7 @@ public partial class MainWindow
         AppSettings before = settings;
         settings = next;
         session.Performance?.SetPreferences(next.CppPerformance);
+        session.Inspections?.SetPreferences(next.CppInspections, next.CppInspectOnEdit);
         NativeToolPaths tools = next.EffectiveNativeTools;
         NativeToolPaths previousTools = before.EffectiveNativeTools;
         if ((tools.Xmake, tools.LlvmBin, tools.Clangd) != (previousTools.Xmake, previousTools.LlvmBin, previousTools.Clangd)
@@ -246,6 +248,7 @@ public partial class MainWindow
         {
             NativeWorkspaceFolder = Folder,
             NativeConfiguration = session.Xmake?.Snapshot?.Configuration,
+            ProjectInspections = session.Inspections?.ProjectPreferences,
         };
         IdeErrors.Observe(dialog.ShowDialog(this));
         return dialog;
