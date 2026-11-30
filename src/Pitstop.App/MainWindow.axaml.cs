@@ -372,6 +372,9 @@ public partial class MainWindow : IdeWindow
             .. MobileFixes(file, offset), .. PackageFixes(file, offset), .. InspectionFixes(file, offset)];
         assist.AskValue = AskValueAsync;
         assist.ConfirmFix = (title, text, yes) => Confirm(title, text, yes);
+        assist.Actions.ReviewCppRefactoring = (planner, plan) => IdeErrors.Observe(new CppRefactoringDialog(planner, plan, Diffs,
+            Editors.Active is { } source ? session.Performance?.For(source) : null).ShowDialog(this));
+        assist.Actions.ChooseCppRefactoringName = (title, initial, refuse) => AskNameAsync(title, initial, refuse);
         // The session as each call finds it.
         assist.ConfiguredCodeOf = path => session.ConfiguredCodeOf(path);
         assist.ConfiguredBy = path => session.ConfiguredBy(path);

@@ -130,6 +130,14 @@ public sealed class AgentNativeWorktreeTests : McpRig
                     "both independent P1689 snapshots", AgentLimit);
                 JsonElement moduleResult = Unasked(alpha, left, McpTools.ModuleWorkspace, new() { ["name"] = module });
                 Assert.NotEmpty(moduleResult.GetProperty("modules").EnumerateArray());
+                JsonElement refactorings = Unasked(alpha, left, "cpp_refactoring_plan", new() { ["catalog"] = true });
+                Assert.Contains(refactorings.GetProperty("operations").EnumerateArray(),
+                    operation => operation.GetProperty("id").GetString() == "cpp.extract-variable");
+                CallToolResult foreignPlan = UnaskedResult(alpha, left, "cpp_refactoring_plan", new()
+                {
+                    ["file"] = Path.GetRelativePath(first, Path.Combine(second, "main.cpp")),
+                });
+                Assert.Contains("outside the task's worktree", Text(foreignPlan), StringComparison.Ordinal);
                 string alphaOutline = Text(UnaskedResult(alpha, left, McpTools.Outline, new() { ["path"] = "main.cpp" }));
                 string betaOutline = Text(UnaskedResult(beta, right, McpTools.Outline, new() { ["path"] = "main.cpp" }));
                 Assert.True(alphaOutline.Contains("WorktreeAlpha", StringComparison.Ordinal), alphaOutline);

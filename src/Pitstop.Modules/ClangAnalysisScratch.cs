@@ -26,17 +26,24 @@ internal sealed class ClangAnalysisScratch : IDisposable
         return path;
     }
 
-    internal string Overlay(string source, string text)
+    internal string Overlay(string source, string text) => Overlay(new Dictionary<string, string> { [source] = text });
+
+    internal string Overlay(IReadOnlyDictionary<string, string> sources)
     {
-        string contents = FilePath("source.cpp");
-        AtomicFile.Write(contents, Encoding.UTF8.GetBytes(text));
+        List<Dictionary<string, string>> roots = [];
+        foreach ((string source, string text) in sources)
+        {
+            string contents = FilePath(FormattableString.Invariant($"source-{roots.Count}.cpp"));
+            AtomicFile.Write(contents, Encoding.UTF8.GetBytes(text));
+            roots.Add(new() { ["type"] = "file", ["name"] = source, ["external-contents"] = contents });
+        }
         string path = FilePath("overlay.json");
         AtomicFile.Write(path, JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, object>
         {
             ["version"] = 0,
             ["case-sensitive"] = !OperatingSystem.IsWindows(),
             ["use-external-names"] = false,
-            ["roots"] = new[] { new Dictionary<string, string> { ["type"] = "file", ["name"] = source, ["external-contents"] = contents } },
+            ["roots"] = roots,
         }));
         return path;
     }

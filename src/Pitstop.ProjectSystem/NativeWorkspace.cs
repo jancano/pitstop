@@ -19,6 +19,7 @@ public interface INativeTarget
     ImmutableArray<string> SourceFiles { get; }
     ImmutableArray<string> HeaderFiles { get; }
     IEnumerable<NativeLanguage> CompilerLanguages { get; }
+    bool IsGeneratedSource(string path) => false;
 }
 
 /// <summary>The read-only portion of an evaluated workspace used by the native language services.</summary>

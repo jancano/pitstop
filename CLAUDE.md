@@ -20,6 +20,8 @@ C++ Performance Insights replays bounded Clang analysis with the authoritative c
 
 C++ Code Intelligence runs clang-tidy with validated replay, a private database and bounded structured diagnostics. The inspection explorer and MCP share the workspace snapshot. [Code Intelligence](docs/architecture/code-intelligence-foundation.md)
 
+Native refactoring combines clangd tweak edits and selection-local AST evidence. The editor and MCP share the planner. Clang validates the proposed sources in private overlays, and reviewed application rechecks the affected document versions and compilation contexts. [Advanced C++ code intelligence](docs/architecture/advanced-code-intelligence.md)
+
 Windows packaging publishes with `PitstopManagedPayload=false` and checks that the dedicated managed tool payloads are absent. Source builds keep the managed regression profile. Its discovery tasks must already be complete in a native session when their work was never scheduled.
 
 Native debugging uses the provider's evaluated launch plan and the same Xmake operation gate as Build and Run. `Pitstop.NativeDebug` owns the LLDB DAP session and launched process family. `DebugController` and `DebugSession` adapt that session into the existing editor and debugger tool windows. The desktop and MCP share one native session and breakpoint store. Automatic native watches and hover read the current frame's reported values. Explicit evaluation and execution go through the native control boundary.

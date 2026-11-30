@@ -31,6 +31,8 @@ Use **Ctrl+F** in the **Commit** panel to find changes by name or path, includin
 
 ## Protocol and lifecycle
 
+A scoped task can request `cpp_refactoring_plan` to see the compiler-validated edits a native refactoring would make in its worktree. Review and apply the operation in the editor. [Advanced C++ code intelligence](advanced-code-intelligence.md)
+
 `IAgentProvider` and `IAgentSession` separate settings, task state and review from the Codex provider. The provider launches a child process with safe arguments. It initializes the versioned App Server JSON-RPC protocol over stdio, reads account and model metadata, checks the returned workspace, sandbox and approval policy, and correlates notifications and requests with its thread. It bounds pending requests, line length, transcript entries and retained history. It recognizes message deltas, structured plan and tool activity, commands and approval events where the installed provider emits them.
 
 Pitstop records the task ID, repository common directory, worktree root, branch, starting revision, provider, model, effort, policy, timestamps, thread ID, review comments and verification in `agent-tasks.json` in the state root. The provider owns conversation history and authentication. Pitstop leaves credentials and the durable transcript in the provider and uses its resume operation when a conversation ID exists.

@@ -18,6 +18,7 @@ Pitstop is an open-source, modules-first C++ IDE. Trusted Xmake and CMake worksp
 - Keep P1689 dependencies distinct from Clang source evidence. Preserve compiler binding precedence and preview module edits against the current source and document versions. [Advanced module intelligence](docs/architecture/advanced-module-intelligence.md)
 - Keep C++ performance findings tied to the active compiler context and document version. Distinguish Clang operations, library effects and measured behavior. [C++ Performance Insights](docs/architecture/cpp-performance-insights.md)
 - Run C++ inspections against validated native compilation rows and keep compiler diagnostics separate from inspection settings. Apply fixes through reviewed, version-checked editor edits. [C++ Code Intelligence](docs/architecture/code-intelligence-foundation.md)
+- Route native refactoring through the shared compiler-backed planner and recheck source and context before applying reviewed edits. [Advanced C++ code intelligence](docs/architecture/advanced-code-intelligence.md)
 - Use the provider's evaluated launch plan and build gate for LLDB. Keep native debugger UI and MCP on the same current session, preserve attach ownership, and require explicit execution for expressions that may run debuggee code. [Native debugging](docs/architecture/native-debugging.md)
 - Run `just build` and the relevant `just test <FILTER>` suites. Keep warnings as errors. For direct `dotnet` or IDE builds set `AVALONIA_TELEMETRY_OPTOUT=1`.
 

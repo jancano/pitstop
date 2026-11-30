@@ -71,6 +71,8 @@ The reference profile built and ran a consumer using `import std;`, `import std.
 
 ## Structural refactoring and API impact
 
+See the [native refactoring validation boundary](advanced-code-intelligence.md) for additional operations and their module placement limits.
+
 Moving declarations across module purviews requires validating attachment, dependent lookup, linkage and build membership. Moving a template or inline definition also changes where its definition must be available. Header conversion must check existing textual consumers and macro dependencies. The verified AST and clangd interfaces cannot guarantee those transformations, so Move Declaration, Extract Module, Extract Partition and Convert Header remain deferred.
 
 **Observed API Changes** compares two saved semantic generations of the same evaluated workspace. It reports observed exported declarations and direct re-exports that appear or disappear and lists direct workspace consumers. A signature change can appear as a removal and an addition. The comparison requires usable evidence for both re-export chains and is bounded. Complete API comparisons would also need coverage of type members, imported names and constraints. There is no ABI compatibility analysis.

@@ -20,7 +20,7 @@ internal sealed class TaskAgentScope(Guid task, ProjectSession session, string r
         McpTools.ModuleWorkspace, McpTools.ModuleSemantics, McpTools.ModuleRenamePlan, McpTools.CppPerformance,
         McpTools.NativeProject, McpTools.NativePackages, McpTools.NativeDebugInspect, McpTools.Diagnostics,
         McpTools.Definition, McpTools.Usages, McpTools.Outline, McpTools.EditorText, McpTools.SymbolInfo,
-        McpTools.VcsStatus, McpTools.Output, "cpp_inspections",
+        McpTools.VcsStatus, McpTools.Output, "cpp_inspections", "cpp_refactoring_plan",
     };
     private static readonly HashSet<string> Execution = new(StringComparer.Ordinal)
     {

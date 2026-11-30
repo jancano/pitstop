@@ -1,5 +1,7 @@
 # C++ Code Intelligence
 
+The [advanced code intelligence guide](advanced-code-intelligence.md) covers the compiler-backed refactoring planner and cleanup profiles added after this foundation.
+
 Pitstop uses the selected native compilation row to inspect a translation unit. The editor, Code Analysis window and MCP read the same inspection snapshots. The ordinary clangd server still owns compiler diagnostics, completion and language-server actions.
 
 The CMake Ninja provider supplies the same inspection interface through its evaluated File API and validated compilation database. A Windows LLVM-MinGW workspace with its binary tree outside the project returned both a real clang-tidy edit and an allocation finding. [CMake analysis walkthrough](cmake-integration.md#inspect-c-code) · [CMake verification](cmake-phase12-verification.md)

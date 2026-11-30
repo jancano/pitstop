@@ -40,12 +40,15 @@ public sealed class CppLanguageService : IAsyncDisposable
         this.native = native;
         this.start = start ?? Clangd.StartAsync;
         logs = Path.Combine(state, "logs", "clangd");
+        RefactoringState = state;
         restart = new(TimeSpan.FromMilliseconds(300), StartAsync);
         native.Changed += OnWorkspaceChanged;
     }
 
     public string? State { get; private set; }
     public LanguageServer? Server => session?.Server;
+    internal INativeWorkspace? RefactoringWorkspace => compilation?.Workspace;
+    internal string RefactoringState { get; }
     public event EventHandler? Changed;
 
     public CppEditorDocument? For(OpenDocument document) => documents.GetValueOrDefault(document);

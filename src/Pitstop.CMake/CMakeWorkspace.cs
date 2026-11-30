@@ -41,6 +41,7 @@ public sealed record CMakeTarget(
         || Path.GetExtension(source.Path).ToLowerInvariant() is ".h" or ".hh" or ".hpp" or ".hxx" or ".inc").Select(source => source.Path)];
     public IEnumerable<NativeLanguage> CompilerLanguages => Sources.Select(source => source.Language)
         .Where(language => language != NativeLanguage.Unknown).Distinct();
+    public bool IsGeneratedSource(string path) => Sources.Any(source => source.Generated && PathNames.Same(source.Path, path));
 }
 
 public sealed record CMakeWorkspace(

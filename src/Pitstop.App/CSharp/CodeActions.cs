@@ -4,6 +4,7 @@ using Pitstop.App.Web;
 using Pitstop.App.Workspace;
 using Pitstop.App.Xaml;
 using Pitstop.Core;
+using Pitstop.Cpp.Refactorings;
 using Pitstop.Editor;
 using Pitstop.Lsp;
 using Pitstop.Roslyn.Extension;
@@ -44,6 +45,8 @@ internal sealed partial class CodeActions(AssistContext context, PopupPlacement 
 
     /// <summary>Asks the person to agree to a fix (a title, what is asked, the button that agrees); whether they did.</summary>
     public Func<string, string, string, Task<bool>>? ConfirmFix { get; set; }
+    internal Action<CppRefactoringSession, NativeRefactoringPlan>? ReviewCppRefactoring { get; set; }
+    internal Func<string, string, Func<string, string?>, Task<string?>>? ChooseCppRefactoringName { get; set; }
 
     internal IReadOnlyList<EditorFix> OwnFixes(OpenDocument? file, int offset) =>
         file is null ? [] : [.. EditorFixes?.Invoke(file, offset) ?? [], .. context.Languages.Fixes(file, offset), .. ModuleImportFixes(file, offset), .. PerformanceFixes(file, offset)];
@@ -190,6 +193,9 @@ internal sealed partial class CodeActions(AssistContext context, PopupPlacement 
         Selection primary = Editor.Selections.Primary;
         IReadOnlyList<LintFix> linted = [];
         IReadOnlyList<CodeAction> actions = [];
+        IReadOnlyList<NativeRefactoringOffer> nativeOffers = [];
+        CppRefactoringSession? nativeRefactoring = context.Cpp?.Invoke() is { } cpp && cpp.For(document) is not null
+            ? new(cpp, context.Editors, document, context.Modules?.Invoke()) : null;
         List<OwnRefactoring> listed = [];
         if (context.Ask(own.Count > 0 ? null : what) is { } lsp && context.Current is { } current)
         {
@@ -204,7 +210,22 @@ internal sealed partial class CodeActions(AssistContext context, PopupPlacement 
             {
                 // The linters' fixes for the line first, before the language's own.
                 linted = only is null ? await context.Languages.Web.LintFixes(document, primary.Caret) : [];
-                actions = [.. (await lsp.CodeActionsAsync(primary.Range, here)).Where(a => a.Disabled is null && (only?.Invoke(a) ?? true))];
+                bool nativeGenerate = nativeRefactoring is not null && id == AppActions.Generate;
+                actions = [.. (await lsp.CodeActionsAsync(primary.Range, here)).Where(a => a.Disabled is null && (nativeGenerate || (only?.Invoke(a) ?? true)))];
+                if (nativeRefactoring is not null)
+                {
+                    nativeOffers = await nativeRefactoring.OfferAsync(primary.Range, actions, default);
+                    if (nativeGenerate)
+                    {
+                        nativeOffers = [.. nativeOffers.Where(offer => offer.Operation.Id.StartsWith("cpp.generate-", StringComparison.Ordinal)
+                            || offer.Operation.Id == "cpp.implement-virtual-methods")];
+                        actions = [];
+                    }
+                    else
+                    {
+                        actions = [.. actions.Where(action => !nativeRefactoring.Claims(action, primary.Range))];
+                    }
+                }
             }
             catch (LanguageServerFailed failed)
             {
@@ -224,12 +245,13 @@ internal sealed partial class CodeActions(AssistContext context, PopupPlacement 
         {
             return;
         }
-        if (own.Count == 0 && listed.Count == 0 && actions.Count == 0 && linted.Count == 0)
+        if (own.Count == 0 && listed.Count == 0 && actions.Count == 0 && linted.Count == 0 && nativeOffers.Count == 0)
         {
             context.Say(only is null ? "No fixes or refactorings here" : "No refactorings here");
             return;
         }
         List<Choice> choices = [.. own.Select(f => new Choice(f.Title, f.Preview is null ? f.Detail : "", f)), .. listed.Select(r => new Choice(r.Title, r.Keys, r)),
+            .. nativeOffers.Select(offer => new Choice(offer.Operation.Title, offer.Operation.Description, offer)),
             .. linted.Select(f => new Choice(f.Title, CodeActionKinds.Shown(f.Action.Kind), f)), .. actions.Select(a => new Choice(a.Title, CodeActionKinds.Shown(a.Kind), a))];
         bool previews = own.Any(fix => fix.Preview is not null);
         ChoicePopup menu = new(previews ? "Context Actions" : title, choices);
@@ -253,6 +275,9 @@ internal sealed partial class CodeActions(AssistContext context, PopupPlacement 
                     return context.Languages.Web.RunLintFix(document, fix);
                 case CodeAction chosen:
                     return Carry(document, chosen, primary.Caret, chosen.Title, id, null);
+                case NativeRefactoringOffer offer when nativeRefactoring is not null && ReviewCppRefactoring is { } review:
+                    IdeErrors.Observe(ReviewNativeAsync(nativeRefactoring, offer, primary.Range, review));
+                    return Task.CompletedTask;
                 default:
                     return Task.CompletedTask;
             }
@@ -264,6 +289,29 @@ internal sealed partial class CodeActions(AssistContext context, PopupPlacement 
     }
 
     private static readonly Task<IReadOnlyList<EditorFix>> NoFixes = Task.FromResult<IReadOnlyList<EditorFix>>([]);
+
+    private async Task ReviewNativeAsync(CppRefactoringSession session, NativeRefactoringOffer offer, TextRange selection,
+        Action<CppRefactoringSession, NativeRefactoringPlan> review)
+    {
+        try
+        {
+            if (session.SuggestedName(offer) is { } proposed && ChooseCppRefactoringName is { } choose)
+            {
+                if (await choose(offer.Operation.Title, proposed, session.NameProblem) is not { } name)
+                {
+                    return;
+                }
+                offer = offer with { Name = name };
+            }
+            using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(15));
+            NativeRefactoringPlan plan = await session.PlanAsync(offer, selection, deadline.Token);
+            review(session, plan);
+        }
+        catch (Exception issue) when (issue is IOException or LanguageServerFailed or OperationCanceledException)
+        {
+            context.Say(issue is OperationCanceledException ? "Clangd did not finish planning this refactoring." : issue.Message);
+        }
+    }
 
     /// <summary>Pull Members Up of the member whose name the caret is on into each interface its class implements that
     /// lacks it, offered as fixes made as Pull Members Up makes them, with no dialog; none where the extension finds none,
