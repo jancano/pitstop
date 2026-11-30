@@ -12,4 +12,6 @@ Locked restore and the complete solution build passed with zero warnings and err
 
 ## Future CMake provider
 
+Code Analysis uses the same `INativeWorkspace` boundary for authoritative compilation rows and target ownership. The IDE session adapter currently binds it to evaluated Xmake workspaces. [C++ Code Intelligence](code-intelligence-foundation.md)
+
 A CMake provider can use the File API codemodel for target identity, sources, dependencies, compile groups and artifacts. Presets can supply configuration and toolchain identity. A provider-owned mapping from compilation database commands to codemodel targets can resolve shared-source ownership. Once a supported generator emits usable commands, clangd and P1689 can consume those commands through the same boundary. CMake build operations, CTest discovery, external package integrations and project editing will need their own capabilities when concrete consumers exist. CMake evaluation and execution must go through workspace trust and the existing cancellation lifecycle.
