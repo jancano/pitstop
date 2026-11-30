@@ -10,3 +10,5 @@ add_executable(app main.cpp)
 add_executable(check main.cpp)
 target_compile_definitions(app PRIVATE PROJECT_VALUE=42)
 target_compile_definitions(check PRIVATE PROJECT_VALUE=17)
+
+# Pitstop target membership

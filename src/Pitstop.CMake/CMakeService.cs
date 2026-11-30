@@ -78,6 +78,10 @@ public sealed partial class CMakeService(string? cmakeExecutable = null, string?
         cancel.ThrowIfCancellationRequested();
         WorkspaceTrust.Check(root);
         EnsureCompatibleCache(root, profile);
+        if (profile.BuildPreset is { } buildPreset)
+        {
+            CheckBuildPreset(root, profile, buildPreset);
+        }
         string operation = CMakeFileApi.WriteQuery(profile.BuildDirectory);
         Stopwatch elapsed = Stopwatch.StartNew();
         await AskAsync(installation.CMake.Path, ConfigureArguments(root, profile, installation),
@@ -186,7 +190,16 @@ public sealed partial class CMakeService(string? cmakeExecutable = null, string?
         {
             throw new CMakeException("Choose a target from the active CMake configuration.");
         }
-        List<string> words = ["--build", model.Profile.BuildDirectory];
+        List<string> words = ["--build"];
+        if (kind != CMakeBuildKind.Clean && model.Profile.BuildPreset is { } preset)
+        {
+            CheckBuildPreset(model.Root, model.Profile, preset);
+            words.AddRange(["--preset", preset]);
+        }
+        else
+        {
+            words.Add(model.Profile.BuildDirectory);
+        }
         if (kind == CMakeBuildKind.Clean)
         {
             if (targets.Count != 0)
@@ -208,6 +221,15 @@ public sealed partial class CMakeService(string? cmakeExecutable = null, string?
             }
         }
         return ChildProcesses.Command(model.Installation.CMake.Path, words, model.Root);
+    }
+
+    private static void CheckBuildPreset(string root, CMakeProfile profile, string preset)
+    {
+        if (preset.StartsWith('-') || profile.ConfigurePreset is not { } configure
+            || !CMakePresetBindings.Matches(root, configure, preset, profile.BuildDirectory))
+        {
+            throw new CMakeException("This build preset cannot be associated with the approved CMake build directory.");
+        }
     }
 
     public static NativeLaunchPlan Launch(CMakeWorkspace model, string target, NativeLaunchOptions? options = null)

@@ -8,3 +8,5 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_executable(app main.cpp)
 target_sources(app PRIVATE FILE_SET CXX_MODULES FILES answer.cppm)
+
+# Pitstop target membership

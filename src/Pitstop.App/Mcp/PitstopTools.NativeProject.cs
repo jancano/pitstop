@@ -35,6 +35,8 @@ public sealed partial class PitstopTools
             status = native.Problem is not null ? "configuration stale" : native.IsEvaluating ? "configuring" : "configured",
             configuration = model.Configuration,
             generator = (model as CMakeWorkspace)?.Generator,
+            configurePreset = (model as CMakeWorkspace)?.Profile.ConfigurePreset,
+            buildPreset = (model as CMakeWorkspace)?.Profile.BuildPreset,
             compilationDatabase = model.CompilationDatabases is not null,
             targets = targets.Select(item => new
             {

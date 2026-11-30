@@ -1,0 +1,41 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "ninja-base",
+      "hidden": true,
+      "generator": "Ninja",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": true
+      }
+    },
+    {
+      "name": "debug-23",
+      "displayName": "Ninja Debug · C++23",
+      "inherits": "ninja-base",
+      "binaryDir": "${sourceDir}/out/debug-23"
+    },
+    {
+      "name": "debug-26",
+      "displayName": "Ninja Debug · C++26",
+      "inherits": "ninja-base",
+      "binaryDir": "${sourceDir}/out/debug-26",
+      "cacheVariables": {
+        "PITSTOP_CXX_STANDARD": "26"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "debug-23",
+      "configurePreset": "debug-23",
+      "targets": ["cmake_demo", "cmake_alternate"]
+    },
+    {
+      "name": "debug-26",
+      "configurePreset": "debug-26",
+      "targets": ["cmake_demo", "cmake_alternate"]
+    }
+  ]
+}

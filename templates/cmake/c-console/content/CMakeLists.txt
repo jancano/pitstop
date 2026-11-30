@@ -7,3 +7,5 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 
 add_executable(app main.c)
+
+# Pitstop target membership

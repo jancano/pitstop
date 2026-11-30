@@ -356,6 +356,7 @@ public static class AppActions
     public const string SelectNativeProvider = "app.native.selectProvider";
     public const string ConfigureCMake = "app.cmake.configure";
     public const string CancelCMakeConfigure = "app.cmake.cancelConfigure";
+    public const string CMakeSourceMembership = "app.cmake.addSourceMembership";
     public const string AddCSource = "app.native.addCSource";
     public const string AddCppSource = "app.native.addCppSource";
     public const string AddNativeHeader = "app.native.addHeader";

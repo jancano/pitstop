@@ -10,7 +10,8 @@ public sealed record CMakeProfile(
     string? ConfigurePreset = null,
     string? CCompiler = null,
     string? CppCompiler = null,
-    string? ToolchainFile = null);
+    string? ToolchainFile = null,
+    string? BuildPreset = null);
 
 public sealed record CMakeTool(string Path, string Version);
 

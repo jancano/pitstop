@@ -11,3 +11,5 @@ set_target_properties(answer PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
 target_include_directories(answer PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 add_executable(app main.cpp)
 target_link_libraries(app PRIVATE answer)
+
+# Pitstop target membership

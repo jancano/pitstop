@@ -1,12 +1,70 @@
+using System.Collections.Immutable;
 using System.Text.Json;
 using Pitstop.CMake;
 using Pitstop.Core;
+using Pitstop.NativeDebug;
+using Pitstop.ProjectSystem;
 using Xunit;
 
 namespace Pitstop.UnitTests.Workspace;
 
 public sealed class CMakeProviderTests
 {
+    [Fact]
+    public void Approves_only_the_named_evaluated_artifact_in_an_external_build_tree()
+    {
+        string parent = Path.Combine(PathNames.Canonical(Path.GetTempPath()), "pitstop-launch-" + Guid.NewGuid().ToString("N"));
+        string root = Path.Combine(parent, "cmake-source");
+        string build = Path.Combine(parent, "cmake-binary");
+        string artifact = Path.Combine(build, "app.exe");
+        CMakeTarget first = new("first", "app", "EXECUTABLE", root, build, [], [artifact], [], []);
+        CMakeWorkspace workspace = new(root, new(build), new(new("cmake", "4.3.1"), new("ninja", "1.13.2")), "Ninja",
+            new("Debug", "", "", null), [first], [], [], null, null);
+        NativeLaunchPlan plan = new(workspace, "app", artifact, root, [], ImmutableDictionary<string, string>.Empty,
+            [], NativeConsole.Internal, false, false, []);
+        Assert.True(NativeDebugSession.IsApprovedBuildArtifact(plan));
+        Assert.False(NativeDebugSession.IsApprovedBuildArtifact(plan with { Executable = Path.Combine(build, "other.exe") }));
+        Assert.False(NativeDebugSession.IsApprovedBuildArtifact(plan with { Target = "another-target" }));
+        string outside = Path.Combine(parent, "outside.exe");
+        Assert.False(NativeDebugSession.IsApprovedBuildArtifact(plan with
+        {
+            Executable = outside,
+            Workspace = workspace with { Targets = [first with { Artifacts = [outside] }] },
+        }));
+    }
+
+    [Fact]
+    public void Reviews_only_supported_source_membership_and_rejects_changes_after_preview()
+    {
+        string root = PathNames.Canonical(Directory.CreateTempSubdirectory("pitstop-cmake-membership-").FullName);
+        string build = Path.Combine(root, "out");
+        string script = Path.Combine(root, CMakeService.ProjectFile);
+        string source = Path.Combine(root, "more.cpp");
+        const string before = "add_executable(app main.cpp)\r\n\r\n# Pitstop target membership\r\n";
+        using IDisposable ask = WorkspaceTrust.Ask(root);
+        try
+        {
+            File.WriteAllText(script, before);
+            File.WriteAllText(source, "int helper() { return 42; }\n");
+            CMakeTarget target = new("opaque-target-id", "app", "EXECUTABLE", root, build, [], [], [], ["23"]);
+            CMakeWorkspace workspace = new(root, new(build), new(new("cmake", "4.3.1"), new("ninja", "1.13.2")), "Ninja", new("Debug", "", "", null),
+                [target], [new("CXX", "clang++.exe", "Clang", "23.1.6", null)], [script], null, null);
+            Assert.Throws<UntrustedFolderException>(() => CMakeProjectEdits.AddExistingSource(workspace, target, source));
+            WorkspaceTrust.Trust(root);
+            CMakeMembershipEdit edit = CMakeProjectEdits.AddExistingSource(workspace, target, source);
+            Assert.Equal(before, File.ReadAllText(script));
+            Assert.Equal("add_executable(app main.cpp)\r\n\r\ntarget_sources(app PRIVATE \"more.cpp\")\r\n# Pitstop target membership\r\n", edit.ApplyTo(before));
+            Assert.Throws<IOException>(() => edit.ApplyTo(before + "# a newer edit\n"));
+            File.WriteAllText(script, "add_executable(app main.cpp)\n");
+            Assert.Throws<CMakeException>(() => CMakeProjectEdits.AddExistingSource(workspace, target, source));
+        }
+        finally
+        {
+            WorkspaceTrust.TakeBack(root);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task Serializes_operations_for_one_build_tree_and_allows_an_independent_tree()
     {

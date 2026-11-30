@@ -1,3 +1,6 @@
+using Avalonia.Platform.Storage;
+using Pitstop.App.CSharp;
+using Pitstop.App.Editors;
 using Pitstop.App.ToolWindows;
 using Pitstop.App.Workspace;
 using Pitstop.CMake;
@@ -29,6 +32,63 @@ public partial class MainWindow
             WhyNot = _ => session.Native is { IsCMake: true } && session.CMake is { IsConfiguring: true } ? null
                 : "No CMake configuration is active.",
         });
+        actions.Add(new IdeAction(AppActions.CMakeSourceMembership, "Add Existing File to CMake Target…", "Explorer",
+            context => IdeErrors.Observe(AddCMakeSourceAsync((CMakeTarget)RowOf(context)!.NativeTarget!)))
+        {
+            WhyNot = context => context.ByAgent ? Refusals.AsksThePerson : Untrusted()
+                ?? (RowOf(context)?.NativeTarget is CMakeTarget && session.CMake?.WhyNotBuild is null
+                    ? null : "Choose a configured CMake target."),
+        });
+    }
+
+    private async Task AddCMakeSourceAsync(CMakeTarget target)
+    {
+        ProjectSession owner = session;
+        if (owner.NativeWorkspace is not CMakeWorkspace snapshot || !owner.Trusted)
+        {
+            return;
+        }
+        IStorageFile? picked = (await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = $"Add File to {target.Name}",
+        })).FirstOrDefault();
+        if (picked?.TryGetLocalPath() is not { } source || session != owner || owner.IsEnded)
+        {
+            return;
+        }
+        try
+        {
+            CMakeMembershipEdit edit = await BackgroundWork.Run(() => CMakeProjectEdits.AddExistingSource(snapshot, target, source));
+            if (!Current())
+            {
+                return;
+            }
+            ChoiceDialog preview = new("Review CMake Membership",
+                $"Add this line to {Path.GetRelativePath(snapshot.Root, edit.Script)}\n\n{edit.Line}", ["Apply Change"], null);
+            if (await preview.ShowDialog<string?>(this) != "Apply Change" || !Current())
+            {
+                return;
+            }
+            if (HasUnsavedScriptChanges(edit.Script) || ReadOnlyFiles.Holds(edit.Script))
+            {
+                status.Text = "The CMake script has unsaved edits or is read-only. Review it in the editor.";
+                return;
+            }
+            using CommandHistory.Recording changes = Editors.Commands.RecordWrites("Add CMake Source Membership");
+            changes.Change(edit.Script, edit.ApplyTo);
+            await WorkspaceEdits.WrittenAsync(changes, await changes.WriteAsync());
+            if (Current())
+            {
+                status.Text = $"Added {Path.GetFileName(source)} to {target.Name}. Configure CMake to refresh the target.";
+            }
+        }
+        catch (Exception issue) when (issue is CMakeException or IOException or ArgumentException or UnauthorizedAccessException or UntrustedFolderException or WorkspaceEditFailed)
+        {
+            status.Text = issue.Message;
+        }
+
+        bool Current() => session == owner && !owner.IsEnded && owner.Trusted
+            && ReferenceEquals(owner.NativeWorkspace, snapshot) && owner.NativeProjectProblem is null;
     }
 
     private async Task SelectNativeProviderAsync()

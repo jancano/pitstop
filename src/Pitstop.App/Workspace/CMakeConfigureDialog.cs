@@ -12,7 +12,10 @@ internal sealed class CMakeConfigureDialog : IdeWindow
     public CMakeConfigureDialog(CMakeWorkspaceSession session, string root, Settings.NativeToolPaths tools)
     {
         CMakeProfile profile = session.Profile;
-        ComboBox presets = new() { HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 250 };
+        ComboBox presets = new() { Name = "CMakeConfigurePresets", HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 250 };
+        ComboBox builds = new() { Name = "CMakeBuildPresets", HorizontalAlignment = HorizontalAlignment.Stretch };
+        CMakePreset useDirectory = new("", "Build the active directory");
+        IReadOnlyList<CMakePreset> availableBuilds = profile.BuildPreset is { } known ? [new(known, null)] : [];
         CMakePreset manual = new("", "Manual configuration");
         CMakePreset selected = profile.ConfigurePreset is { } name ? new(name, null) : manual;
         presets.ItemsSource = selected == manual ? new[] { manual } : new[] { manual, selected };
@@ -39,9 +42,10 @@ internal sealed class CMakeConfigureDialog : IdeWindow
             }
             CMakePreset? preset = presets.SelectedItem as CMakePreset;
             bool manualMode = preset is null || preset == manual;
+            string? buildPreset = !manualMode && builds.SelectedItem is CMakePreset { Name.Length: > 0 } build ? build.Name : null;
             Close(new CMakeProfile(binary.Text.Trim(), Present(mode.Text) ?? "Debug", manualMode ? null : preset!.Name,
                 CCompiler: manualMode ? Present(cc.Text) : null, CppCompiler: manualMode ? Present(cpp.Text) : null,
-                ToolchainFile: manualMode ? Present(toolchain.Text) : null));
+                ToolchainFile: manualMode ? Present(toolchain.Text) : null, BuildPreset: buildPreset));
         };
         Button cancel = DialogFooter.Cancel(() => Close(null));
         CancellationTokenSource lifetime = new();
@@ -52,12 +56,21 @@ internal sealed class CMakeConfigureDialog : IdeWindow
             lifetime.Dispose();
         };
         list.Click += (_, _) => IdeErrors.Observe(LoadPresetsAsync());
-        presets.SelectionChanged += (_, _) => Update();
+        presets.SelectionChanged += (_, _) =>
+        {
+            if (presets.SelectedItem is CMakePreset { Name.Length: > 0 } preset
+                && CMakePresetBindings.DirectBuildDirectory(root, preset.Name) is { } declared)
+            {
+                binary.Text = declared;
+            }
+            Update();
+        };
         Update();
         DialogFooter.Question(this, "Configure CMake Project",
             [
                 DialogFooter.Paragraph(root),
                 Row("Configure preset", new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { presets, list } }),
+                Row("Build preset", builds),
                 Row("Build directory", WithBrowser(binary, "Select CMake build directory", folder: true)),
                 Row("Build type", mode),
                 Row("C compiler", WithBrowser(cc, "Select C compiler")),
@@ -73,7 +86,7 @@ internal sealed class CMakeConfigureDialog : IdeWindow
             try
             {
                 string? current = (presets.SelectedItem as CMakePreset)?.Name;
-                IReadOnlyList<CMakePreset> found = await session.PresetsAsync(stop);
+                (IReadOnlyList<CMakePreset> found, availableBuilds) = await session.PresetsAsync(stop);
                 stop.ThrowIfCancellationRequested();
                 presets.ItemsSource = new[] { manual }.Concat(found).ToArray();
                 presets.SelectedItem = found.FirstOrDefault(preset => preset.Name == current) ?? manual;
@@ -96,6 +109,13 @@ internal sealed class CMakeConfigureDialog : IdeWindow
         {
             bool manualMode = presets.SelectedItem is not CMakePreset preset || preset == manual;
             mode.IsEnabled = cc.IsEnabled = cpp.IsEnabled = toolchain.IsEnabled = manualMode;
+            string? current = (builds.SelectedItem as CMakePreset)?.Name ?? profile.BuildPreset;
+            IReadOnlySet<string>? bound = !manualMode && presets.SelectedItem is CMakePreset configurePreset && binary.Text is { } path
+                && Path.IsPathFullyQualified(path) ? CMakePresetBindings.DirectBuildPresets(root, configurePreset.Name, path) : null;
+            CMakePreset[] options = [useDirectory, .. availableBuilds.Where(build => bound?.Contains(build.Name) == true).Take(100)];
+            builds.ItemsSource = options;
+            builds.SelectedItem = options.FirstOrDefault(option => option.Name == current) ?? useDirectory;
+            builds.IsEnabled = options.Length > 1;
             detail.Text = manualMode ? "Uses the Ninja generator." : "CMake applies the selected preset in the build directory entered above.";
         }
     }

@@ -48,13 +48,15 @@ internal sealed class CMakeWorkspaceSession
         AtomicFile.Write(Path.Combine(state, "profile.json"), JsonSerializer.SerializeToUtf8Bytes(new CMakeWorkspaceChoice(provider, Profile)));
     }
 
-    public async Task<IReadOnlyList<CMakePreset>> PresetsAsync(CancellationToken stop)
+    public async Task<(IReadOnlyList<CMakePreset> Configure, IReadOnlyList<CMakePreset> Build)> PresetsAsync(CancellationToken stop)
     {
         WorkspaceTrust.Check(root);
         Directory.CreateDirectory(state);
         CMakeService service = tools();
         CMakeInstallation installation = await service.DiscoverAsync(state, stop);
-        return await service.ListPresetsAsync(root, installation, build: false, stop);
+        Task<System.Collections.Immutable.ImmutableArray<CMakePreset>> configure = service.ListPresetsAsync(root, installation, build: false, stop);
+        Task<System.Collections.Immutable.ImmutableArray<CMakePreset>> build = service.ListPresetsAsync(root, installation, build: true, stop);
+        return (await configure, await build);
     }
 
     public Task ConfigureAsync(CMakeProfile profile, Action<string> output)

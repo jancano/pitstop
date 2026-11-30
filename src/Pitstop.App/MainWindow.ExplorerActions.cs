@@ -370,7 +370,7 @@ public partial class MainWindow
         {
             if (native is Pitstop.CMake.CMakeTarget)
             {
-                return Made([Item(A.BuildSelected), Item(A.RebuildSelected), Item(A.RunHere)]);
+                return Made([Item(A.BuildSelected), Item(A.RebuildSelected), Item(A.RunHere), Item(A.CMakeSourceMembership)]);
             }
             List<MenuEntry> items = [Item(A.BuildSelected), Item(A.RebuildSelected), Item(A.CleanSelected)];
             if (native.Kind == "binary")

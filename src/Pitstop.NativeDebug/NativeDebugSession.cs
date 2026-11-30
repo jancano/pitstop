@@ -159,7 +159,10 @@ public sealed class NativeDebugSession : IAsyncDisposable
                 throw new NativeDebugException(NativeDebugFailure.Build, "The native build failed before LLDB launch. Check the build output.", error);
             }
         }
-        WorkspaceTrust.Check(plan.Executable);
+        if (!IsApprovedBuildArtifact(plan))
+        {
+            WorkspaceTrust.Check(plan.Executable);
+        }
         WorkspaceTrust.Check(plan.WorkingDirectory);
         if (!Path.IsPathFullyQualified(plan.Executable) || !File.Exists(plan.Executable) || !Directory.Exists(plan.WorkingDirectory))
         {
@@ -185,6 +188,19 @@ public sealed class NativeDebugSession : IAsyncDisposable
             sourceMap = plan.SourceMaps.IsDefaultOrEmpty ? null
                 : plan.SourceMaps.Select(map => new[] { map.BuildPath, map.WorkspacePath }).ToArray(),
         }, configure, linked.Token).ConfigureAwait(false);
+    }
+
+    internal static bool IsApprovedBuildArtifact(NativeLaunchPlan plan)
+    {
+        if (plan.Workspace.AnalysisBuildDirectory is not { } directory || !Path.IsPathFullyQualified(plan.Executable)
+            || !Path.IsPathFullyQualified(directory) || !PathNames.Within(plan.Executable, directory))
+        {
+            return false;
+        }
+        string executable = PathNames.Canonical(plan.Executable);
+        return PathNames.Within(executable, directory) && plan.Workspace.Targets.Any(target => target.Name == plan.Target
+            && target.Output is { } output && Path.IsPathFullyQualified(output) && PathNames.Within(output, directory)
+            && PathNames.Same(executable, PathNames.Canonical(output)));
     }
 
     public Task AttachAsync(int processId, Func<NativeDebugSession, CancellationToken, Task>? configure = null,

@@ -1,0 +1,2 @@
+#pragma once
+inline constexpr int build_standard = @PITSTOP_CXX_STANDARD@;
