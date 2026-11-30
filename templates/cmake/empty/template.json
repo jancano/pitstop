@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "id": "pitstop.cmake.empty",
+  "version": "1.0.0",
+  "name": "Empty CMake Workspace",
+  "description": "Empty CMake Workspace using CMake and Ninja.",
+  "author": "Pitstop",
+  "license": "MIT",
+  "category": "Workspace",
+  "language": "none",
+  "buildSystem": "cmake",
+  "parameters": [
+    {
+      "id": "projectName",
+      "label": "Project name",
+      "type": "string",
+      "required": true,
+      "validation": "fileName"
+    }
+  ],
+  "files": [
+    {
+      "source": "content/CMakeLists.txt",
+      "destination": "CMakeLists.txt"
+    },
+    {
+      "source": "content/CMakePresets.json",
+      "destination": "CMakePresets.json"
+    },
+    {
+      "source": "content/README.md",
+      "destination": "README.md"
+    },
+    {
+      "source": "content/gitignore",
+      "destination": ".gitignore"
+    }
+  ]
+}

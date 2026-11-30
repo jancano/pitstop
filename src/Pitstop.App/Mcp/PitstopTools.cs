@@ -1588,7 +1588,7 @@ public sealed partial class PitstopTools(MainWindow window, AgentConnection? con
 
     // Publish is build's, as the Build window's: a tool of its own cost every session's list more than the budget has.
     [McpServerTool(Name = McpTools.Build, Title = "Build", Destructive = true), Description(
-        "Builds the active Xmake workspace. In the legacy managed verification window, builds the solution or project; with publish (a project), publishes it with profile, else its last " +
+        "Builds the active native workspace. In the legacy managed verification window, builds the solution or project; with publish (a project), publishes it with profile, else its last " +
         "(DefaultContainer: its container image, into the engine; an AppHost through its publishers, to its last folder or aspire-output); " +
         "with preset, exports the Godot project's game through that export_presets.cfg preset (with debug, a debug export; to exportPath, from " +
         "the project's folder, in place of its export_path), Godot's output in run's. " +

@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Pitstop.App.State;
+using Pitstop.CMake;
 using Pitstop.Core;
 using Pitstop.Workspace;
 using Pitstop.App.Workspace;
@@ -28,6 +29,7 @@ public sealed class RunConfigurations(string? folder, Func<WorkspaceModel?>? wor
     private bool picked;
     private string? preferred;
     internal XmakeWorkspaceSession? Xmake { get; set; }
+    internal NativeWorkspaceSelection? Native { get; set; }
     internal bool ManagedDevelopment { get; init; } = true;
 
     /// <summary>Every configuration: the generated ones, then the folder's own.</summary>
@@ -96,7 +98,10 @@ public sealed class RunConfigurations(string? folder, Func<WorkspaceModel?>? wor
     public string? WhyNotHere(RunConfiguration configuration) => configuration.IsXmake
         ? Xmake?.Snapshot is { } native && native.Targets.Any(target => target.Kind == "binary" && target.Name == configuration.XmakeTarget)
             ? null : Xmake?.Problem ?? "Choose an executable target in the evaluated Xmake workspace."
-        : configuration.WhyNotHere(projects);
+        : configuration.IsCMake
+            ? Native?.Snapshot is CMakeWorkspace cmake && cmake.Targets.Any(target => target.Kind == "EXECUTABLE" && target.Name == configuration.CMakeTarget)
+                ? Native.Problem : Native?.Problem ?? "Choose an executable target in the evaluated CMake workspace."
+            : configuration.WhyNotHere(projects);
 
     private void Configure(IReadOnlyList<ProjectModel> projects, string? keep)
     {
@@ -113,6 +118,20 @@ public sealed class RunConfigurations(string? folder, Func<WorkspaceModel?>? wor
                     Kind = RunKind.Xmake,
                     Project = Path.Combine(native.Root, XmakeService.ProjectFile),
                     XmakeTarget = target.Name,
+                    Generated = true,
+                });
+            }
+        }
+        if (Native?.Snapshot is CMakeWorkspace cmake)
+        {
+            foreach (CMakeTarget target in cmake.Targets.Where(target => target.Kind == "EXECUTABLE"))
+            {
+                sources.Add(new RunConfiguration
+                {
+                    Name = RunConfiguration.UniqueName($"CMake: {target.Name}", sources.Select(source => source.Name)),
+                    Kind = RunKind.CMake,
+                    Project = Path.Combine(cmake.Root, CMakeService.ProjectFile),
+                    CMakeTarget = target.Name,
                     Generated = true,
                 });
             }

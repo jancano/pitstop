@@ -40,6 +40,8 @@ public static class McpTools
     public const string NativeDebugControl = "native_debug_control";
     public const string NativePackages = "native_packages";
     public const string NativePackageRestore = "native_package_restore";
+    public const string NativeProject = "native_project";
+    public const string NativeProjectConfigure = "native_project_configure";
     public const string Edit = "edit";
     public const string EditorText = "editor_text";
     public const string FindInFiles = "find_in_files";
@@ -98,6 +100,7 @@ public static class McpTools
         [Run] = Refusals.Untrusted,
         [DebugStart] = Refusals.Untrusted,
         [NativeDebugControl] = Refusals.Untrusted,
+        [NativeProjectConfigure] = Refusals.Untrusted,
         [NativePackageRestore] = Refusals.Untrusted,
         [TestsRun] = Refusals.Untrusted,
         [Profile] = Refusals.Untrusted,

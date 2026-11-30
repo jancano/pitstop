@@ -420,7 +420,8 @@ public partial class MainWindow
 
         Add(A.RunProgram, "Run", "Run", _ => RunSelected(), _ => Unconfigured("run"), ("Run", 0, 0));
         Add(A.Debug, "Debug", "Run", _ => DebugSelected(), _ => Untrusted() ?? (Configuration is { IsScript: true } script ? Refusals.ScriptOnlyRuns(script.Name)
-            : Configuration?.IsXmake == true || !ManagedDevelopment ? buildRun.WhyNotDebugXmake(Configuration) : Unconfigured("debug")),
+            : Configuration?.IsCMake == true ? buildRun.WhyNotDebugCMake(Configuration)
+                : Configuration?.IsXmake == true || !ManagedDevelopment ? buildRun.WhyNotDebugXmake(Configuration) : Unconfigured("debug")),
             ("Run", 0, 1));
         Add(A.RunCurrentScene, "Run Current Scene", "Run", _ => IdeErrors.Observe(buildRun.RunCurrentSceneAsync()), _ => Untrusted() ?? buildRun.WhyNotRunScene(), ("Run", 0, 2));
         Add(A.RunAnotherCopy, "Run Another Copy", "Run", _ => IdeErrors.Observe(buildRun.RunAnotherCopyAsync()),
@@ -504,7 +505,15 @@ public partial class MainWindow
             {
                 if (UsesXmake(context))
                 {
-                    buildRun.BuildXmake(kind, selected ? SelectedXmakeTargets(context) : []);
+                    IReadOnlyList<string> targets = selected ? SelectedXmakeTargets(context) : [];
+                    if (session.Native is { IsCMake: true })
+                    {
+                        buildRun.BuildCMake(kind, targets);
+                    }
+                    else
+                    {
+                        buildRun.BuildXmake(kind, targets);
+                    }
                 }
                 else
                 {
@@ -514,21 +523,22 @@ public partial class MainWindow
             {
                 Menus = [new MenuPlace("Build", selected ? 1 : 0, order)],
                 Works = id == A.Build ? null : A.Build,
-                TitleIn = context => UsesXmake(context) ? $"{kind} {(selected ? "Selected Targets" : "Xmake Workspace")}" : title,
-                WhyNot = context => UsesXmake(context) ? Untrusted() ?? buildRun.WhyNotBuildXmake()
-                    ?? (selected && SelectedXmakeTargets(context).Count == 0 ? "Choose an Xmake target in the Explorer or toolbar." : null)
+                TitleIn = context => UsesXmake(context) ? $"{kind} {(selected ? "Selected Targets" : $"{session.Native?.ProviderName ?? "Native"} Workspace")}" : title,
+                WhyNot = context => UsesXmake(context) ? Untrusted()
+                    ?? (session.Native is { IsCMake: true } ? buildRun.WhyNotBuildCMake(kind, selected ? SelectedXmakeTargets(context) : []) : buildRun.WhyNotBuildXmake())
+                    ?? (selected && SelectedXmakeTargets(context).Count == 0 ? "Choose a native target in the Explorer or toolbar." : null)
                     : Unbuildable() ?? (selected && SelectedProjects().Count == 0 ? "No project is chosen in the Explorer or open in the editor" : null),
             });
         }
 
         string? Unconfigured(string verb) => Untrusted() is { } untrusted ? untrusted : Configuration is null ? WithoutSdk() ?? session.NothingTo(verb)
-            : Configuration.IsXmake ? session.Configurations.WhyNotHere(Configuration)
+            : Configuration.IsXmake || Configuration.IsCMake ? session.Configurations.WhyNotHere(Configuration)
             : Configuration is { Kind: Run.RunKind.Project or Run.RunKind.Projects, RunsScriptGame: false } ? WithoutSdk() : null;
     }
 
-    private bool PreferXmakeBuild => session.Xmake is { IsXmake: true } && (!Explorer.HasSolutionView
+    private bool PreferXmakeBuild => session.Native is { IsNative: true, Provider: not null } && (!Explorer.HasSolutionView
         || Explorer.ViewShown is ExplorerViewKind.Xmake or ExplorerViewKind.Modules
-        || Explorer.ViewShown == ExplorerViewKind.Files && Configuration?.IsXmake == true);
+        || Explorer.ViewShown == ExplorerViewKind.Files && Configuration is { IsXmake: true } or { IsCMake: true });
 
     private bool UsesXmake(ActionContext context) => context.ExplorerRow is { } row
         ? row.Kind is NodeKind.XmakeWorkspace or NodeKind.XmakeTarget || Explorer.ViewShown is ExplorerViewKind.Xmake or ExplorerViewKind.Modules
@@ -545,7 +555,8 @@ public partial class MainWindow
         {
             return [.. rows.Select(row => row.NativeTarget?.Name).OfType<string>().Distinct(StringComparer.Ordinal)];
         }
-        return Configuration is { IsXmake: true } native ? [native.XmakeTarget] : [];
+        return Configuration is { IsXmake: true } native ? [native.XmakeTarget]
+            : Configuration is { IsCMake: true } cmake ? [cmake.CMakeTarget] : [];
     }
 
     /// <summary>The unit tests' actions: in context (the Unit Tests window's chosen rows while it has the keys, else the

@@ -98,13 +98,13 @@ public sealed partial class PitstopTools
     }, projects: false);
 
     [McpServerTool(Name = McpTools.ModuleWorkspace, Title = "C++ module dependencies", ReadOnly = true), Description(
-        "Read the current trusted Xmake module scan. Supply a module name and optional target to inspect providers, direct dependencies, consumers and potential transitive impact. Limit each result list to 1–500 entries (default 100).")]
+        "Read the current trusted native module scan. Supply a module name and optional target to inspect providers, direct dependencies, consumers and potential transitive impact. Limit each result list to 1–500 entries (default 100).")]
     public Task<object> DescribeModules(string? name = null, string? target = null, int limit = 100, CancellationToken cancel = default) => OnUi<object>(cancel, async () =>
     {
         cancel.ThrowIfCancellationRequested();
         if (!Session.Trusted || Session.Folder is not { } folder || !WorkspaceTrust.Trusts(folder))
         {
-            return new { status = "Open a trusted Xmake workspace." };
+            return new { status = "Open a trusted native workspace." };
         }
         if (Session.Modules?.Snapshot is not { } graph)
         {

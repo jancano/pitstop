@@ -559,6 +559,13 @@
         "resolved": "18.1.0",
         "contentHash": "5K+9KFg2TdTl7VXv88Qzi/0lqK6JFoNP3lRuImPYGRV7K/QYklDyTrj4+A+KAki1JsQi6qKY+hDyY7d6WRqjrw=="
       },
+      "pitstop.cmake": {
+        "type": "Project",
+        "dependencies": {
+          "Pitstop.Core": "[0.1.0, )",
+          "Pitstop.ProjectSystem": "[0.1.0, )"
+        }
+      },
       "pitstop.core": {
         "type": "Project",
         "dependencies": {

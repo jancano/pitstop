@@ -10,4 +10,5 @@ public static class LanguageIds
     public const string C = "c";
     public const string Cpp = "cpp";
     public const string Lua = "lua";
+    public const string CMake = "cmake";
 }

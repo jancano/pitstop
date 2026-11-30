@@ -13,6 +13,7 @@ public static class ReadOnlyFiles
     /// <summary>Whether a file (a canonical path) is read-only by where it lies.</summary>
     public static bool Holds(string path) => OpenDocument.Decompiled(path) || Product.Carries(path) || Updates.ReleaseNotes.VersionOf(path) is not null
         || MSBuild.MSBuildFiles.IsInstalled(path) || Packages.PackageFolders.Holds(path) || Packages.NativePackageFiles.PackageOf(path) is not null
+        || CMakeGeneratedFiles.Holds(path)
         || Containers.ContainerFilesPane.IsCopy(path)
         || Endpoints.RequestLog.IsCommandCopy(path) || CSharp.GeneratedCode.IsCopy(path) || Web.RemoteStylesheets.IsCopy(path);
 

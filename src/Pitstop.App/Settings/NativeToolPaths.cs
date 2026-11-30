@@ -11,6 +11,8 @@ public sealed partial record NativeToolPaths
     public string? Compiler { get; init; }
     public string? Xmake { get; init; }
     public string? Xrepo { get; init; }
+    public string? CMake { get; init; }
+    public string? Ninja { get; init; }
     public string? LlvmBin { get; init; }
     public string? Clang { get; init; }
     public string? Clangd { get; init; }
@@ -182,7 +184,7 @@ public sealed partial record NativeToolPaths
         {
             Add(ManagedNativeToolchain.LlvmRootVariable, Directory.GetParent(bin)?.FullName);
         }
-        string?[] paths = [Parent(Compiler), LlvmBin, Parent(Xmake), Parent(Xrepo)];
+        string?[] paths = [Parent(Compiler), LlvmBin, Parent(Xmake), Parent(Xrepo), Parent(CMake), Parent(Ninja)];
         IReadOnlyDictionary<string, string>? defaults = managed?.TerminalVariables(name => overrides.GetValueOrDefault(name) ?? inherited(name));
         if (defaults is null && overrides.Count == 0 && paths.All(path => path is null))
         {

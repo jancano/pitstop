@@ -124,7 +124,7 @@ public sealed partial class BuildRunController
         {
             await active.StopAsync();
         }
-        return await DebugXmakeAsync(last.Configuration, last.Arguments, CancellationToken.None);
+        return await DebugAsync(last.Configuration, last.Arguments);
     }
 
     internal async Task<string?> AttachNativeAsync(int processId, string name)
@@ -171,9 +171,9 @@ public sealed partial class BuildRunController
     internal Task<string?> StartNativeConfigurationAsync(string? configuration, CancellationToken cancel)
     {
         RunConfiguration? chosen = configuration is null ? session.Configurations.Chosen
-            : session.Configurations.All.FirstOrDefault(item => item.IsXmake && item.Name == configuration);
-        return chosen is { IsXmake: true } ? DebugXmakeAsync(chosen, null, cancel)
-            : Task.FromResult<string?>("Select an evaluated executable Xmake configuration.");
+            : session.Configurations.All.FirstOrDefault(item => (item.IsXmake || item.IsCMake) && item.Name == configuration);
+        return chosen is { IsXmake: true } or { IsCMake: true } ? DebugAsync(chosen, null, cancel)
+            : Task.FromResult<string?>("Select an evaluated native executable configuration.");
     }
 
     private static string SafeDebuggerDirectory()

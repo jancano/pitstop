@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "id": "pitstop.cmake.cpp-modules",
+  "version": "1.0.0",
+  "name": "C++ Named Module Application",
+  "description": "C++ Named Module Application using CMake and Ninja.",
+  "author": "Pitstop",
+  "license": "MIT",
+  "category": "Application",
+  "language": "cpp",
+  "buildSystem": "cmake",
+  "parameters": [
+    {
+      "id": "projectName",
+      "label": "Project name",
+      "type": "string",
+      "required": true,
+      "validation": "fileName"
+    },
+    {
+      "id": "standard",
+      "label": "Language standard",
+      "type": "languageStandard",
+      "required": true,
+      "default": "c++23"
+    }
+  ],
+  "files": [
+    {
+      "source": "content/CMakeLists.txt",
+      "destination": "CMakeLists.txt"
+    },
+    {
+      "source": "content/main.cpp",
+      "destination": "main.cpp"
+    },
+    {
+      "source": "content/answer.cppm",
+      "destination": "answer.cppm"
+    },
+    {
+      "source": "content/CMakePresets.json",
+      "destination": "CMakePresets.json"
+    },
+    {
+      "source": "content/README.md",
+      "destination": "README.md"
+    },
+    {
+      "source": "content/gitignore",
+      "destination": ".gitignore"
+    }
+  ],
+  "requiresCapabilities": [
+    "cpp.modules"
+  ],
+  "minimumStandardOrder": 2023
+}

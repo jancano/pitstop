@@ -111,6 +111,7 @@
     <ProjectReference Include="../Pitstop.Workspace/Pitstop.Workspace.csproj" />
     <ProjectReference Include="../Pitstop.Xaml/Pitstop.Xaml.csproj" />
     <ProjectReference Include="../Pitstop.Xmake/Pitstop.Xmake.csproj" />
+    <ProjectReference Include="../Pitstop.CMake/Pitstop.CMake.csproj" />
     <ProjectReference Include="../Pitstop.Cpp/Pitstop.Cpp.csproj" />
     <ProjectReference Include="../Pitstop.Modules/Pitstop.Modules.csproj" />
     <ProjectReference Include="../Pitstop.NativeDebug/Pitstop.NativeDebug.csproj" />

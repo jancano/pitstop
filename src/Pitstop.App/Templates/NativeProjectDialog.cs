@@ -26,7 +26,7 @@ public sealed class NativeProjectDialog : IdeWindow
     private readonly TextBox text = new() { Name = "GeneratedContents", IsReadOnly = true, AcceptsReturn = true,
         Classes = { StyleClasses.Code }, MinHeight = 130 };
     private readonly TextBox location = new() { Name = "ProjectLocation" };
-    private readonly TextBlock toolchain = new() { Text = "Checking Xmake and LLVM…", TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock toolchain = new() { Text = "Checking native toolchains…", TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock description = new() { TextWrapping = TextWrapping.Wrap };
     private readonly StackPanel parameters = new() { Spacing = FormRows.Between };
@@ -98,7 +98,7 @@ public sealed class NativeProjectDialog : IdeWindow
             cancel.ThrowIfCancellationRequested();
             setup = loaded with { Catalog = loaded.Catalog with
             {
-                Templates = [.. loaded.Catalog.Templates.Where(item => item.Manifest.BuildSystem == "xmake")],
+                Templates = [.. loaded.Catalog.Templates.Where(item => item.Manifest.BuildSystem is "xmake" or "cmake")],
             } };
             toolchain.Text = setup.Toolchain;
             updating = true;
@@ -133,7 +133,7 @@ public sealed class NativeProjectDialog : IdeWindow
         TemplateChoice[] choices = [.. setup.Catalog.Templates.Where(item => Included(language, LanguageLabel(item.Manifest.Language))
             && Included(category, item.Manifest.Category) && Included(provider, ProviderLabel(item.Manifest.BuildSystem))
             && $"{item.Manifest.Name} {item.Manifest.Description}".Contains(needle, StringComparison.OrdinalIgnoreCase))
-            .Select(item => new TemplateChoice(item, Incompatible(item.Manifest, setup.Environment)))];
+            .Select(item => new TemplateChoice(item, Incompatible(item.Manifest, setup.EnvironmentFor(item.Manifest))))];
         string? before = (templates.SelectedItem as TemplateChoice)?.Project.Manifest.Id;
         templates.ItemsSource = choices;
         templates.SelectedItem = choices.FirstOrDefault(choice => choice.Project.Manifest.Id == before)
@@ -148,7 +148,7 @@ public sealed class NativeProjectDialog : IdeWindow
 
     private static string LanguageLabel(string language) => language switch { "c" => "C", "cpp" => "C++", "none" => "Any language", _ => language };
 
-    private static string ProviderLabel(string provider) => provider == "xmake" ? "Xmake" : provider;
+    private static string ProviderLabel(string provider) => provider switch { "xmake" => "Xmake", "cmake" => "CMake", _ => provider };
 
     private static string? Incompatible(TemplateManifest template, TemplateEnvironment environment)
     {
@@ -194,7 +194,7 @@ public sealed class NativeProjectDialog : IdeWindow
             description.Text = manifest.Description;
             foreach (TemplateParameter parameter in manifest.Parameters)
             {
-                Control field = MakeField(loaded.Environment, manifest, parameter);
+                Control field = MakeField(loaded.EnvironmentFor(manifest), manifest, parameter);
                 if (parameter.Help is { } help)
                 {
                     ToolTip.SetTip(field, help);
@@ -312,7 +312,9 @@ public sealed class NativeProjectDialog : IdeWindow
         preview = current;
         try
         {
-            Dictionary<string, string> values = Values(choice.Project.Manifest, loaded.Environment);
+            TemplateEnvironment environment = loaded.EnvironmentFor(choice.Project.Manifest);
+            toolchain.Text = choice.Project.Manifest.BuildSystem == "cmake" ? loaded.CMakeToolchain : loaded.Toolchain;
+            Dictionary<string, string> values = Values(choice.Project.Manifest, environment);
             if (values.GetValueOrDefault("projectName") is not { Length: > 0 } name || !Path.IsPathFullyQualified(location.Text ?? ""))
             {
                 status.Text = "Enter a project name and an existing parent directory.";
@@ -324,7 +326,7 @@ public sealed class NativeProjectDialog : IdeWindow
                 return;
             }
             string destination = Path.Combine(location.Text!, name);
-            GenerationPlan ready = await BackgroundWork.Run(() => TemplateGeneration.PlanAsync(choice.Project, destination, loaded.Environment, values, current.Token), current.Token);
+            GenerationPlan ready = await BackgroundWork.Run(() => TemplateGeneration.PlanAsync(choice.Project, destination, environment, values, current.Token), current.Token);
             current.Token.ThrowIfCancellationRequested();
             plan = ready;
             files.ItemsSource = ready.Files.Select(file => file.RelativePath).ToArray();

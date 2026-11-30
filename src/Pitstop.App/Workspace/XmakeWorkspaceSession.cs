@@ -1,11 +1,12 @@
 using Pitstop.Core;
 using Pitstop.Editor;
+using Pitstop.ProjectSystem;
 using Pitstop.Xmake;
 
 namespace Pitstop.App.Workspace;
 
 /// <summary>The Xmake project in this folder, followed on the UI thread and evaluated in the background.</summary>
-public sealed class XmakeWorkspaceSession
+public sealed class XmakeWorkspaceSession : INativeWorkspaceSession
 {
     internal const string TrustRequired = "Trust this folder to read its Xmake targets and configuration.";
 
@@ -40,6 +41,10 @@ public sealed class XmakeWorkspaceSession
     public XmakeWorkspace? Snapshot { get; private set; }
     public string? Problem { get; private set; }
     public event EventHandler? Changed;
+    internal bool Enabled { get; set; } = true;
+    string INativeWorkspaceSession.ProviderName => "Xmake";
+    bool INativeWorkspaceSession.IsNative => IsXmake;
+    INativeWorkspace? INativeWorkspaceSession.Snapshot => Snapshot;
 
     internal string? WhyNotOperate => closed ? "The Xmake workspace is closed."
         : !WorkspaceTrust.Trusts(root) ? TrustRequired
@@ -107,7 +112,7 @@ public sealed class XmakeWorkspaceSession
         refreshReason = reason;
         cancel?.Cancel();
         refresh.Stop();
-        bool recognized = XmakeService.IsWorkspace(root);
+        bool recognized = Enabled && XmakeService.IsWorkspace(root);
         bool wasXmake = IsXmake;
         IsXmake = recognized;
         IsEvaluating = recognized && WorkspaceTrust.Trusts(root);

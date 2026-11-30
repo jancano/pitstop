@@ -269,6 +269,9 @@ public sealed class Language
     public static readonly Language Lua = new(LanguageIds.Lua, "Lua", ["*.lua"], line: "--", block: ("--[[", "]]"),
         grammar: new("source.lua", "lua.tmLanguage.json"), folds: FoldScan.Indented);
 
+    public static readonly Language CMake = new(LanguageIds.CMake, "CMake", ["CMakeLists.txt", "*.cmake"], line: "#", indent: 2,
+        grammar: new("source.cmake", "cmake.tmLanguage.json"), folds: FoldScan.Indented);
+
     public static readonly Language Code = new("code", "Code", ["*.rs", "*.go", "*.java", "*.kt", "*.swift"],
         line: "//", block: ("/*", "*/"));
 

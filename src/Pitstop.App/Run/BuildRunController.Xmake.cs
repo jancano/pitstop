@@ -17,7 +17,7 @@ public sealed partial class BuildRunController
     private Working? xmakeBuildWork;
     private Task xmakeRunEnded = Task.CompletedTask;
 
-    private bool PrefersXmake => parts.PreferXmake?.Invoke() == true;
+    private bool PrefersXmake => session.Native is not { IsCMake: true } && parts.PreferXmake?.Invoke() == true;
 
     internal string? WhyNotBuildXmake() => IsBuilding ? Refusals.Building
         : session.Xmake is { } native ? native.WhyNotOperate : "Open an Xmake workspace to build its targets.";
@@ -51,6 +51,7 @@ public sealed partial class BuildRunController
     internal void StopBuild()
     {
         xmakeBuildWork?.Cancel();
+        cmakeBuildWork?.Cancel();
         session.Builder.Stop();
     }
 
@@ -160,6 +161,7 @@ public sealed partial class BuildRunController
                 };
                 ProcessStartInfo start = XmakeOperations.Build(snapshot, operationKind, targets);
                 lastXmakeBuild = (kind, [.. targets]);
+                lastCMakeBuild = null;
                 builtLines.Clear();
                 XmakeBuildOutput output = xmakeOutput = new(snapshot.Root);
                 parts.Views.Build.Links.NativeBuildRoot = snapshot.Root;
@@ -219,6 +221,15 @@ public sealed partial class BuildRunController
     private string? ShowXmakeFailure(BuildOutcome outcome, string subject, XmakeWorkspace? workspace)
     {
         if (outcome.Status != BuildStatus.Failed || workspace is null || workspace != xmakeProblems)
+        {
+            return null;
+        }
+        return ShowNativeBuildFailure(outcome, subject, workspace);
+    }
+
+    private string? ShowNativeBuildFailure(BuildOutcome outcome, string subject, ProjectSystem.INativeWorkspace workspace)
+    {
+        if (outcome.Status != BuildStatus.Failed)
         {
             return null;
         }

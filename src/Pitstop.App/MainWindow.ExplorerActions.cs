@@ -354,11 +354,24 @@ public partial class MainWindow
     {
         if (node.Kind == NodeKind.XmakeWorkspace)
         {
+            if (session.Native is { IsCMake: true })
+            {
+                return Made([Item(A.ConfigureCMake), Item(A.Build), Item(A.RebuildSolution), Item(A.CleanSolution),
+                    new MenuEntry(null), Item(A.ShowModules), Item(A.ModuleGraph), Item(A.SelectNativeProvider)]);
+            }
+            if (session.Native is { HasBoth: true, Provider: null })
+            {
+                return Made([Item(A.SelectNativeProvider)]);
+            }
             return Made([Item(A.Build), Item(A.RebuildSolution), Item(A.CleanSolution), new MenuEntry(null), Item(A.AddNativeTarget),
                 Item(A.NewFolder), Item(A.ShowModules), Item(A.ModuleGraph), Item(A.NewModule), Item(A.NativePackages)]);
         }
         if (node.NativeTarget is { } native)
         {
+            if (native is Pitstop.CMake.CMakeTarget)
+            {
+                return Made([Item(A.BuildSelected), Item(A.RebuildSelected), Item(A.RunHere)]);
+            }
             List<MenuEntry> items = [Item(A.BuildSelected), Item(A.RebuildSelected), Item(A.CleanSelected)];
             if (native.Kind == "binary")
             {

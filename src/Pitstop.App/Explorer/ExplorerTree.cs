@@ -1072,7 +1072,7 @@ public sealed class ExplorerNode : Observable, ITreeRow
     public bool IsDimmed { get; }
 
     internal string? ViewKey { get; init; }
-    internal XmakeTarget? NativeTarget { get; init; }
+    internal Pitstop.ProjectSystem.INativeTarget? NativeTarget { get; init; }
     internal Pitstop.Modules.ModuleUnitKind? ModuleKind { get; init; }
     internal Pitstop.Modules.ModuleProvider? ModuleProvider { get; init; }
 

@@ -254,7 +254,7 @@ public partial class MainWindow
         Bottom.Debug.Clear();
         Bind(opened);
         // In the view the folder keeps from the start, so its rows are made once.
-        explorerView = kept?.Workspace.Value.ExplorerView ?? (named is null && opened.Xmake is { IsXmake: true }
+        explorerView = kept?.Workspace.Value.ExplorerView ?? (named is null && opened.Native is { IsNative: true }
             ? Pitstop.App.Explorer.ExplorerViewKind.Xmake : Pitstop.App.Explorer.ExplorerViewKind.Solution);
         Explorer.Load(opened.Workspace!, explorerView);
         opened.Start();
@@ -320,6 +320,7 @@ public partial class MainWindow
         inspectionExplorer?.Bind(next.Inspections);
         performanceExplorer?.Bind(next.Performance);
         Explorer.BindXmake(next.Xmake);
+        Explorer.BindNative(next.Native);
         Explorer.Modules = next.Modules;
         if (next.Modules is { } modules)
         {
@@ -350,7 +351,7 @@ public partial class MainWindow
                 }
             };
         }
-        if (next.Xmake is { } native)
+        if (next.Native is { } native)
         {
             native.Changed += (_, _) =>
             {

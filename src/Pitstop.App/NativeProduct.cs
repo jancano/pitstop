@@ -15,7 +15,7 @@ internal static class NativeProduct
 
     internal static bool ManagedToolWindow(string id) => id is W.Tests or W.NuGet or W.Profiler or W.LiveTree or W.Game or W.Aspire or W.StepLibrary;
 
-    internal static bool Offers(RunConfiguration configuration) => configuration.Kind is RunKind.Compose or RunKind.Script or RunKind.Xmake
+    internal static bool Offers(RunConfiguration configuration) => configuration.Kind is RunKind.Compose or RunKind.Script or RunKind.Xmake or RunKind.CMake
         || configuration is { Kind: RunKind.Project, RunsScriptGame: true, Aspire: false };
 
     internal static bool Offers(IdeAction action) => action.Id is A.ToggleBreakpoint or A.ToggleBreakpointEnabled or A.EditBreakpoint

@@ -539,6 +539,7 @@
           "NLayer": "[3.0.1, )",
           "NVorbis": "[0.10.5, )",
           "NuGet.Configuration": "[8.0.0, )",
+          "Pitstop.CMake": "[0.1.0, )",
           "Pitstop.Core": "[0.1.0, )",
           "Pitstop.Cpp": "[0.1.0, )",
           "Pitstop.Dap": "[0.1.0, )",
@@ -560,6 +561,13 @@
           "SkiaSharp.NativeAssets.Linux": "[4.157.0, )",
           "Svg.Skia": "[5.2.4, )",
           "Velopack": "[1.2.161, )"
+        }
+      },
+      "pitstop.cmake": {
+        "type": "Project",
+        "dependencies": {
+          "Pitstop.Core": "[0.1.0, )",
+          "Pitstop.ProjectSystem": "[0.1.0, )"
         }
       },
       "pitstop.core": {

@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "id": "pitstop.cmake.cpp-shared-library",
+  "version": "1.0.0",
+  "name": "C++ Shared Library",
+  "description": "C++ Shared Library using CMake and Ninja.",
+  "author": "Pitstop",
+  "license": "MIT",
+  "category": "Library",
+  "language": "cpp",
+  "buildSystem": "cmake",
+  "parameters": [
+    {
+      "id": "projectName",
+      "label": "Project name",
+      "type": "string",
+      "required": true,
+      "validation": "fileName"
+    },
+    {
+      "id": "standard",
+      "label": "Language standard",
+      "type": "languageStandard",
+      "required": true,
+      "default": "c++23"
+    }
+  ],
+  "files": [
+    {
+      "source": "content/CMakeLists.txt",
+      "destination": "CMakeLists.txt"
+    },
+    {
+      "source": "content/answer.h",
+      "destination": "answer.h"
+    },
+    {
+      "source": "content/answer.cpp",
+      "destination": "answer.cpp"
+    },
+    {
+      "source": "content/main.cpp",
+      "destination": "main.cpp"
+    },
+    {
+      "source": "content/CMakePresets.json",
+      "destination": "CMakePresets.json"
+    },
+    {
+      "source": "content/README.md",
+      "destination": "README.md"
+    },
+    {
+      "source": "content/gitignore",
+      "destination": ".gitignore"
+    }
+  ]
+}

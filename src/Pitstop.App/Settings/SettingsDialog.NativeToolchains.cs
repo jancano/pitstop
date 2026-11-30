@@ -57,7 +57,7 @@ public sealed partial class SettingsDialog
         });
         PaneSplit content = new(profileList, details, "210,1,*", "Auto,1,Auto");
         AddPage(NativeToolchainsPage, new StackPanel { Spacing = Gaps.Group, Children = { context, content } },
-            "compiler Clang LLVM GCC MinGW MSVC Xmake Xrepo install download toolchain version terminal paths debugger formatter SDK detect");
+            "compiler Clang LLVM GCC MinGW MSVC Xmake Xrepo CMake Ninja install download toolchain version terminal paths debugger formatter SDK detect");
         Opened += (_, _) =>
         {
             if (NativeConfiguration is { } active)
@@ -244,6 +244,8 @@ public sealed partial class SettingsDialog
                 inherited.ScanDeps ?? Environment.GetEnvironmentVariable(ModuleScanner.ExecutableVariable));
             Field(advanced, "Clang (C)", nameof(NativeToolPaths.Clang), paths.Clang, (value, path) => value with { Clang = path });
             Field(advanced, "Xrepo", nameof(NativeToolPaths.Xrepo), paths.Xrepo, (value, path) => value with { Xrepo = path });
+            Field(advanced, "CMake", nameof(NativeToolPaths.CMake), paths.CMake, (value, path) => value with { CMake = path });
+            Field(advanced, "Ninja", nameof(NativeToolPaths.Ninja), paths.Ninja, (value, path) => value with { Ninja = path });
             Field(advanced, "clang-format", nameof(NativeToolPaths.Format), paths.Format, (value, path) => value with { Format = path });
             Field(advanced, "clang-tidy", nameof(NativeToolPaths.Tidy), paths.Tidy, (value, path) => value with { Tidy = path });
             view.Children.Add(fields);

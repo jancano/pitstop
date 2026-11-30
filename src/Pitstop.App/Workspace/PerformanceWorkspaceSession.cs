@@ -7,7 +7,7 @@ using Pitstop.Languages;
 using Pitstop.Modules;
 using Pitstop.Modules.Performance;
 using Pitstop.Text;
-using Pitstop.Xmake;
+using Pitstop.ProjectSystem;
 using LanguageIds = Pitstop.Lsp.LanguageIds;
 
 namespace Pitstop.App.Workspace;
@@ -19,7 +19,7 @@ public sealed class PerformanceWorkspaceSession
     private static readonly EqualityComparer<(string Path, string Target)> ContextKeys = EqualityComparer<(string Path, string Target)>.Create(
         (left, right) => PathNames.Comparer.Equals(left.Path, right.Path) && left.Target == right.Target,
         key => HashCode.Combine(PathNames.Comparer.GetHashCode(key.Path), key.Target));
-    private readonly XmakeWorkspaceSession xmake;
+    private readonly INativeWorkspaceSession native;
     private readonly CppLanguageService cpp;
     private readonly ModuleWorkspaceSession modules;
     private readonly EditorArea editors;
@@ -32,7 +32,7 @@ public sealed class PerformanceWorkspaceSession
     private readonly ModuleSemanticAnalyzer analyzer = new();
     private PerformancePreferences preferences;
     private CancellationTokenSource generation = new();
-    private XmakeWorkspace? workspace;
+    private INativeWorkspace? workspace;
     private ModuleWorkspace? graph;
     private ModuleSemantics? semantics;
     private OpenDocument? active;
@@ -40,17 +40,17 @@ public sealed class PerformanceWorkspaceSession
     private string? activeTarget;
     private bool closed;
 
-    internal PerformanceWorkspaceSession(XmakeWorkspaceSession xmake, CppLanguageService cpp, ModuleWorkspaceSession modules,
+    internal PerformanceWorkspaceSession(INativeWorkspaceSession native, CppLanguageService cpp, ModuleWorkspaceSession modules,
         EditorArea editors, string state, PerformancePreferences preferences)
     {
-        this.xmake = xmake;
+        this.native = native;
         this.cpp = cpp;
         this.modules = modules;
         this.editors = editors;
         this.state = state;
         this.preferences = preferences;
         refresh = new(TimeSpan.FromMilliseconds(850), AnalyzeActiveAsync);
-        xmake.Changed += OnXmakeChanged;
+        native.Changed += OnXmakeChanged;
         cpp.Changed += OnContextChanged;
         modules.Changed += OnModulesChanged;
     }
@@ -139,7 +139,8 @@ public sealed class PerformanceWorkspaceSession
         }
         if (changes.Lost || changes.Paths.Any(path => PathNames.Within(path, current.Root)
             && !PathNames.Within(path, Path.Combine(current.Root, ".xmake"))
-            && (!PathNames.Within(path, current.Configuration.BuildDirectory) || current.Targets.Any(target => target.SourceFiles.Contains(path, PathNames.Comparer)))
+            && (current.BuildDirectory is null || !PathNames.Within(path, current.BuildDirectory)
+                || current.Targets.Any(target => target.SourceFiles.Contains(path, PathNames.Comparer)))
             && (Path.GetFileName(path) == "performance-models.json" || Path.GetExtension(path).ToLowerInvariant() is ".c" or ".h" or ".cpp" or ".cc" or ".cxx"
                 or ".hpp" or ".hh" or ".hxx" or ".cppm" or ".ixx" or ".mpp" or ".cxxm" or ".ccm" or ".inc" or ".inl")))
         {
@@ -277,7 +278,7 @@ public sealed class PerformanceWorkspaceSession
         refresh.Stop();
         generation.Cancel();
         generation.Dispose();
-        xmake.Changed -= OnXmakeChanged;
+        native.Changed -= OnXmakeChanged;
         cpp.Changed -= OnContextChanged;
         modules.Changed -= OnModulesChanged;
         foreach ((OpenDocument document, EventHandler<DocumentChangedEventArgs> changed) in open)
@@ -307,7 +308,7 @@ public sealed class PerformanceWorkspaceSession
 
     private void OnXmakeChanged(object? sender, EventArgs args)
     {
-        XmakeWorkspace? next = !xmake.IsEvaluating && xmake.Problem is null && xmake.Snapshot is { } candidate && WorkspaceTrust.Trusts(candidate.Root) ? candidate : null;
+        INativeWorkspace? next = !native.IsEvaluating && native.Problem is null && native.Snapshot is { } candidate && WorkspaceTrust.Trusts(candidate.Root) ? candidate : null;
         if (!ReferenceEquals(workspace, next))
         {
             workspace = next;

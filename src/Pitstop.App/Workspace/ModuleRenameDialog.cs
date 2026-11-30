@@ -10,7 +10,6 @@ using Pitstop.Core;
 using Pitstop.Modules;
 using Pitstop.Text;
 using Pitstop.Vcs;
-using Pitstop.Xmake;
 
 namespace Pitstop.App.Workspace;
 
@@ -220,8 +219,8 @@ internal sealed class ModuleRenameDialog : IdeWindow
 
     internal static bool Editable(ModuleSemantics semantics, string path) => PathNames.Same(path, PathNames.Canonical(path))
         && !ReadOnlyFiles.Holds(path) && !FileText.IsReadOnly(path)
-        && (semantics.Dependencies.Workspace is not XmakeWorkspace xmake || !PathNames.Within(path, xmake.Configuration.BuildDirectory)
-            && !PathNames.Within(path, Path.Combine(xmake.Root, ".xmake")));
+        && (semantics.Dependencies.Workspace.BuildDirectory is not { } build || !PathNames.Within(path, build))
+        && (semantics.Dependencies.Workspace.ProviderId != "xmake" || !PathNames.Within(path, Path.Combine(semantics.Dependencies.Workspace.Root, ".xmake")));
 
     private static bool AsPreviewed(ModuleRenameFile file, string text) => ModuleSemanticAnalyzer.Digest(text) == file.SourceDigest
         && file.Edits.All(edit => edit.Range.End <= text.Length && text.AsSpan(edit.Range.Start, edit.Range.Length).SequenceEqual(edit.Before));

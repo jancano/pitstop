@@ -39,6 +39,7 @@ internal sealed class RunConfigurationPicker : StackPanel
                 kind.Text = configuration.Kind switch
                 {
                     RunKind.Xmake => "Executable target",
+                    RunKind.CMake => "Executable target",
                     RunKind.Compose => "Docker Compose",
                     RunKind.Script => "Package script",
                     _ => "Godot",

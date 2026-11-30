@@ -61,7 +61,8 @@ public static partial class McpHost
         "Pitstop is a modules-first C and C++ IDE. Use workspace to inspect the open folder, its trust state and run configurations. " +
         "Use module_workspace to list modules, providers, unresolved imports, dependencies, consumers and potential impact for the active configuration. " +
         "Use editor_text, edit, diagnostics, outline, definition, usages and find_in_files to inspect and edit source files. " +
-        "Paths are relative to the open folder unless absolute. Lines and columns count from 1. Use build and run for trusted Xmake projects, stop to end a run, " +
+        "Use native_project to inspect the selected project system and its evaluated targets. " +
+        "Paths are relative to the open folder unless absolute. Lines and columns count from 1. Use build and run for trusted native projects, stop to end a run, " +
         "and output for the existing consoles. An attached window can ask the person for permission before changing files, running code or switching workspaces. " +
         "Trust is required for project evaluation and for operations that run workspace code. The app_ tools can inspect Pitstop's own UI.";
 

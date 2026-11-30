@@ -17,6 +17,7 @@ public partial class MainWindow
 
     private void AddModules()
     {
+        AddCMakeActions();
         Dock.Add(new Docking.ToolWindow(ToolWindowIds.ModuleGraph, "Module Dependencies", IconKeys.Reference, () =>
         {
             ModuleGraphView graph = new();
@@ -102,7 +103,7 @@ public partial class MainWindow
         { WhyNot = _ => NeedsModuleWorkspace() ?? MissingProvider() });
         actions.Add(new IdeAction(AppActions.ModuleConsumers, "Find Module Consumers", "C++ Modules", _ => ShowModuleGraph(ModuleAtCaret()))
         { WhyNot = _ => NeedsModuleWorkspace() ?? MissingProvider(), Menus = [new MenuPlace("Navigate", 2, 9)] });
-        actions.Add(new IdeAction(AppActions.NewModule, "Add C++ Module…", "C++ Modules", c => ShowNativeModule(ModuleUnitKind.PrimaryInterface, RowOf(c)?.NativeTarget))
+        actions.Add(new IdeAction(AppActions.NewModule, "Add C++ Module…", "C++ Modules", c => ShowNativeModule(ModuleUnitKind.PrimaryInterface, RowOf(c)?.NativeTarget as Pitstop.Xmake.XmakeTarget))
         { WhyNot = c => NativeEditRefusal(c, needsTarget: true), Menus = [new MenuPlace("File", 0, 5)] });
 
         string? MissingProvider() => ModuleAtCaret() is null ? "Place the caret on a module with a confirmed provider." : null;
@@ -210,13 +211,17 @@ public partial class MainWindow
         }
     }
 
-    private string? NeedsModuleWorkspace() => session.Xmake is not { IsXmake: true } ? Refusals.NoXmakeProject
+    private string? NeedsModuleWorkspace() => session.Native is not { IsNative: true } ? "Open a native C++ workspace."
         : !session.Trusted ? Refusals.Untrusted : null;
 
     private void OpenNativeToolchains() => ShowSettings().Page = SettingsDialog.NativeToolchainsPage;
 
     private void UpdateNativeReadiness()
     {
+        if (ShowCMakeReadiness())
+        {
+            return;
+        }
         if (session.Xmake is not { IsXmake: true } native)
         {
             Explorer.ShowNativeReadiness(null);

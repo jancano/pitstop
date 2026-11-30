@@ -1,0 +1,32 @@
+{
+  "name": "CMake",
+  "scopeName": "source.cmake",
+  "patterns": [
+    { "name": "comment.block.cmake", "begin": "#\\[(=*)\\[", "end": "\\]\\1\\]" },
+    { "name": "comment.line.number-sign.cmake", "match": "#.*$" },
+    { "name": "string.quoted.other.cmake", "begin": "\\[(=*)\\[", "end": "\\]\\1\\]" },
+    {
+      "name": "string.quoted.double.cmake",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        { "name": "constant.character.escape.cmake", "match": "\\\\." },
+        { "include": "#variable" }
+      ]
+    },
+    { "include": "#variable" },
+    {
+      "name": "keyword.control.cmake",
+      "match": "(?i)\\b(?:if|elseif|else|endif|foreach|endforeach|while|endwhile|function|endfunction|macro|endmacro|return|block|endblock|break|continue)(?=\\s*\\()"
+    },
+    { "name": "support.function.cmake", "match": "\\b[A-Za-z_][A-Za-z_0-9]*(?=\\s*\\()" },
+    { "name": "constant.language.cmake", "match": "\\b(?:ON|OFF|TRUE|FALSE|PRIVATE|PUBLIC|INTERFACE|CXX_MODULES)\\b" },
+    { "name": "constant.numeric.cmake", "match": "\\b[0-9]+(?:\\.[0-9]+)*\\b" }
+  ],
+  "repository": {
+    "variable": {
+      "name": "variable.other.cmake",
+      "match": "\\$(?:ENV|CACHE)?\\{[^{}\\r\\n]+\\}"
+    }
+  }
+}

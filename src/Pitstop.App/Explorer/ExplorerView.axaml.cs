@@ -253,6 +253,7 @@ public partial class ExplorerView : UserControl
     private string? folder;
     private SolutionModel? solution;
     private XmakeWorkspaceSession? xmake;
+    private NativeWorkspaceSelection? native;
 
     /// <summary>The folder's projects, by which the File System view knows the folders the SDK reads.</summary>
     private IReadOnlyList<ProjectModel> projects = [];
@@ -365,6 +366,7 @@ public partial class ExplorerView : UserControl
     }
 
     internal void BindXmake(XmakeWorkspaceSession? workspace) => xmake = workspace;
+    internal void BindNative(NativeWorkspaceSelection? workspace) => native = workspace;
 
     internal ModuleWorkspaceSession? Modules { get; set; }
 
@@ -392,15 +394,22 @@ public partial class ExplorerView : UserControl
 
     private void ShowRequested()
     {
-        if (viewAsked == ExplorerViewKind.Modules && xmake is { IsXmake: true } && folder is not null && Modules is { } modules)
+        if (viewAsked == ExplorerViewKind.Modules && native is { IsNative: true } && folder is not null && Modules is { } modules)
         {
             Tree.LoadModules(folder, modules);
             ViewName.Text = "Modules";
         }
-        else if (xmake is { IsXmake: true } && folder is not null
+        else if (native is { IsNative: true } current && folder is not null
             && (viewAsked == ExplorerViewKind.Xmake || viewAsked == ExplorerViewKind.Solution && !HasSolutionView))
         {
-            Tree.LoadXmake(folder, xmake);
+            if (current.IsXmake && xmake is not null)
+            {
+                Tree.LoadXmake(folder, xmake);
+            }
+            else
+            {
+                Tree.LoadCMake(folder, current);
+            }
             ViewName.Text = "Targets";
         }
         else
@@ -412,7 +421,7 @@ public partial class ExplorerView : UserControl
 
     private void UpdateViewControls()
     {
-        nativeViews.IsVisible = folder is not null && xmake is { IsXmake: true };
+        nativeViews.IsVisible = folder is not null && native is { IsNative: true };
         ViewSwitch.IsVisible = !nativeViews.IsVisible && HasSolutionView;
         nativeViews[ExplorerViewKind.Solution].IsVisible = HasSolutionView;
         nativeViews.Choice = ViewShown;
@@ -470,7 +479,7 @@ public partial class ExplorerView : UserControl
     {
         ExplorerViewKind.Xmake when HasSolutionView => ExplorerViewKind.Solution,
         ExplorerViewKind.Xmake or ExplorerViewKind.Solution => ExplorerViewKind.Files,
-        _ => xmake is { IsXmake: true } ? ExplorerViewKind.Xmake : ExplorerViewKind.Solution,
+        _ => native is { IsNative: true } ? ExplorerViewKind.Xmake : ExplorerViewKind.Solution,
     };
 
     /// <summary>The view it shows; the Files view with nothing open.</summary>

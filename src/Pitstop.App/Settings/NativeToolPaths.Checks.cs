@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Pitstop.Core;
+using Pitstop.CMake;
 using Pitstop.Cpp;
 using Pitstop.Modules;
 using Pitstop.NativeDebug;
@@ -19,6 +20,9 @@ public sealed partial record NativeToolPaths
         try
         {
             string? bin = LlvmDirectory;
+            CMakeService cmake = new(CMake, Ninja);
+            await Check(nameof(CMake), cmake.FindCMake, program => Banner(program, ["--version"])).ConfigureAwait(false);
+            await Check(nameof(Ninja), cmake.FindNinja, program => Banner(program, ["--version"])).ConfigureAwait(false);
             string? xmake = await Check(nameof(Xmake), () => Resolve("xmake", XmakeExecutable), async program =>
             {
                 XmakeInstallation installation = await new XmakeService(program).DiscoverAsync(scratch, cancel).ConfigureAwait(false);
@@ -105,7 +109,7 @@ public sealed partial record NativeToolPaths
                 string message = await inspect(path).ConfigureAwait(false);
                 results[name] = new(path, FirstLine(message), Detail: message);
             }
-            catch (Exception error) when (ToolFailure(error))
+            catch (Exception error) when (error is CMakeException || ToolFailure(error))
             {
                 string message = error is NativeDebugException { Failure: NativeDebugFailure.MissingRuntime }
                     ? "LLDB runtime DLLs are missing" : FirstLine(error.Message);

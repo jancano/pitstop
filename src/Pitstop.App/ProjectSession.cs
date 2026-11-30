@@ -15,6 +15,7 @@ using Pitstop.App.ToolWindows;
 using Pitstop.App.Vcs;
 using Pitstop.App.Workspace;
 using Pitstop.Core;
+using Pitstop.CMake;
 using Pitstop.Inspector;
 using Pitstop.Profiler;
 using Pitstop.Workspace;
@@ -273,12 +274,18 @@ public sealed class ProjectSession : IAsyncDisposable
             ahead = ahead,
             Trusted = trusted,
         };
-        session.Cpp = new(folder, setup.StateFolder, session.Xmake!, setup.StartClangd ?? ((root, database, logs, cancel) =>
+        session.CMake = new(folder, setup.StateFolder, () =>
+        {
+            Settings.NativeToolPaths paths = setup.Settings().EffectiveNativeTools;
+            return new CMakeService(paths.CMake, paths.Ninja);
+        });
+        session.Native = new(folder, session.Xmake!, session.CMake);
+        session.Cpp = new(folder, setup.StateFolder, session.Native, setup.StartClangd ?? ((root, database, logs, cancel) =>
         {
             Settings.NativeToolPaths paths = setup.Settings().EffectiveNativeTools;
             return Pitstop.Cpp.Clangd.StartAsync(root, database, logs, paths.Clangd, paths.LlvmDirectory, cancel);
         }));
-        session.Modules = new(session.Xmake!)
+        session.Modules = new(session.Native)
         {
             CreateScanner = () =>
             {
@@ -286,16 +293,29 @@ public sealed class ProjectSession : IAsyncDisposable
                 return new Pitstop.Modules.ModuleScanner(paths.ScanDeps, paths.LlvmDirectory);
             },
         };
-        session.Performance = new(session.Xmake!, session.Cpp, session.Modules, setup.Editors, setup.StateFolder, setup.Settings().CppPerformance)
+        session.Performance = new(session.Native, session.Cpp, session.Modules, setup.Editors, setup.StateFolder, setup.Settings().CppPerformance)
         {
             ConfiguredLlvmBin = () => setup.Settings().EffectiveNativeTools.LlvmDirectory,
         };
-        session.Inspections = new(session.Xmake!, session.Cpp, session.Modules, session.Performance, setup.Editors, setup.StateFolder)
+        session.Inspections = new(session.Native, session.Cpp, session.Modules, session.Performance, setup.Editors, setup.StateFolder)
         {
             ConfiguredLlvm = () => setup.Settings().EffectiveNativeTools.LlvmDirectory,
         };
         session.Inspections.SetPreferences(setup.Settings().CppInspections, setup.Settings().CppInspectOnEdit);
         session.Configurations.Xmake = session.Xmake;
+        session.Configurations.Native = session.Native;
+        session.CMake.Changed += (_, _) =>
+        {
+            if (!session.IsEnded)
+            {
+                foreach (OpenDocument document in setup.Editors.Documents)
+                {
+                    document.FollowPackageFolders();
+                }
+                session.FollowHolds(projects: false);
+                session.Configurations.Configure(session.Projects);
+            }
+        };
         if (session.Xmake is { } native)
         {
             XmakeWorkspace? configured = null;
@@ -377,6 +397,10 @@ public sealed class ProjectSession : IAsyncDisposable
     public string? Folder { get; }
 
     public XmakeWorkspaceSession? Xmake { get; private init; }
+    internal CMakeWorkspaceSession? CMake { get; private set; }
+    internal NativeWorkspaceSelection? Native { get; private set; }
+    public Pitstop.ProjectSystem.INativeWorkspace? NativeWorkspace => Native?.Snapshot;
+    public string? NativeProjectProblem => Native?.Problem;
     public ModuleWorkspaceSession? Modules { get; private set; }
 
     public CppLanguageService? Cpp { get; private set; }
@@ -516,6 +540,7 @@ public sealed class ProjectSession : IAsyncDisposable
         }
         IdeErrors.Observe(Vcs.RefreshAsync());
         Web?.Untrust();
+        CMake?.Invalidate();
         Xmake?.Refresh();
         TrustChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -915,7 +940,7 @@ public sealed class ProjectSession : IAsyncDisposable
             projectsHold = FolderHolding.Of(Projects, Workspace?.GodotGames ?? [], Configurations.SingleFileAppHosts.Count > 0, holdsRequests);
         }
         FolderHolds now = projectsHold | (LiveSource is not null || Inspecting.Count > 0 ? FolderHolds.InspectedApp : FolderHolds.None)
-            | (Xmake is { IsXmake: true } ? FolderHolds.XmakeProject : FolderHolds.None);
+            | (Native is { IsNative: true } ? FolderHolds.XmakeProject : FolderHolds.None);
         if (now != Holds)
         {
             Holds = now;
@@ -2112,6 +2137,7 @@ public sealed class ProjectSession : IAsyncDisposable
     {
         Cpp?.FilesChanged(changes);
         Xmake?.FilesChanged(changes);
+        CMake?.FilesChanged(changes);
         Modules?.FilesChanged(changes);
         Performance?.FilesChanged(changes);
         Inspections?.FilesChanged(changes);
@@ -2293,6 +2319,10 @@ public sealed class ProjectSession : IAsyncDisposable
         if (Xmake is { } native)
         {
             parts.Add(("the Xmake workspace", native.CloseAsync()));
+        }
+        if (CMake is { } cmake)
+        {
+            parts.Add(("the CMake workspace", cmake.CloseAsync()));
         }
         LocalHistory?.Release();
         // Files left open are the next session's to follow; what each store kept of them stays where it was carried.

@@ -7,21 +7,21 @@ using Pitstop.Languages.CSharp;
 using Pitstop.Lsp;
 using Pitstop.Text;
 using Pitstop.Cpp;
-using Pitstop.Xmake;
+using Pitstop.ProjectSystem;
 
 namespace Pitstop.App.Workspace;
 
-/// <summary>Connects the open native editor documents to the current trusted Xmake compilation context.</summary>
+/// <summary>Connects the open native editor documents to the current trusted native compilation context.</summary>
 public sealed class CppLanguageService : IAsyncDisposable
 {
     private readonly string root;
     private readonly string logs;
-    private readonly XmakeWorkspaceSession xmake;
+    private readonly INativeWorkspaceSession native;
     private readonly Func<string, string, string, CancellationToken, Task<LanguageSession>> start;
     private readonly Dictionary<OpenDocument, CppEditorDocument> documents = [];
     private readonly Dictionary<string, string> selectedTargets = new(PathNames.Comparer);
     private readonly Debounce restart;
-    private XmakeWorkspace? snapshot;
+    private INativeWorkspace? snapshot;
     private CppCompilation? compilation;
     private LanguageSession? session;
     private CancellationTokenSource? lifetime;
@@ -33,15 +33,15 @@ public sealed class CppLanguageService : IAsyncDisposable
     private bool contextChanged;
     private bool closed;
 
-    internal CppLanguageService(string root, string state, XmakeWorkspaceSession xmake,
+    internal CppLanguageService(string root, string state, INativeWorkspaceSession native,
         Func<string, string, string, CancellationToken, Task<LanguageSession>>? start)
     {
         this.root = root;
-        this.xmake = xmake;
+        this.native = native;
         this.start = start ?? Clangd.StartAsync;
         logs = Path.Combine(state, "logs", "clangd");
         restart = new(TimeSpan.FromMilliseconds(300), StartAsync);
-        xmake.Changed += OnWorkspaceChanged;
+        native.Changed += OnWorkspaceChanged;
     }
 
     public string? State { get; private set; }
@@ -73,7 +73,7 @@ public sealed class CppLanguageService : IAsyncDisposable
 
     public string? Label(OpenDocument document)
     {
-        if (!xmake.IsXmake)
+        if (!native.IsNative)
         {
             return null;
         }
@@ -84,17 +84,17 @@ public sealed class CppLanguageService : IAsyncDisposable
 
     internal string? StatusLabel(OpenDocument document)
     {
-        if (!xmake.IsXmake)
+        if (!native.IsNative)
         {
             return null;
         }
         if (State is { } state)
         {
-            if (state == xmake.Problem && state != XmakeWorkspaceSession.TrustRequired)
+            if (state == native.Problem && WorkspaceTrust.Trusts(root))
             {
-                return "Xmake unavailable";
+                return $"{native.ProviderName} unavailable";
             }
-            if (state == xmake.Snapshot?.CompilationDatabaseProblem)
+            if (state == native.Snapshot?.CompilationDatabaseProblem)
             {
                 return "Compile commands unavailable";
             }
@@ -114,7 +114,7 @@ public sealed class CppLanguageService : IAsyncDisposable
             if (active.CommandsFor(document.Path).IsEmpty && context.Length == 0
                 && Path.GetExtension(document.Path) is not (".h" or ".hpp" or ".hh" or ".hxx"))
             {
-                return "clangd · no Xmake command for this file";
+                return $"clangd · no {native.ProviderName} command for this file";
             }
             return "clangd";
         }
@@ -155,12 +155,12 @@ public sealed class CppLanguageService : IAsyncDisposable
         {
             return;
         }
-        if (!WorkspaceTrust.Trusts(root) || !xmake.IsXmake || xmake.IsEvaluating || xmake.Snapshot is not { } current)
+        if (!WorkspaceTrust.Trusts(root) || !native.IsNative || native.IsEvaluating || native.Problem is not null || native.Snapshot is not { } current)
         {
             snapshot = null;
             Invalidate();
-            Say(!xmake.IsXmake ? null : !WorkspaceTrust.Trusts(root) ? "Trust this folder to start clangd"
-                : xmake.IsEvaluating ? "Waiting for Xmake configuration" : xmake.Problem ?? "Waiting for Xmake targets");
+            Say(!native.IsNative ? null : !WorkspaceTrust.Trusts(root) ? "Trust this folder to start clangd"
+                : native.IsEvaluating ? $"Waiting for {native.ProviderName} configuration" : native.Problem ?? $"Waiting for {native.ProviderName} targets");
             return;
         }
         if (!ReferenceEquals(current, snapshot))
@@ -173,7 +173,7 @@ public sealed class CppLanguageService : IAsyncDisposable
         {
             if (current.CompilationDatabases is null)
             {
-                Say(current.CompilationDatabaseProblem ?? "Xmake has no semantic compilation database");
+                Say(current.CompilationDatabaseProblem ?? $"{native.ProviderName} has no semantic compilation database");
                 return;
             }
             Say("Starting clangd");
@@ -345,7 +345,7 @@ public sealed class CppLanguageService : IAsyncDisposable
     public ValueTask DisposeAsync()
     {
         closed = true;
-        xmake.Changed -= OnWorkspaceChanged;
+        native.Changed -= OnWorkspaceChanged;
         Invalidate();
         foreach (CppEditorDocument document in documents.Values)
         {

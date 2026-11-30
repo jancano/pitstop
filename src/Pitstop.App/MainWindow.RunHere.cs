@@ -52,6 +52,11 @@ public partial class MainWindow
         }
         if (RowOf(context) is { } row)
         {
+            if (row.NativeTarget is Pitstop.CMake.CMakeTarget { Kind: "EXECUTABLE" } cmake)
+            {
+                return Configuration is { IsCMake: true } chosen && chosen.CMakeTarget == cmake.Name ? chosen
+                    : Configurations.FirstOrDefault(configuration => configuration.IsCMake && configuration.CMakeTarget == cmake.Name);
+            }
             if (row.NativeTarget is { Kind: "binary" } target)
             {
                 return Configuration is { IsXmake: true } selected && selected.XmakeTarget == target.Name ? selected

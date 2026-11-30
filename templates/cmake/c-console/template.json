@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "id": "pitstop.cmake.c-console",
+  "version": "1.0.0",
+  "name": "C Console Application",
+  "description": "C Console Application using CMake and Ninja.",
+  "author": "Pitstop",
+  "license": "MIT",
+  "category": "Application",
+  "language": "c",
+  "buildSystem": "cmake",
+  "parameters": [
+    {
+      "id": "projectName",
+      "label": "Project name",
+      "type": "string",
+      "required": true,
+      "validation": "fileName"
+    },
+    {
+      "id": "standard",
+      "label": "Language standard",
+      "type": "languageStandard",
+      "required": true,
+      "default": "c17"
+    }
+  ],
+  "files": [
+    {
+      "source": "content/CMakeLists.txt",
+      "destination": "CMakeLists.txt"
+    },
+    {
+      "source": "content/main.c",
+      "destination": "main.c"
+    },
+    {
+      "source": "content/CMakePresets.json",
+      "destination": "CMakePresets.json"
+    },
+    {
+      "source": "content/README.md",
+      "destination": "README.md"
+    },
+    {
+      "source": "content/gitignore",
+      "destination": ".gitignore"
+    }
+  ]
+}

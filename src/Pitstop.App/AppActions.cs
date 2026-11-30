@@ -353,6 +353,9 @@ public static class AppActions
     public const string NewPartition = "app.modules.newPartition";
     public const string NewModuleImplementation = "app.modules.newImplementation";
     public const string AddNativeTarget = "app.native.addTarget";
+    public const string SelectNativeProvider = "app.native.selectProvider";
+    public const string ConfigureCMake = "app.cmake.configure";
+    public const string CancelCMakeConfigure = "app.cmake.cancelConfigure";
     public const string AddCSource = "app.native.addCSource";
     public const string AddCppSource = "app.native.addCppSource";
     public const string AddNativeHeader = "app.native.addHeader";

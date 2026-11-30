@@ -156,7 +156,7 @@ public sealed class RunConfigurationsDialog : IdeWindow
         ArgumentsBox.Name = "ArgumentsBox";
         WorkingDirectoryBox = Field(OwnWorkingDirectory);
         XmakeTargetBox = new FormDropDown { Name = "XmakeTargetBox" };
-        XmakeTargetBox.SelectionChanged += (_, _) => Edit(c => XmakeTargetBox.SelectedItem is string target ? c with { XmakeTarget = target } : c);
+        XmakeTargetBox.SelectionChanged += (_, _) => Edit(c => XmakeTargetBox.SelectedItem is string target ? (c.IsCMake ? c with { CMakeTarget = target } : c with { XmakeTarget = target }) : c);
         BuildBox = new CheckBox { Content = "Build the project first" };
         // Its words a TextBlock of their own, which a change from the source marks as a row's label is marked.
         TextBlock consoleWords = new() { Text = "Use external console" };
@@ -297,9 +297,9 @@ public sealed class RunConfigurationsDialog : IdeWindow
             (builtRows[1] = Row("Launch profile", new WrapPanel { ItemSpacing = Gaps.Normal, LineSpacing = Gaps.Small, Children = { ProfileBox, SaveAsProfileButton } }, top: true), [RunKind.Project]),
             (launchRows[0] = Row("Exe path", ProgramBox, fields: ["program"]), [RunKind.Project]),
             (Row("Script", ScriptText, fields: ["script"]), [RunKind.Script]),
-            (Row("Target", XmakeTargetBox), [RunKind.Xmake]),
-            (launchRows[1] = Row("Program arguments", ArgumentsBox, fields: ["arguments"]), [RunKind.Project, RunKind.Script, RunKind.Xmake]),
-            (launchRows[2] = Row("Working directory", WorkingDirectoryBox, fields: ["workingDirectory"]), [RunKind.Project, RunKind.Xmake]),
+            (Row("Target", XmakeTargetBox), [RunKind.Xmake, RunKind.CMake]),
+            (launchRows[1] = Row("Program arguments", ArgumentsBox, fields: ["arguments"]), [RunKind.Project, RunKind.Script, RunKind.Xmake, RunKind.CMake]),
+            (launchRows[2] = Row("Working directory", WorkingDirectoryBox, fields: ["workingDirectory"]), [RunKind.Project, RunKind.Xmake, RunKind.CMake]),
             (Row("Compose files", ComposeFilesBox, fields: ["composeFiles"]), [RunKind.Compose]),
             (Row("Env files", EnvFilesBox, fields: ["envFiles"]), [RunKind.Compose]),
             (Row("Profiles", ProfilesBox, fields: ["profiles"]), [RunKind.Compose]),
@@ -312,15 +312,15 @@ public sealed class RunConfigurationsDialog : IdeWindow
             (Row(string.Empty, KeepBackingBox, marked: keepWords, fields: ["keepBackingServices"]), [RunKind.Compose]),
             (telemetryRow = Row(string.Empty, TelemetryBox, marked: telemetryWords, fields: ["telemetry"]), [RunKind.Project, RunKind.Compose, RunKind.Dockerfile, RunKind.SdkContainer]),
             (launchRows[3] = Row("Environment variables", new StackPanel { Spacing = Gaps.Small, Children = { VariablesHeader(), variables, AddVariableButton } }, top: true, fields: ["environment"]),
-                [RunKind.Project, RunKind.Dockerfile, RunKind.SdkContainer, RunKind.Script, RunKind.Xmake]),
-            (launchRows[4] = Row(string.Empty, ConsoleBox, marked: consoleWords, fields: ["console"]), [RunKind.Project, RunKind.Script, RunKind.Xmake]),
+                [RunKind.Project, RunKind.Dockerfile, RunKind.SdkContainer, RunKind.Script, RunKind.Xmake, RunKind.CMake]),
+            (launchRows[4] = Row(string.Empty, ConsoleBox, marked: consoleWords, fields: ["console"]), [RunKind.Project, RunKind.Script, RunKind.Xmake, RunKind.CMake]),
             (browserRows[0], [RunKind.Project, RunKind.Compose, RunKind.Dockerfile, RunKind.SdkContainer]),
             (browserRows[1], [RunKind.Project, RunKind.Compose, RunKind.Dockerfile, RunKind.SdkContainer]),
             (browserRows[2], [RunKind.Project, RunKind.Compose, RunKind.Dockerfile, RunKind.SdkContainer]),
             (Row("Launched service", LaunchServiceBox, fields: ["launchService"]), [RunKind.Compose]),
-            (builtRows[2] = Row("Before launch", BuildBox, fields: ["buildBeforeLaunch"]), [RunKind.Project, RunKind.Xmake]),
-            (Row("Debug", nativeEntry), [RunKind.Xmake]),
-            (Row("Debug source mappings", nativeSourceMaps), [RunKind.Xmake]),
+            (builtRows[2] = Row("Before launch", BuildBox, fields: ["buildBeforeLaunch"]), [RunKind.Project, RunKind.Xmake, RunKind.CMake]),
+            (Row("Debug", nativeEntry), [RunKind.Xmake, RunKind.CMake]),
+            (Row("Debug source mappings", nativeSourceMaps), [RunKind.Xmake, RunKind.CMake]),
             (Row("Projects", StartsTable, top: true), [RunKind.Projects]),
             (Row(string.Empty, SharedBox), [RunKind.Projects]),
         ];
@@ -727,6 +727,7 @@ public sealed class RunConfigurationsDialog : IdeWindow
         RunKind.SdkContainer => "SDK Container",
         RunKind.Script => "package.json Script",
         RunKind.Xmake => "Xmake Target",
+        RunKind.CMake => "CMake Target",
         _ => ".NET Project",
     };
 
@@ -1293,20 +1294,20 @@ public sealed class RunConfigurationsDialog : IdeWindow
             ProgramBox.PlaceholderText = godot ? GodotProgram(project?.IsScriptGame == true) : OwnProgram;
             ArgumentsBox.PlaceholderText = shown.IsXmake ? "Xmake target defaults" : godot ? GodotArguments : shown.IsScript ? ScriptArguments : OwnArguments;
             ScriptText.Text = shown.IsScript ? $"{shown.Script}, in {Shown(Path.GetDirectoryName(shown.Project) ?? shown.Project)}" : string.Empty;
-            WorkingDirectoryBox.PlaceholderText = shown.IsXmake ? "Xmake target directory" : godot ? GodotWorkingDirectory : OwnWorkingDirectory;
-            if (shown.IsXmake)
+            WorkingDirectoryBox.PlaceholderText = shown.IsXmake ? "Xmake target directory" : shown.IsCMake ? "CMake source directory" : godot ? GodotWorkingDirectory : OwnWorkingDirectory;
+            if (shown.IsXmake || shown.IsCMake)
             {
-                string[] targets = [.. generated.Select(entry => entry.Configuration).Where(configuration => configuration.IsXmake)
-                    .Select(configuration => configuration.XmakeTarget).Append(shown.XmakeTarget).Distinct(StringComparer.Ordinal)];
+                string[] targets = [.. generated.Select(entry => entry.Configuration).Where(configuration => configuration.Kind == shown.Kind)
+                    .Select(configuration => shown.IsCMake ? configuration.CMakeTarget : configuration.XmakeTarget).Append(shown.IsCMake ? shown.CMakeTarget : shown.XmakeTarget).Distinct(StringComparer.Ordinal)];
                 XmakeTargetBox.ItemsSource = targets;
-                XmakeTargetBox.SelectedItem = shown.XmakeTarget;
+                XmakeTargetBox.SelectedItem = shown.IsCMake ? shown.CMakeTarget : shown.XmakeTarget;
                 XmakeTargetBox.IsEnabled = !shown.Generated;
             }
             ProgramBox.Text = shown.Program;
             ArgumentsBox.Text = shown.Arguments;
             WorkingDirectoryBox.Text = shown.WorkingDirectory;
             BuildBox.IsChecked = shown.BuildBeforeLaunch;
-            BuildBox.Content = shown.IsXmake ? "Build the target first" : "Build the project first";
+            BuildBox.Content = shown.IsXmake || shown.IsCMake ? "Build the target first" : "Build the project first";
             nativeEntry.IsChecked = shown.NativeStopOnEntry;
             nativeSourceMaps.Text = shown.NativeSourceMapText;
             ConsoleBox.IsChecked = shown.Console == ConsoleKind.Terminal;
@@ -1393,6 +1394,7 @@ public sealed class RunConfigurationsDialog : IdeWindow
     {
         string name = project?.Name ?? Path.GetFileNameWithoutExtension(shown.Project);
         string origin = !shown.Generated ? string.Empty
+            : shown.IsCMake ? $"Generated for CMake target {shown.CMakeTarget}"
             : shown.IsXmake ? $"Generated for Xmake target {shown.XmakeTarget}"
             : shown.Origin is { } container ? container
             : shown.LaunchProfile.Length > 0 ? $"Generated from the launch profile {shown.LaunchProfile} in {name}'s {LaunchProfile.SettingsShown(shown.Project)}"
@@ -1424,6 +1426,7 @@ public sealed class RunConfigurationsDialog : IdeWindow
         { Kind: RunKind.Dockerfile } => "Dockerfile",
         { Kind: RunKind.Script } => "package.json",
         { Kind: RunKind.Xmake } => "Xmake target",
+        { Kind: RunKind.CMake } => "CMake target",
         _ => "project",
     };
 
@@ -1563,6 +1566,7 @@ public sealed class RunConfigurationsDialog : IdeWindow
                 RunKind.Dockerfile when row.LaunchProfile.Length == 0 => "Dockerfile",
                 RunKind.SdkContainer when row.LaunchProfile.Length == 0 => "SDK container",
                 RunKind.Xmake => "Xmake",
+                RunKind.CMake => "CMake",
                 _ => row.LaunchProfile.Length > 0 ? LaunchProfile.SettingsFile : "project",
             };
         });

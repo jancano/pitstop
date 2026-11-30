@@ -30,6 +30,7 @@ public enum RunKind
     Projects,
     Script,
     Xmake,
+    CMake,
 }
 
 /// <summary>One project a multi-project configuration starts: its file (canonical), what Run and Debug do with it (null for
@@ -79,6 +80,7 @@ public sealed record RunConfiguration
     public string Script { get; init; } = string.Empty;
 
     public string XmakeTarget { get; init; } = string.Empty;
+    public string CMakeTarget { get; init; } = string.Empty;
     public bool NativeStopOnEntry { get; init; }
     public string NativeSourceMapText { get; init; } = string.Empty;
 
@@ -236,6 +238,7 @@ public sealed record RunConfiguration
 
     [JsonIgnore]
     public bool IsXmake => Kind == RunKind.Xmake;
+    public bool IsCMake => Kind == RunKind.CMake;
 
     /// <summary>Whether it starts several of the solution's projects together, as a multi-project launch profile says.</summary>
     [JsonIgnore]
@@ -520,6 +523,7 @@ public sealed record RunConfiguration
         Program = Program ?? string.Empty,
         Script = Script ?? string.Empty,
         XmakeTarget = XmakeTarget ?? string.Empty,
+        CMakeTarget = CMakeTarget ?? string.Empty,
         Arguments = Arguments ?? string.Empty,
         GodotCopies = Math.Clamp(GodotCopies, 1, GameCopies.Most),
         CopyArguments = [.. (CopyArguments ?? []).Select(a => a ?? string.Empty).Take(GameCopies.Most)],

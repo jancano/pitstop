@@ -357,9 +357,10 @@ public sealed partial class BuildRunController
 
     /// <summary>Builds as Build does, and says how it ended once it has: built, failed, stopped, refused or unable to start.
     /// Canceled, the build is stopped as the Build window's Stop stops it.</summary>
-    public Task<BuildOutcome> BuildAsync(CancellationToken cancel) => PrefersXmake
-        ? BuildXmakeAsync(BuildKind.Build, [], BuildCause.Explicit, cancel)
-        : BuildAsync(null, BuildCause.Explicit, cancel);
+    public Task<BuildOutcome> BuildAsync(CancellationToken cancel) => PrefersCMake
+        ? BuildCMakeAsync(BuildKind.Build, [], BuildCause.Explicit, cancel)
+        : PrefersXmake ? BuildXmakeAsync(BuildKind.Build, [], BuildCause.Explicit, cancel)
+            : BuildAsync(null, BuildCause.Explicit, cancel);
 
     /// <summary>A test run's build of the projects its tests are in and those they reference, side by side in one build
     /// where they can be (<see cref="JoinAsync"/>), each given the configuration and platform chosen as a build of it alone
@@ -387,6 +388,11 @@ public sealed partial class BuildRunController
     /// <summary>The Build window's Rerun: the last build, rebuild, clean or publish again, of what it built.</summary>
     public void Rebuild()
     {
+        if (session.Native is { IsCMake: true } && lastCMakeBuild is { } cmake)
+        {
+            BuildCMake(cmake.Kind, cmake.Targets);
+            return;
+        }
         if (lastXmakeBuild is { } native)
         {
             BuildXmake(native.Kind, native.Targets);
@@ -408,6 +414,11 @@ public sealed partial class BuildRunController
     public void Build(BuildKind kind, IReadOnlyList<string>? projects = null, Action<BuildOutcome>? then = null, string? framework = null,
         BuildCause cause = BuildCause.Explicit, string? output = null)
     {
+        if (projects is null && kind != BuildKind.Publish && PrefersCMake)
+        {
+            BuildCMake(kind, [], then, cause);
+            return;
+        }
         if (projects is null && kind != BuildKind.Publish && PrefersXmake)
         {
             BuildXmake(kind, [], then, cause);
@@ -935,6 +946,10 @@ public sealed partial class BuildRunController
     /// (<see cref="ProjectSession.ProjectsAsWrittenAsync"/>), or why it has none.</summary>
     public async Task<(LaunchPlan? Plan, string? Problem)> ResolvePlanAsync(RunConfiguration chosen, string? arguments, CancellationToken stop = default)
     {
+        if (chosen.IsCMake)
+        {
+            return (null, "CMake supplies this target's launch settings. Use Run to launch it.");
+        }
         if (chosen.IsXmake)
         {
             return (null, "Xmake supplies this target's launch settings. Use Run to launch it.");
@@ -1368,6 +1383,10 @@ public sealed partial class BuildRunController
         }
         // What the Run window's last program said it needs is its own: this start is heard afresh where it uses the console.
         HearNeeds(null, chosen.Name, debugged: false);
+        if (chosen.IsCMake)
+        {
+            return await RunCMakeAsync(chosen, arguments, work);
+        }
         if (chosen.IsXmake)
         {
             return await RunXmakeAsync(chosen, arguments, work);
@@ -2593,6 +2612,10 @@ public sealed partial class BuildRunController
 
     private async Task<string?> DebugAsync(RunConfiguration chosen, string? arguments, CancellationToken cancellation = default)
     {
+        if (chosen.IsCMake)
+        {
+            return await DebugCMakeAsync(chosen, arguments, cancellation);
+        }
         if (chosen.IsXmake)
         {
             return await DebugXmakeAsync(chosen, arguments, cancellation);

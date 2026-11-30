@@ -1,39 +1,40 @@
 using Pitstop.Core;
 using Pitstop.Editor;
 using Pitstop.Modules;
-using Pitstop.Xmake;
+using Pitstop.ProjectSystem;
 
 namespace Pitstop.App.Workspace;
 
 public sealed class ModuleWorkspaceSession
 {
-    private readonly XmakeWorkspaceSession xmake;
+    private readonly INativeWorkspaceSession native;
     private readonly Debounce refresh;
     private readonly ModuleSemanticAnalyzer analyzer = new();
-    private XmakeWorkspace? desired;
+    private INativeWorkspace? desired;
     private CancellationTokenSource? active;
     private Task<ModuleWorkspace>? worker;
     private Task<ModuleSemantics>? semanticWorker;
     private bool sourceOnly;
     private bool closed;
 
-    internal ModuleWorkspaceSession(XmakeWorkspaceSession xmake)
+    internal ModuleWorkspaceSession(INativeWorkspaceSession native)
     {
-        this.xmake = xmake;
+        this.native = native;
         refresh = new(TimeSpan.FromMilliseconds(350), ScanAsync);
-        xmake.Changed += XmakeChanged;
+        native.Changed += WorkspaceChanged;
+        Status = $"Waiting for {native.ProviderName} configuration";
     }
 
     public ModuleWorkspace? Snapshot { get; private set; }
     public ModuleSemantics? Semantics { get; private set; }
     internal ModuleSemantics? PreviousSemantics { get; private set; }
     internal Func<ModuleScanner> CreateScanner { get; init; } = () => new();
-    public string Status { get; private set; } = "Waiting for Xmake configuration";
+    public string Status { get; private set; }
     public event EventHandler? Changed;
 
-    private void XmakeChanged(object? sender, EventArgs args)
+    private void WorkspaceChanged(object? sender, EventArgs args)
     {
-        XmakeWorkspace? next = !xmake.IsEvaluating && xmake.Problem is null ? xmake.Snapshot : null;
+        INativeWorkspace? next = !native.IsEvaluating && native.Problem is null ? native.Snapshot : null;
         if (!ReferenceEquals(desired, next) || next is null)
         {
             desired = next;
@@ -53,7 +54,7 @@ public sealed class ModuleWorkspaceSession
         Snapshot = null;
         PreviousSemantics = desired is null ? null : Semantics ?? PreviousSemantics;
         Semantics = null;
-        Status = desired is null ? xmake.Problem ?? "Waiting for Xmake configuration" : "Scanning C++ module dependencies…";
+        Status = desired is null ? native.Problem ?? $"Waiting for {native.ProviderName} configuration" : "Scanning C++ module dependencies…";
         Changed?.Invoke(this, EventArgs.Empty);
         if (desired is not null)
         {
@@ -84,7 +85,8 @@ public sealed class ModuleWorkspaceSession
         }
         if (changes.Lost || changes.Paths.Any(path => PathNames.Within(path, workspace.Root)
             && !PathNames.Within(path, Path.Combine(workspace.Root, ".xmake"))
-            && (!PathNames.Within(path, workspace.Configuration.BuildDirectory) || workspace.Targets.Any(target => target.SourceFiles.Contains(path, PathNames.Comparer)))
+            && (workspace.BuildDirectory is null || !PathNames.Within(path, workspace.BuildDirectory)
+                || workspace.Targets.Any(target => target.SourceFiles.Contains(path, PathNames.Comparer)))
             && Path.GetExtension(path).ToLowerInvariant() is ".c" or ".h" or ".cpp" or ".cc" or ".cxx" or ".hpp" or ".hh" or ".hxx" or ".cppm" or ".ixx" or ".mpp" or ".cxxm" or ".ccm" or ".inc"))
         {
             Refresh();
@@ -157,7 +159,7 @@ public sealed class ModuleWorkspaceSession
         Snapshot = null;
         PreviousSemantics = null;
         Semantics = null;
-        xmake.Changed -= XmakeChanged;
+        native.Changed -= WorkspaceChanged;
         refresh.Stop();
         active?.Cancel();
         await Task.WhenAll(worker ?? Task.CompletedTask, semanticWorker ?? Task.CompletedTask).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);

@@ -17,13 +17,15 @@ public sealed partial class PitstopTools
         {
             if (!NativeTrusted(out string folder))
             {
-                return new { status = "Open a trusted Xmake workspace." };
+                return new { status = "Open a trusted native workspace." };
             }
             DebugController debugger = Session.Debug;
             int count = Math.Clamp(limit, 1, 100);
             if (operation == "availability")
             {
-                if (Builds.WhyNotDebugXmake(Session.Configurations.Chosen) is { } unavailable && !debugger.IsDebugging)
+                string? refusal = Session.Native is { IsCMake: true } ? Builds.WhyNotDebugCMake(Session.Configurations.Chosen)
+                    : Builds.WhyNotDebugXmake(Session.Configurations.Chosen);
+                if (refusal is { } unavailable && !debugger.IsDebugging)
                 {
                     return new { status = unavailable };
                 }
@@ -122,7 +124,7 @@ public sealed partial class PitstopTools
         {
             if (!NativeTrusted(out string folder))
             {
-                return new { status = "Open a trusted Xmake workspace." };
+                return new { status = "Open a trusted native workspace." };
             }
             DebugController debugger = Session.Debug;
             if (operation == "validate")
@@ -238,7 +240,7 @@ public sealed partial class PitstopTools
     private bool NativeTrusted(out string folder)
     {
         folder = Session.Folder ?? string.Empty;
-        return folder.Length > 0 && Session.Trusted && WorkspaceTrust.Trusts(folder) && Session.Xmake?.IsXmake == true;
+        return folder.Length > 0 && Session.Trusted && WorkspaceTrust.Trusts(folder) && Session.Native is { IsNative: true, Provider: not null };
     }
 
     private static object NativeState(DebugSession session, DebugController debugger) => new

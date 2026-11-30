@@ -7,7 +7,7 @@ using Pitstop.Modules;
 using Pitstop.Modules.Inspections;
 using Pitstop.Modules.Performance;
 using Pitstop.Text;
-using Pitstop.Xmake;
+using Pitstop.ProjectSystem;
 
 namespace Pitstop.App.Workspace;
 
@@ -18,7 +18,7 @@ public sealed class InspectionWorkspaceSession
 {
     public const int SourceLimit = 512 * 1024;
     private const int StoredUnits = 512;
-    private readonly XmakeWorkspaceSession xmake;
+    private readonly INativeWorkspaceSession native;
     private readonly CppLanguageService cpp;
     private readonly ModuleWorkspaceSession modules;
     private readonly PerformanceWorkspaceSession performance;
@@ -31,7 +31,7 @@ public sealed class InspectionWorkspaceSession
     private readonly HashSet<Task<InspectionSnapshot?>> workers = [];
     private readonly Debounce automatic;
     private CancellationTokenSource generation = new();
-    private XmakeWorkspace? workspace;
+    private INativeWorkspace? workspace;
     private ModuleSemantics? semantics;
     private InspectionPreferences preferences = new();
     private InspectionPreferences? project;
@@ -40,17 +40,17 @@ public sealed class InspectionWorkspaceSession
     private bool auto;
     private bool closed;
 
-    internal InspectionWorkspaceSession(XmakeWorkspaceSession xmake, CppLanguageService cpp, ModuleWorkspaceSession modules,
+    internal InspectionWorkspaceSession(INativeWorkspaceSession native, CppLanguageService cpp, ModuleWorkspaceSession modules,
         PerformanceWorkspaceSession performance, EditorArea editors, string state)
     {
-        this.xmake = xmake;
+        this.native = native;
         this.cpp = cpp;
         this.modules = modules;
         this.performance = performance;
         this.editors = editors;
         this.state = state;
         automatic = new(TimeSpan.FromMilliseconds(1150), InspectActiveAsync);
-        xmake.Changed += OnWorkspaceChanged;
+        native.Changed += OnWorkspaceChanged;
         cpp.Changed += OnContextChanged;
         modules.Changed += OnModulesChanged;
         performance.Changed += OnPerformanceChanged;
@@ -150,7 +150,7 @@ public sealed class InspectionWorkspaceSession
 
     internal bool MayEdit(string file) => workspace is { } current && PathNames.Within(file, current.Root)
         && PathNames.Same(PathNames.Canonical(file), file)
-        && !PathNames.Within(file, current.Configuration.BuildDirectory)
+        && (current.BuildDirectory is null || !PathNames.Within(file, current.BuildDirectory))
         && !PathNames.Within(file, Path.Combine(current.Root, ".xmake"))
         && !ReadOnlyFiles.Holds(file)
         && current.Targets.Any(target => target.SourceFiles.Contains(file, PathNames.Comparer));
@@ -300,7 +300,7 @@ public sealed class InspectionWorkspaceSession
 
     private void OnWorkspaceChanged(object? sender, EventArgs e)
     {
-        XmakeWorkspace? next = !xmake.IsEvaluating && xmake.Problem is null && xmake.Snapshot is { } candidate
+        INativeWorkspace? next = !native.IsEvaluating && native.Problem is null && native.Snapshot is { } candidate
             && WorkspaceTrust.Trusts(candidate.Root) ? candidate : null;
         if (ReferenceEquals(workspace, next))
         {
@@ -410,7 +410,7 @@ public sealed class InspectionWorkspaceSession
     {
         closed = true;
         automatic.Stop();
-        xmake.Changed -= OnWorkspaceChanged;
+        native.Changed -= OnWorkspaceChanged;
         cpp.Changed -= OnContextChanged;
         modules.Changed -= OnModulesChanged;
         performance.Changed -= OnPerformanceChanged;

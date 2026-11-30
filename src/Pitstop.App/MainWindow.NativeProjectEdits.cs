@@ -26,7 +26,7 @@ public partial class MainWindow
 
         void AddEdit(string id, string title, NativeEditKind kind)
         {
-            actions!.Add(new IdeAction(id, title, ExplorerGroup, context => ShowNativeProjectEdit(kind, RowOf(context)?.NativeTarget))
+            actions!.Add(new IdeAction(id, title, ExplorerGroup, context => ShowNativeProjectEdit(kind, RowOf(context)?.NativeTarget as XmakeTarget))
             {
                 WhyNot = context => NativeEditRefusal(context, needsTarget: kind != NativeEditKind.Target),
             });
@@ -34,7 +34,7 @@ public partial class MainWindow
 
         void AddUnit(string id, string title, ModuleUnitKind kind)
         {
-            actions!.Add(new IdeAction(id, title, ExplorerGroup, context => ShowNativeModule(kind, RowOf(context)?.NativeTarget))
+            actions!.Add(new IdeAction(id, title, ExplorerGroup, context => ShowNativeModule(kind, RowOf(context)?.NativeTarget as XmakeTarget))
             {
                 WhyNot = context => NativeEditRefusal(context, needsTarget: true),
             });
