@@ -17,6 +17,7 @@ public static class ToolWindowIds
     public const string Find = "find";
     public const string Git = "git";
     public const string AgentWorkspace = "agentWorkspace";
+    public const string AgentSessions = "agentSessions";
     public const string NuGet = "nuget";
     public const string Terminal = "terminal";
     public const string LocalHistory = "localHistory";

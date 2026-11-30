@@ -1,7 +1,9 @@
 using System.Security.Cryptography;
 using System.Diagnostics;
 using System.Text.Json;
+using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless.XUnit;
 using Avalonia.VisualTree;
 using Pitstop.App;
@@ -164,9 +166,18 @@ public sealed class AgentWorktreeTests : IDisposable
             Ui.WaitFor(() => manager.GetVisualDescendants().OfType<ListBox>().Any(list => list.Items.Count == 1), "its primary worktree");
             ModuleSemanticIntegrationTests.Capture(manager, "agent-worktrees");
             manager.Close();
-            window.ShowToolWindow(ToolWindowIds.AgentWorkspace);
-            Ui.WaitFor(() => window.GetVisualDescendants().OfType<ListBox>().Any(list => list.Name == "AgentTasks"), "the docked Agent Workspace");
-            Ui.ClickButton(window, "New Task…");
+            ToggleButton sessionsButton = SessionsButton(window);
+            Assert.Equal(Pitstop.App.Docking.ToolAnchor.LeftTop, window.DockHost[ToolWindowIds.AgentSessions].Anchor);
+            Ui.Click(sessionsButton);
+            Assert.True(window.DockHost.IsShown(ToolWindowIds.AgentSessions));
+            Assert.False(window.DockHost.IsShown(ToolWindowIds.AgentWorkspace));
+            Ui.ClickButton(window, "New session");
+            Ui.WaitFor(() => window.GetVisualDescendants().OfType<TextBox>().Any(box => box.Name == "AgentPrompt"), "the Agent Workspace editor tab");
+            Assert.Equal(Pitstop.App.Docking.ToolMode.Editor, window.DockHost[ToolWindowIds.AgentWorkspace].Mode);
+            Button send = Assert.Single(window.GetVisualDescendants().OfType<Button>(), button => button.Content is "Send");
+            Assert.False(send.IsEnabled);
+            ModuleSemanticIntegrationTests.Capture(window, "agent-session-start");
+            Ui.ClickButton(window, "Configure…");
             Window creation = Assert.Single(window.OwnedWindows, dialog => dialog.Title == "New Agent Task");
             Assert.Single(creation.GetVisualDescendants().OfType<TextBox>(), box => box.Name == "AgentTaskTitle").Text = "Review native source";
             Assert.Single(creation.GetVisualDescendants().OfType<TextBox>(), box => box.Name == "AgentTaskInstructions").Text = "Inspect the fixture.";
@@ -176,17 +187,17 @@ public sealed class AgentWorktreeTests : IDisposable
             ModuleSemanticIntegrationTests.Capture(creation, "agent-select-worktree");
             environment.SelectedIndex = 1;
             Ui.ClickButton(creation, "Create Task");
-            ListBox tasks = Assert.Single(window.GetVisualDescendants().OfType<ListBox>(), list => list.Name == "AgentTasks");
-            Ui.WaitFor(() => tasks.SelectedItem is AgentTask, "the created task");
-            AgentTask task = Assert.IsType<AgentTask>(tasks.SelectedItem);
+            AgentWorkspaceView chat = Chat(window);
+            Ui.WaitFor(() => chat.Selected is AgentTask, "the created task");
+            AgentTask task = Assert.IsType<AgentTask>(chat.Selected);
             Assert.Equal("Review native source", task.Title);
             Assert.True(File.Exists(Path.Combine(task.Workspace, ".git")));
             Assert.StartsWith("agent/", task.Branch);
             Assert.False(WorkspaceTrust.Trusts(task.Workspace));
             Assert.Equal("Inspect the fixture.", Assert.Single(window.GetVisualDescendants().OfType<TextBox>(), box => box.Name == "AgentPrompt").Text);
             ModuleSemanticIntegrationTests.Capture(window, "agent-workspace");
-            Ui.ClickButton(window, "Archive");
-            Assert.True(Assert.IsType<AgentTask>(tasks.SelectedItem).Archived);
+            ChooseAction(window, "Session actions", "Archive");
+            Assert.True(Assert.IsType<AgentTask>(chat.Selected).Archived);
             Assert.True(Directory.Exists(task.Workspace));
             Assert.Contains(task.Id.ToString(), File.ReadAllText(Path.Combine(state, "agent-tasks.json")), StringComparison.OrdinalIgnoreCase);
             ModuleSemanticIntegrationTests.Capture(window, "agent-archived");
@@ -219,7 +230,7 @@ public sealed class AgentWorktreeTests : IDisposable
             {
                 CommitView commit = Assert.IsType<CommitView>(window.DockHost[ToolWindowIds.Commit].Content);
                 commit.Message = "Previous editable message";
-                Ui.ClickButton(window, "Random");
+                ChooseAction(window, "Commit message actions", "Random Commit Message");
                 Ui.WaitFor(() => commit.Message != "Previous editable message", "a message from the real plain-text service", TimeSpan.FromSeconds(18));
                 ModuleSemanticIntegrationTests.Capture(window, "commit-message-random-live");
                 Ui.ClickButton(window, "Restore Previous");
@@ -230,7 +241,7 @@ public sealed class AgentWorktreeTests : IDisposable
             {
                 Ui.Await(window.Vcs.Repository!.RemoveWorktreeAsync(task.Workspace, _ => Task.FromResult<string?>(null),
                     TestContext.Current.CancellationToken), "remove the task fixture's clean linked worktree");
-                Ui.ClickButton(window, "Restore Task");
+                ChooseAction(window, "Session actions", "Restore Task");
                 Ui.WaitFor(() => window.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text?.Contains("Worktree unavailable", StringComparison.Ordinal) == true),
                     "the unavailable archived worktree");
                 ModuleSemanticIntegrationTests.Capture(window, "agent-worktree-missing");
@@ -273,10 +284,17 @@ public sealed class AgentWorktreeTests : IDisposable
             AgentTask task = new(Guid.NewGuid(), "Review a return value", common, root, "main", head, "codex", "protocol-fixture", AgentPermission.WorkspaceWrite, false, now, now);
             AgentTasks store = AgentTasks.At(state);
             store.Add(task);
-            window.ApplySettings(window.Settings with { Agents = window.Settings.Agents with { CodexExecutable = executable } });
+            window.ApplySettings(window.Settings with { Agents = window.Settings.Agents with { CodexExecutable = executable, WorktreeByDefault = false } });
             window.ShowToolWindow(ToolWindowIds.AgentWorkspace);
-            Ui.WaitFor(() => window.GetVisualDescendants().OfType<ListBox>().Any(list => list.SelectedItem is AgentTask row && row.Id == task.Id), "select the review task");
+            AgentWorkspaceView chat = Chat(window);
+            Ui.WaitFor(() => chat.Selected?.Id == task.Id, "select the review task");
             TextBox draft = Assert.Single(window.GetVisualDescendants().OfType<TextBox>(), control => control.Name == "AgentPrompt");
+            draft.Text = "Review the return value in main.cpp.";
+            Ui.ClickButton(window, "Send");
+            Ui.WaitFor(() => window.GetVisualDescendants().OfType<ListBox>().Any(list => list.Name == "AgentConversation"
+                && list.Items.OfType<AgentEntry>().Any(item => item.Text.Contains("### Suggested change", StringComparison.Ordinal))),
+                "the formatted reply in the conversation");
+            ModuleSemanticIntegrationTests.Capture(window, "agent-chat-formatted");
             draft.Text = "hold for approval";
             Ui.ClickButton(window, "Send");
             Ui.WaitFor(() => window.GetVisualDescendants().OfType<Button>().Any(button => button.Content is "Deny" && button.IsEnabled), "the fixture command approval");
@@ -284,7 +302,10 @@ public sealed class AgentWorktreeTests : IDisposable
             Ui.ClickButton(window, "Deny");
             Ui.WaitFor(() => store.Session(task.Id)?.View().State == "Ready for review", "the fixture to receive the decline");
             draft.Text = "report a short plan";
-            Ui.ClickButton(window, "Send");
+            Ui.WaitFor(() => window.GetVisualDescendants().OfType<Button>().Any(button =>
+                button.Content is "Send" && button.IsEffectivelyVisible && button.IsEnabled), "the composer ready for the next turn");
+            draft.Focus();
+            Ui.Press(window, Ui.Command("Enter"));
             Ui.WaitFor(() => window.GetVisualDescendants().OfType<ListBox>().Any(list => list.Name == "AgentConversation"
                 && list.Items.OfType<AgentEntry>().Any(item => item.Kind == "Plan")), "the rendered fixture plan");
             ModuleSemanticIntegrationTests.Capture(window, "agent-fixture-plan");
@@ -307,13 +328,19 @@ public sealed class AgentWorktreeTests : IDisposable
             Ui.WaitFor(() => store.Session(task.Id)?.View().State == "Interrupted", "the fixture to stop its turn");
             ModuleSemanticIntegrationTests.Capture(window, "agent-fixture-interrupted");
             Ui.ClickButton(window, "Review Changes…");
-            Window review = Assert.Single(window.OwnedWindows, child => child.Title == "Review Agent Changes");
+            TaskReviewView review = Assert.Single(window.GetVisualDescendants().OfType<TaskReviewView>());
             ListBox files = Assert.Single(review.GetVisualDescendants().OfType<ListBox>(), list => list.Name == "AgentReviewFiles");
             Ui.WaitFor(() => files.Items.Count == 1, "the real Git change in task review");
             files.SelectedIndex = 0;
-            ModuleSemanticIntegrationTests.Capture(review, "agent-review");
-            Ui.ClickButton(review, "Comment on Line…");
-            Window comment = Assert.Single(review.OwnedWindows, child => child.Title == "New Review Comment");
+            ModuleSemanticIntegrationTests.Capture(window, "agent-review");
+            Ui.Press(window, "Enter");
+            Ui.WaitFor(() => window.EditorArea.ActiveGroup.Active?.Diff is not null, "the task diff in an editor tab");
+            window.ShowToolWindow(ToolWindowIds.AgentWorkspace);
+            Ui.WaitFor(() => window.GetVisualDescendants().OfType<TaskReviewView>().Any(), "the review restored with its file selection");
+            Assert.Same(review, Assert.Single(window.GetVisualDescendants().OfType<TaskReviewView>()));
+            Assert.Equal(file, Assert.IsType<FileChange>(files.SelectedItem).Path);
+            Ui.ClickButton(window, "Comment on Line…");
+            Window comment = Assert.Single(window.OwnedWindows, child => child.Title == "New Review Comment");
             Assert.Single(comment.GetVisualDescendants().OfType<TextBox>(), box => box.Name == "ReviewEndLine").Text = "2";
             Assert.Single(comment.GetVisualDescendants().OfType<TextBox>(), box => box.Name == "ReviewComment").Text = "Explain why this program now returns 1.";
             ModuleSemanticIntegrationTests.Capture(comment, "agent-review-range-comment");
@@ -322,10 +349,59 @@ public sealed class AgentWorktreeTests : IDisposable
             Ui.WaitFor(() => notes.Items.Count == 1, "the recorded range comment");
             Assert.Equal(2, Assert.Single(store.Get(task.Id)!.Comments).EndLine);
             notes.SelectedIndex = 0;
-            ModuleSemanticIntegrationTests.Capture(review, "agent-review-comment");
-            Ui.ClickButton(review, "Use Comment as Feedback");
+            ModuleSemanticIntegrationTests.Capture(window, "agent-review-comment");
+            Ui.ClickButton(window, "Use Comment as Feedback");
             Assert.Contains("main.cpp:1–2", draft.Text, StringComparison.Ordinal);
             Assert.Contains("Explain why", draft.Text, StringComparison.Ordinal);
+            ChooseAction(window, "Session actions", "Disconnect");
+            Button newSession = Assert.Single(window.GetVisualDescendants().OfType<Button>(), button => button.Name == "NewAgentSession");
+            Ui.Click(newSession);
+            Assert.True(string.IsNullOrEmpty(draft.Text));
+            Ui.ClickButton(window, "Attach Context…");
+            Window attachment = Assert.Single(window.OwnedWindows, child => child.Title == "Attach Task Context");
+            Ui.ClickButton(attachment, "Add to Draft");
+            Button removeAttachment = Assert.Single(window.GetVisualDescendants().OfType<Button>(), button =>
+                AutomationProperties.GetName(button) == "Remove Editor Selection");
+            Assert.True(string.IsNullOrEmpty(draft.Text));
+            ModuleSemanticIntegrationTests.Capture(window, "agent-session-attachment");
+            Ui.Click(removeAttachment);
+            draft.Text = "report a short plan";
+            Ui.ClickButton(window, "Send");
+            AgentTask secondTask = Assert.IsType<AgentTask>(chat.Selected);
+            Assert.NotEqual(task.Id, secondTask.Id);
+            Assert.Equal("report a short plan", secondTask.Title);
+            Assert.Contains(store.Session(secondTask.Id)!.View().Entries, entry => entry.Kind == "You" && entry.Text == "report a short plan");
+            ChooseAction(window, "Session actions", "Disconnect");
+            Assert.Null(window.OpenFile(file));
+            ToggleButton sessionsButton = SessionsButton(window);
+            Ui.Click(sessionsButton);
+            Assert.Equal(file, window.EditorArea.ActiveGroup.Active?.Path);
+            ListBox sessionList = Assert.Single(window.GetVisualDescendants().OfType<ListBox>(), list => list.Name == "AgentSessionRows");
+            TextBox search = Assert.Single(window.GetVisualDescendants().OfType<TextBox>(), box => box.Name == "AgentSessionFilter");
+            search.Text = "return";
+            Ui.WaitFor(() => sessionList.Items is [AgentTask item] && item.Id == task.Id, "the matching conversation in the sessions pane");
+            Assert.Equal(secondTask.Id, chat.Selected?.Id);
+            Ui.Click(Ui.Row(sessionList, Assert.Single(sessionList.Items.OfType<AgentTask>())));
+            Assert.Equal(task.Id, chat.Selected?.Id);
+            Assert.Contains("Explain why", draft.Text, StringComparison.Ordinal);
+            ModuleSemanticIntegrationTests.Capture(window, "agent-sessions-sidebar-filtered");
+            search.Text = null;
+            Ui.WaitFor(() => sessionList.ItemCount == 2, "both conversations after clearing the filter");
+            ModuleSemanticIntegrationTests.Capture(window, "agent-sessions-sidebar");
+            Ui.Click(sessionsButton);
+            Assert.False(window.DockHost.IsShown(ToolWindowIds.AgentSessions));
+            Assert.True(draft.IsEffectivelyVisible);
+            Assert.Contains("Explain why", draft.Text, StringComparison.Ordinal);
+            ModuleSemanticIntegrationTests.Capture(window, "agent-chat-sidebar-closed");
+            Assert.Null(window.OpenFile(file));
+            Ui.Click(sessionsButton);
+            search.Focus();
+            Ui.Press(window, "Down");
+            Ui.Press(window, "Enter");
+            Assert.Equal(task.Id, chat.Selected?.Id);
+            Assert.True(draft.IsEffectivelyVisible);
+            Ui.Click(sessionsButton);
+            ChooseAction(window, "Session actions", "Resume Session");
             window.ShowToolWindow(ToolWindowIds.Commit);
             CommitView commit = Assert.IsType<CommitView>(window.DockHost[ToolWindowIds.Commit].Content);
             Ui.WaitFor(() => commit.Rows.OfType<CommitRow>().Any(row => row.Change.Path == file), "the commit selection from Git");
@@ -365,9 +441,9 @@ public sealed class AgentWorktreeTests : IDisposable
             Assert.Equal("User edits during generation", commit.Message);
             ModuleSemanticIntegrationTests.Capture(window, "commit-message-failed-fixture");
 
-            Ui.ClickButton(window, "Stop Session");
+            ChooseAction(window, "Session actions", "Disconnect");
             window.ApplySettings(window.Settings with { Agents = window.Settings.Agents with { CodexExecutable = Path.Combine(scratch, "absent-provider.exe") } });
-            Ui.ClickButton(window, "Resume Session");
+            ChooseAction(window, "Session actions", "Resume Session");
             Ui.WaitFor(() => HasStatus("Codex CLI could not be found"), "the unavailable provider state", TimeSpan.FromSeconds(15));
             ModuleSemanticIntegrationTests.Capture(window, "agent-provider-unavailable");
 
@@ -379,7 +455,7 @@ public sealed class AgentWorktreeTests : IDisposable
 
             Window OpenGenerationPreview()
             {
-                Ui.ClickButton(window, "Generate with AI");
+                ChooseAction(window, "Commit message actions", "Generate with AI…");
                 Ui.WaitFor(() => window.OwnedWindows.Any(child => child.Title == "Generate Commit Message with Codex"), "the exact outgoing commit context");
                 return Assert.Single(window.OwnedWindows, child => child.Title == "Generate Commit Message with Codex");
             }
@@ -392,4 +468,136 @@ public sealed class AgentWorktreeTests : IDisposable
             WorkspaceTrust.TakeBack(root);
         }
     }
+
+    [AvaloniaFact]
+    public void Changes_agent_model_and_effort_from_the_composer()
+    {
+        string root = Directory.CreateDirectory(Path.Combine(scratch, "picker")).FullName;
+        using IDisposable ask = WorkspaceTrust.Ask(root);
+        WorkspaceTrust.Trust(root);
+        MainWindow window = new() { StateFolder = Path.Combine(scratch, "state"), Width = 1450, Height = 820, StartsLanguageServer = false };
+        window.Show();
+        try
+        {
+            Ui.Await(window.OpenFolder(root), "open the picker fixture");
+            window.ApplySettings(window.Settings with { Agents = window.Settings.Agents with
+            {
+                ClaudeExecutable = AgentProtocolTests.FixtureExecutable(scratch, claude: true),
+                CodexExecutable = AgentProtocolTests.FixtureExecutable(scratch),
+            } });
+            window.ShowToolWindow(ToolWindowIds.AgentWorkspace);
+            Ui.WaitFor(() => window.GetVisualDescendants().OfType<ComboBox>().Any(box => box.Name == "AgentProviderPicker"), "the agent picker");
+            ComboBox provider = Picker("AgentProviderPicker");
+            ComboBox model = Picker("AgentModelPicker");
+            ComboBox effort = Picker("AgentEffortPicker");
+            model.IsDropDownOpen = true;
+            Ui.WaitFor(() => model.Items.Contains("protocol-fixture"), "Codex's installed model catalog");
+            model.IsDropDownOpen = false;
+            model.SelectedItem = "protocol-fixture";
+            Assert.Equal(new[] { "Default effort", "low", "high", "max" }, effort.Items.OfType<string>());
+            effort.SelectedItem = "high";
+            TextBox draft = Assert.Single(window.GetVisualDescendants().OfType<TextBox>(), box => box.Name == "AgentPrompt");
+            draft.Text = "report transport options";
+            Ui.ClickButton(window, "Send");
+            Ui.WaitFor(() => TranscriptHas("Codex", "protocol-fixture/high"), "the reply confirming the chosen Codex options");
+            ModuleSemanticIntegrationTests.Capture(window, "agent-codex-model-effort");
+            model.SelectedItem = "Default model";
+            effort.SelectedItem = "Default effort";
+            draft.Text = "report transport options";
+            Ui.ClickButton(window, "Send");
+            Ui.WaitFor(() => TranscriptHas("Codex", "protocol-fixture/low"), "Codex's default effort restored on the next turn");
+            provider.SelectedItem = AgentProfile.Claude;
+            Window confirmation = Assert.Single(window.OwnedWindows, child => child.Title == "Start a Claude Code Session");
+            Ui.ClickButton(confirmation, "Start New Session");
+            Ui.WaitFor(() => Equals(provider.SelectedItem, AgentProfile.Claude), "the new Claude session");
+            model.SelectedItem = "sonnet";
+            effort.SelectedItem = "medium";
+            Assert.Equal("medium", effort.SelectedItem);
+            draft.Text = "Review this function signature.";
+            ModuleSemanticIntegrationTests.Capture(window, "agent-claude-model-effort");
+            Ui.ClickButton(window, "Send");
+            Ui.WaitFor(() => TranscriptHas("Claude Code", "sonnet/medium: Review this function signature."), "the isolated Claude reply");
+            AgentTasks store = AgentTasks.At(window.StateFolder!);
+            Assert.Contains(store.For(root), task => task.Provider == "claude" && task.Model == "sonnet" && task.Effort == "medium"
+                && task.Permission == AgentPermission.ReadOnly && !task.UseMcp && task.Thread is not null);
+            Assert.Contains(store.For(root), task => task.Provider == "codex" && !store.Connected(task.Id));
+            ModuleSemanticIntegrationTests.Capture(window, "agent-claude-conversation");
+
+            ComboBox Picker(string name) => Assert.Single(window.GetVisualDescendants().OfType<ComboBox>(), box => box.Name == name);
+            bool TranscriptHas(string kind, string text) => window.GetVisualDescendants().OfType<ListBox>().Any(list => list.Name == "AgentConversation"
+                && list.Items.OfType<AgentEntry>().Any(entry => entry.Kind == kind && entry.Text == text));
+        }
+        finally
+        {
+            window.Close();
+            WorkspaceTrust.TakeBack(root);
+        }
+    }
+
+    [AvaloniaFact]
+    public void Filters_Git_changes_without_changing_the_pending_commit()
+    {
+        string root = Directory.CreateDirectory(Path.Combine(scratch, "commit-filter")).FullName;
+        string first = Path.Combine(root, "first.cpp");
+        string second = Path.Combine(root, "second.cpp");
+        File.WriteAllText(first, "int first = 1;\n");
+        File.WriteAllText(second, "int second = 2;\n");
+        TestGit.Init(root);
+        File.AppendAllText(first, "int added = 3;\n");
+        File.AppendAllText(second, "int other = 4;\n");
+        using IDisposable ask = WorkspaceTrust.Ask(root);
+        WorkspaceTrust.Trust(root);
+        MainWindow window = new() { StateFolder = Path.Combine(scratch, "state"), StartsLanguageServer = false };
+        window.Show();
+        try
+        {
+            Ui.Await(window.OpenFolder(root), "open the filter repository");
+            window.ShowToolWindow(ToolWindowIds.Commit);
+            CommitView commit = Assert.IsType<CommitView>(window.DockHost[ToolWindowIds.Commit].Content);
+            Ui.WaitFor(() => commit.Chosen.Count == 2, "both tracked changes in the pending commit");
+            TextBox filter = Assert.Single(commit.GetVisualDescendants().OfType<TextBox>(), box => box.Name == "CommitFilter");
+            filter.Text = "SECOND";
+            Ui.WaitFor(() => commit.Rows is [CommitRow row] && row.Change.Path == second, "one matching commit file");
+            Assert.Equal(2, commit.Chosen.Count);
+            filter.Focus();
+            Ui.Press(window, "Down");
+            Ui.Press(window, "Space");
+            Assert.Equal(first, Assert.Single(commit.Chosen).Path);
+            Ui.Press(window, Ui.Command("F"));
+            Assert.True(filter.IsFocused);
+            Ui.Press(window, "Down");
+            Ui.Press(window, "Enter");
+            Ui.WaitFor(() => window.EditorArea.ActiveGroup.Active?.Diff is not null, "the selected Git diff");
+            ModuleSemanticIntegrationTests.Capture(window, "commit-filter-diff");
+            filter.Text = "no matching file";
+            Ui.WaitFor(() => commit.Rows.Count == 0, "the empty filter state");
+            Assert.Single(commit.Chosen);
+            filter.Focus();
+            Ui.Press(window, "Escape");
+            Ui.WaitFor(() => commit.Rows.OfType<CommitRow>().Count() == 2, "the full change list after clearing the filter");
+            Assert.Equal(first, Assert.Single(commit.Chosen).Path);
+        }
+        finally
+        {
+            window.Close();
+            WorkspaceTrust.TakeBack(root);
+        }
+    }
+
+    internal static void ChooseAction(MainWindow window, string name, string item)
+    {
+        Button menu = Assert.Single(window.GetVisualDescendants().OfType<Button>(), button =>
+            button.IsEffectivelyVisible && AutomationProperties.GetName(button) == name);
+        Ui.Click(menu);
+        MenuFlyout? shown = name == "Session actions"
+            ? Assert.IsType<AgentWorkspaceView>(window.DockHost[ToolWindowIds.AgentWorkspace].Content).OpenSessionActions
+            : menu.Flyout as MenuFlyout;
+        Ui.Choose(Assert.IsType<MenuFlyout>(shown), item);
+    }
+
+    internal static AgentWorkspaceView Chat(MainWindow window) =>
+        Assert.IsType<AgentWorkspaceView>(window.DockHost[ToolWindowIds.AgentWorkspace].Content);
+
+    private static ToggleButton SessionsButton(MainWindow window) => Assert.Single(window.DockHost.GetVisualDescendants()
+        .OfType<ToggleButton>(), button => Equals(button.Tag, ToolWindowIds.AgentSessions) && button.IsEffectivelyVisible);
 }

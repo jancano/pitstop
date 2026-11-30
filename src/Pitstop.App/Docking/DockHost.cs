@@ -461,7 +461,7 @@ public sealed class DockHost : Grid
         window.Order = windows.Count(w => w.Anchor == window.Anchor);
         window.Unserved = WhyUnserved?.Invoke(window);
         windows.Add(window);
-        firstPlaces[window.Id] = new DockedWindow(window.Anchor, window.Order, window.OpenAtFirst);
+        firstPlaces[window.Id] = new DockedWindow(window.Anchor, window.Order, window.OpenAtFirst) { Mode = window.Mode };
         if (window.ShowAction(this) is { } shows)
         {
             Actions?.Add(shows);
@@ -473,7 +473,7 @@ public sealed class DockHost : Grid
         }
     }
 
-    /// <summary>Restore Default Layout: every window back in its default place (<see cref="Default"/>), docked, open only
+    /// <summary>Restore Default Layout: every window back in its default place and mode (<see cref="Default"/>), open only
     /// if the default opens it, and the areas at their default sizes, halves shared alike.</summary>
     public void RestoreDefault()
     {
@@ -502,7 +502,7 @@ public sealed class DockHost : Grid
                 int order = 0;
                 foreach (string id in placed.Concat(rest))
                 {
-                    places[id] = new DockedWindow(anchor, order++, theme.Open is { } open ? open.Contains(id) : firstPlaces[id].Shown);
+                    places[id] = firstPlaces[id] with { Anchor = anchor, Order = order++, Shown = theme.Open is { } open ? open.Contains(id) : firstPlaces[id].Shown };
                 }
             }
             foreach (string id in theme.InEditor.Where(firstPlaces.ContainsKey))

@@ -205,9 +205,10 @@ public sealed class AgentNativeWorktreeTests : McpRig
                 window.ApplySettings(window.Settings with { Agents = window.Settings.Agents with { CodexExecutable = executable } });
                 store.Add(task);
                 window.ShowToolWindow(ToolWindowIds.AgentWorkspace);
-                WaitFor(() => window.GetVisualDescendants().OfType<ListBox>().Any(list => ReferenceEquals(list.SelectedItem, store.Get(task.Id))),
+                WaitFor(() => AgentWorktreeTests.Chat(window).Selected?.Id == task.Id,
                     "the live Codex task in Agent Workspace");
                 Assert.Null(window.OpenFile(Path.Combine(workspace.Root, "main.cpp")));
+                window.ShowToolWindow(ToolWindowIds.AgentWorkspace);
                 TextBox composer = Assert.Single(window.GetVisualDescendants().OfType<TextBox>(), box => box.Name == "AgentPrompt");
                 composer.Text = "Before replying, call the Pitstop MCP tool native_project. Reply with exactly PITSTOP-CMAKE if it reports cmake. Use no other tools.";
                 Ui.ClickButton(window, "Send");
@@ -219,17 +220,17 @@ public sealed class AgentNativeWorktreeTests : McpRig
                 ModuleSemanticIntegrationTests.Capture(window, "agent-codex-live-mcp");
                 other.ApplySettings(other.Settings with { Agents = other.Settings.Agents with { CodexExecutable = executable } });
                 store.Add(sibling);
-                other.ShowToolWindow(ToolWindowIds.AgentWorkspace);
-                WaitFor(() => other.GetVisualDescendants().OfType<ListBox>().Any(list => list.Name == "AgentTasks" && list.Items.Count == 2),
-                    "both worktrees in Agent Workspace");
-                ListBox tasks = Assert.Single(other.GetVisualDescendants().OfType<ListBox>(), list => list.Name == "AgentTasks");
-                tasks.SelectedItem = store.Get(sibling.Id);
-                Ui.ClickButton(other, "Start Session");
+                other.ShowToolWindow(ToolWindowIds.AgentSessions);
+                WaitFor(() => other.GetVisualDescendants().OfType<ListBox>().Any(list => list.Name == "AgentSessionRows" && list.Items.Count == 2),
+                    "both worktrees in Agent Sessions");
+                ListBox tasks = Assert.Single(other.GetVisualDescendants().OfType<ListBox>(), list => list.Name == "AgentSessionRows");
+                Ui.Click(Ui.Row(tasks, Assert.Single(tasks.Items.OfType<AgentTask>(), candidate => candidate.Id == sibling.Id)));
+                AgentWorktreeTests.ChooseAction(other, "Session actions", "Connect");
                 WaitFor(() => store.Session(sibling.Id)?.View().Thread is not null, "the second real Codex thread");
                 Assert.NotEqual(store.Session(task.Id)!.View().Thread, store.Session(sibling.Id)!.View().Thread);
                 ModuleSemanticIntegrationTests.Capture(other, "agent-codex-two-active-live");
-                Ui.ClickButton(other, "Stop Session");
-                Ui.ClickButton(window, "Stop Session");
+                AgentWorktreeTests.ChooseAction(other, "Session actions", "Disconnect");
+                AgentWorktreeTests.ChooseAction(window, "Session actions", "Disconnect");
                 WaitFor(() => !store.Connected(task.Id) && !store.Connected(sibling.Id), "both live Codex processes to stop");
             }
         }

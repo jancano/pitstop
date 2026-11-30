@@ -8,6 +8,7 @@ internal sealed record AgentTask(Guid Id, string Title, string Repository, strin
     string Provider, string? Model, AgentPermission Permission, bool UseMcp, DateTimeOffset Created, DateTimeOffset Updated)
 {
     public string? Thread { get; init; }
+    public string? Effort { get; init; }
     public bool Archived { get; init; }
     public string State { get; init; } = "Created";
     public IReadOnlyList<AgentReviewComment> Comments { get; init; } = [];
@@ -21,16 +22,27 @@ internal sealed record AgentReviewComment(Guid Id, string File, int Line, string
 }
 internal sealed record AgentVerification(DateTimeOffset When, bool Succeeded, string Identity, string Label);
 
+internal sealed record AgentDraftAttachment(string Label, string Text);
+internal sealed class AgentDraft
+{
+    internal string? Text { get; set; }
+    internal AgentTurnOptions? Options { get; set; }
+    internal List<AgentDraftAttachment> Attachments { get; } = [];
+}
+
 internal sealed class AgentTasks
 {
     private static readonly Dictionary<string, AgentTasks> Stores = new(PathNames.Comparer);
     private const int MaxTasks = 120;
     private readonly Dictionary<Guid, AgentTask> tasks = [];
     private readonly Dictionary<Guid, Runtime> runtime = [];
+    private readonly Dictionary<Guid, AgentDraft> drafts = [];
     private readonly string file;
+    private readonly string stateRoot;
 
     private AgentTasks(string root)
     {
+        stateRoot = root;
         file = Path.Combine(root, "agent-tasks.json");
         try
         {
@@ -72,6 +84,15 @@ internal sealed class AgentTasks
     public IAgentSession? Session(Guid id) => runtime.GetValueOrDefault(id)?.Connection;
     public bool Connected(Guid id) => runtime.ContainsKey(id);
 
+    internal AgentDraft Draft(Guid id)
+    {
+        if (!drafts.TryGetValue(id, out AgentDraft? draft))
+        {
+            drafts.Add(id, draft = new());
+        }
+        return draft;
+    }
+
     public void Add(AgentTask task)
     {
         if (tasks.Count >= MaxTasks)
@@ -92,6 +113,7 @@ internal sealed class AgentTasks
         if (tasks.TryGetValue(id, out AgentTask? task) && task.Archived && !runtime.ContainsKey(id))
         {
             tasks.Remove(id);
+            drafts.Remove(id);
             Keep();
         }
     }
@@ -99,6 +121,11 @@ internal sealed class AgentTasks
     public async Task<IAgentSession> ConnectAsync(AgentTask task, MainWindow window, AgentPreferences preferences, CancellationToken cancel)
     {
         UiThread.Check();
+        AgentProfile profile = AgentProfile.Find(task.Provider) ?? throw new IOException("This task uses an unavailable agent provider.");
+        if (!profile.WorkspaceTools && (task.Permission != AgentPermission.ReadOnly || task.UseMcp))
+        {
+            throw new IOException($"{profile.Name} sessions accept attached context and replies. Select Codex for workspace tools.");
+        }
         if (runtime.TryGetValue(task.Id, out Runtime? existing) && existing.Connection is { } ready)
         {
             return ready;
@@ -140,14 +167,15 @@ internal sealed class AgentTasks
                 environment = new Dictionary<string, string> { [TaskAgentScope.SocketVariable] = starting.Socket.Path, [TaskAgentScope.KeyVariable] = scope.Key };
             }
             using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(starting.Stop.Token, cancel);
-            IAgentProvider provider = new CodexProvider();
-            AgentLaunch launch = new(task.Workspace, preferences.CodexExecutable, task.Model, task.Permission, task.Thread,
-                task.UseMcp ? TaskAgentScope.Configuration() : null, Environment: environment);
+            IAgentProvider provider = profile.Create();
+            AgentLaunch launch = new(task.Workspace, profile.Executable(preferences), task.Model, task.Permission, task.Thread,
+                task.UseMcp ? TaskAgentScope.Configuration() : null, Environment: environment, Effort: task.Effort,
+                SessionDirectory: profile == AgentProfile.Claude ? Path.Combine(stateRoot, "claude-sessions", task.Id.ToString("N")) : null);
             IAgentSession connection = await BackgroundWork.Run(() => provider.ConnectAsync(launch, stop.Token), stop.Token);
             if (!IsCurrent() || stop.IsCancellationRequested || !runtime.TryGetValue(task.Id, out Runtime? held) || held != starting)
             {
                 await connection.DisposeAsync();
-                throw new IOException("The assigned workspace changed before Codex connected.");
+                throw new IOException("The assigned workspace changed before the agent connected.");
             }
             starting.Connection = connection;
             connection.Changed += SessionChanged;
@@ -175,7 +203,8 @@ internal sealed class AgentTasks
             {
                 return;
             }
-            string state = connection.View().State;
+            AgentView update = connection.View();
+            string state = update.State;
             if (state == "Disconnected")
             {
                 UiThread.Post(() => IdeErrors.Observe(StopAsync(task.Id, "Provider disconnected", starting)));
@@ -185,9 +214,9 @@ internal sealed class AgentTasks
                 UiThread.Post(() =>
                 {
                     if (runtime.GetValueOrDefault(task.Id) == starting && tasks.TryGetValue(task.Id, out AgentTask? saved)
-                        && saved.State != state && connection.View().State == state)
+                        && (saved.State != state || saved.Thread != update.Thread) && connection.View().State == state)
                     {
-                        Save(saved with { State = state });
+                        Save(saved with { State = state, Thread = update.Thread ?? saved.Thread });
                     }
                 });
             }

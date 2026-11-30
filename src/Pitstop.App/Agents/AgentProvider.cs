@@ -9,10 +9,26 @@ internal enum AgentPermission { ReadOnly, WorkspaceWrite }
 internal sealed record AgentAvailability(string? Executable, string? Version, string Authentication, IReadOnlyList<string> Models, string? Problem)
 {
     public bool CanConnect => Executable is not null && Version is not null && Problem is null;
+    internal IReadOnlyDictionary<string, string[]> Efforts { get; init; } = new Dictionary<string, string[]>(StringComparer.Ordinal);
+    internal IReadOnlyDictionary<string, string> DefaultEfforts { get; init; } = new Dictionary<string, string>(StringComparer.Ordinal);
+    internal string? DefaultModel { get; init; }
 }
 
+internal sealed record AgentTurnOptions(string? Model, string? Effort);
+
 internal sealed record AgentLaunch(string Workspace, string? Executable, string? Model, AgentPermission Permission,
-    string? Thread = null, string? McpConfiguration = null, bool Ephemeral = false, IReadOnlyDictionary<string, string>? Environment = null);
+    string? Thread = null, string? McpConfiguration = null, bool Ephemeral = false, IReadOnlyDictionary<string, string>? Environment = null,
+    string? Effort = null, string? SessionDirectory = null);
+
+internal sealed record AgentProfile(string Id, string Name, bool WorkspaceTools, Func<IAgentProvider> Create,
+    Func<AgentPreferences, string?> Executable)
+{
+    internal static readonly AgentProfile Codex = new("codex", "Codex", true, () => new CodexProvider(), options => options.CodexExecutable);
+    internal static readonly AgentProfile Claude = new("claude", "Claude Code", false, () => new ClaudeProvider(), options => options.ClaudeExecutable);
+    internal static IReadOnlyList<AgentProfile> All { get; } = [Codex, Claude];
+    internal static AgentProfile? Find(string? id) => All.FirstOrDefault(profile => profile.Id == id);
+    public override string ToString() => Name;
+}
 
 internal sealed record AgentEntry(string Kind, string Text, string? Item = null);
 
@@ -26,14 +42,13 @@ internal interface IAgentProvider
     string Id { get; }
     Task<AgentAvailability> DiscoverAsync(string? configured, CancellationToken cancel);
     Task<IAgentSession> ConnectAsync(AgentLaunch launch, CancellationToken cancel);
-    Task<string> GenerateCommitMessageAsync(string? executable, string? model, string prompt, CancellationToken cancel);
 }
 
 internal interface IAgentSession : IAsyncDisposable
 {
     AgentView View();
     event EventHandler? Changed;
-    Task SendAsync(string prompt, CancellationToken cancel);
+    Task SendAsync(string prompt, CancellationToken cancel, AgentTurnOptions? options = null);
     Task InterruptAsync(CancellationToken cancel);
     Task DecideAsync(JsonElement id, bool allow, CancellationToken cancel);
 }
@@ -67,13 +82,35 @@ internal sealed class CodexProvider : IAgentProvider
             JsonElement account = await transport.RequestAsync("account/read", new { refreshToken = false }, cancel).ConfigureAwait(false);
             string auth = Authentication(account);
             IReadOnlyList<string> names = [];
+            Dictionary<string, string[]> efforts = new(StringComparer.Ordinal);
+            Dictionary<string, string> defaults = new(StringComparer.Ordinal);
+            string? defaultModel = null;
             try
             {
                 JsonElement models = await transport.RequestAsync("model/list", new { limit = 50 }, cancel).ConfigureAwait(false);
-                names = [.. JsonMembers.Items(models, "data").Select(model => JsonMembers.Text(model, "model")).OfType<string>().Distinct(StringComparer.Ordinal)];
+                foreach (JsonElement model in JsonMembers.Items(models, "data").Take(50))
+                {
+                    if (JsonMembers.Bool(model, "hidden") != true && JsonMembers.Text(model, "model") is { Length: > 0 and <= 160 } name)
+                    {
+                        string[] levels = [.. JsonMembers.Items(model, "supportedReasoningEfforts").Take(32)
+                            .Select(effort => JsonMembers.Text(effort, "reasoningEffort")).OfType<string>()
+                            .Where(effort => effort.Length is > 0 and <= 48 && effort.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_'))
+                            .Distinct(StringComparer.Ordinal)];
+                        efforts[name] = levels;
+                        if (JsonMembers.Text(model, "defaultReasoningEffort") is { } level && levels.Contains(level, StringComparer.Ordinal))
+                        {
+                            defaults[name] = level;
+                        }
+                        if (JsonMembers.Bool(model, "isDefault") == true)
+                        {
+                            defaultModel = name;
+                        }
+                    }
+                }
+                names = [.. efforts.Keys];
             }
             catch (IOException) { }
-            return new(executable, version, auth, names, null);
+            return new(executable, version, auth, names, null) { Efforts = efforts, DefaultEfforts = defaults, DefaultModel = defaultModel };
         }
         catch (Exception issue) when (issue is IOException or TimeoutException or UnauthorizedAccessException or Win32Exception)
         {

@@ -27,6 +27,7 @@ ICONS = [
     ("FolderOpen", "Folder Open", "20_regular"),
     ("Structure", "Text Bullet List Tree", "20_regular"),
     ("Branch", "Branch", "20_regular"),
+    ("Conversation", "Chat", "20_regular"),
     ("Run", "Play", "20_filled"),
     ("Debug", "Bug", "20_regular"),
     ("Search", "Search", "20_regular"),

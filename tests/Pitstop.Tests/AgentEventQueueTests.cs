@@ -42,7 +42,7 @@ public sealed class AgentEventQueueTests : IDisposable
                 tasks.Add(task);
                 store.Add(task);
                 window.ShowToolWindow(ToolWindowIds.AgentWorkspace);
-                Ui.WaitFor(() => ViewList(window, "AgentTasks")?.SelectedItem is AgentTask row && row.Id == task.Id, "select the event queue task");
+                Ui.WaitFor(() => AgentWorktreeTests.Chat(window).Selected?.Id == task.Id, "select the event queue task");
                 sessions.Add(Ui.Await(store.ConnectAsync(task, window, new() { CodexExecutable = executable }, cancel), "connect the protocol fixture"));
             }
             Ui.WaitFor(() => windows.All(window => ViewList(window, "AgentConversation") is not null), "the connected conversation panels");

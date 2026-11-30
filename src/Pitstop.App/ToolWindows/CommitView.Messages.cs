@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using Avalonia;
-using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Pitstop.App.Agents;
@@ -20,11 +19,12 @@ public sealed partial class CommitView
     private readonly Button restoreMessage = new() { Content = "Restore Previous", IsVisible = false };
     internal Func<(AgentPreferences Agent, CommitMessagePreferences Message)> MessagePreferences { get; set; } = () => (new(), new());
 
-    private Control MessageTools()
+    private (Button Menu, Control Feedback) MessageTools()
     {
-        Button generate = new() { Content = "Generate with AI" };
-        Button random = new() { Content = "Random" };
-        AutomationProperties.SetName(random, "Random Commit Message");
+        Button menu = ToolButtons.Small(IconKeys.More, "Commit message actions");
+        MenuItem generate = new() { Header = "Generate with AI…" };
+        MenuItem random = new() { Header = "Random Commit Message" };
+        menu.Flyout = new MenuFlyout { Items = { generate, random } };
         ToolTip.SetTip(generate, "Review the selected changes and generate a commit message with Codex");
         ToolTip.SetTip(random, "Generate random commit message (What The Commit)");
         generate.Click += (_, _) => IdeErrors.Observe(GenerateMessageAsync(random: false));
@@ -46,12 +46,33 @@ public sealed partial class CommitView
             }
         };
         DetachedFromVisualTree += (_, _) => StopMessageGeneration();
-        return new StackPanel
+        generationStatus.IsVisible = false;
+        generationStatus.PropertyChanged += (_, change) =>
         {
-            Margin = new Thickness(ListRow.TextStart, Gaps.Small, ListRow.TextStart, 0),
-            Spacing = Gaps.Tight,
-            Children = { new ToolFlow { Spacing = Gaps.Small, Children = { generate, random, stopGeneration, restoreMessage } }, generationStatus },
+            if (change.Property == TextBlock.TextProperty)
+            {
+                generationStatus.IsVisible = !string.IsNullOrEmpty(generationStatus.Text);
+            }
         };
+        StackPanel feedback = new()
+        {
+            Margin = new Thickness(ListRow.TextStart, 0, ListRow.TextStart, Gaps.Small),
+            Spacing = Gaps.Tight,
+            Children = { generationStatus, new ToolFlow { Spacing = Gaps.Small, Children = { stopGeneration, restoreMessage } } },
+        };
+        void ShowFeedback() => feedback.IsVisible = generationStatus.IsVisible || stopGeneration.IsVisible || restoreMessage.IsVisible;
+        foreach (Control part in new Control[] { generationStatus, stopGeneration, restoreMessage })
+        {
+            part.PropertyChanged += (_, change) =>
+            {
+                if (change.Property == IsVisibleProperty)
+                {
+                    ShowFeedback();
+                }
+            };
+        }
+        ShowFeedback();
+        return (menu, feedback);
     }
 
     private void StopMessageGeneration()
@@ -131,7 +152,7 @@ public sealed partial class CommitView
                     return;
                 }
                 generationStatus.Text = "Waiting for Codex…";
-                IAgentProvider provider = new CodexProvider();
+                CodexProvider provider = new();
                 value = await BackgroundWork.Run(() => provider.GenerateCommitMessageAsync(agent.CodexExecutable, options.Model ?? agent.Model, prompt, cancel), cancel);
                 if (!Current() || !SelectionStillMatches() || (await CaptureAsync()).Digest != preview.Digest)
                 {

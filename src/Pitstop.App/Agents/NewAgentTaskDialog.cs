@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Pitstop.App.ToolWindows;
 using Pitstop.App.Vcs;
 using Pitstop.Vcs;
 
@@ -7,21 +8,26 @@ namespace Pitstop.App.Agents;
 
 internal enum AgentEnvironment { Current, NewWorktree, ExistingWorktree }
 internal sealed record AgentTaskRequest(Guid Id, string Title, string Instructions, AgentEnvironment Environment, string? Model,
-    string Revision, string? WorktreePath, string? Branch, AgentPermission Permission, bool UseMcp);
+    string Revision, string? WorktreePath, string? Branch, AgentPermission Permission, bool UseMcp)
+{
+    internal AgentProfile Provider { get; init; } = AgentProfile.Codex;
+    internal string? Effort { get; init; }
+}
 
 internal sealed class NewAgentTaskDialog : IdeWindow
 {
-    internal NewAgentTaskDialog(string workspace, GitWorktreeSet? git, string state, AgentPreferences options, string? draft = null,
-        bool restrictToCurrent = false)
+    internal NewAgentTaskDialog(string workspace, GitWorktreeSet? git, string state, AgentPreferences options, string? draft,
+        AgentProfile profile, AgentTurnOptions turn)
     {
         Guid id = Guid.NewGuid();
         Title = "New Agent Task";
         Width = DialogWidths.Form;
         Height = 620;
         FormRows.Scope(this);
-        TextBox title = new() { Name = "AgentTaskTitle", PlaceholderText = "Task title" };
+        TextBox title = new() { Name = "AgentTaskTitle", PlaceholderText = "Task title",
+            Text = string.IsNullOrWhiteSpace(draft) ? null : AgentWorkspaceView.DraftTitle(draft) };
         List<string> environments = ["Current workspace"];
-        if (git is not null && !restrictToCurrent)
+        if (git is not null)
         {
             environments.Add("New Git worktree");
             environments.Add("Existing worktree");
@@ -43,7 +49,7 @@ internal sealed class NewAgentTaskDialog : IdeWindow
         selection.Children.Add(existingRow);
         TextBox instructions = new() { Name = "AgentTaskInstructions", Text = draft, AcceptsReturn = true, MinHeight = 120,
             TextWrapping = Avalonia.Media.TextWrapping.Wrap, PlaceholderText = "Describe what the task should do" };
-        TextBox model = new() { Text = options.Model, PlaceholderText = "Use Codex default" };
+        TextBox model = new() { Text = turn.Model, PlaceholderText = "Use provider default" };
         ComboBox permission = new FormDropDown { Name = "AgentTaskPermission", ItemsSource = new[] { "Read-only", "Workspace editing" },
             SelectedIndex = options.ReadOnlyByDefault ? 0 : 1 };
         CheckBox mcp = new() { Content = "Connect this task to Pitstop MCP", IsChecked = true };
@@ -51,9 +57,16 @@ internal sealed class NewAgentTaskDialog : IdeWindow
         TextBlock status = FormRows.Note("");
         StackPanel fields = new() { Margin = new Thickness(Gaps.Normal), Spacing = FormRows.Between, Children =
         {
-            FormRows.Of("Task", title), FormRows.Note("Codex · Local App Server"), FormRows.Of("Environment", environment),
+            FormRows.Of("Task", title), FormRows.Note(profile.Name), FormRows.Of("Environment", environment),
             selection, hint, FormRows.Of("Model", model), FormRows.Of("Permission", permission), mcp, instructions, status,
         } };
+        if (!profile.WorkspaceTools)
+        {
+            permission.SelectedIndex = 0;
+            permission.IsEnabled = false;
+            mcp.IsChecked = false;
+            mcp.IsVisible = false;
+        }
         Button create = DialogFooter.Default("Create Task");
         Content = DialogFooter.Page(new ScrollViewer { Content = fields }, DialogFooter.OkCancel(create, Close));
         environment.SelectionChanged += (_, _) => VisibleFields();
@@ -72,8 +85,15 @@ internal sealed class NewAgentTaskDialog : IdeWindow
                 status.Text = "Select an absolute worktree path.";
                 return;
             }
-            Close(new AgentTaskRequest(id, name, instructions.Text ?? "", mode, Optional(model.Text), revision.Text?.Trim() ?? "HEAD", path,
-                Optional(branch.Text), permission.SelectedIndex == 1 ? AgentPermission.WorkspaceWrite : AgentPermission.ReadOnly, mcp.IsChecked == true));
+            string? modelName = Optional(model.Text);
+            if (!AgentOptions.ValidModel(modelName))
+            {
+                status.Text = "Enter a valid model name or leave it empty.";
+                return;
+            }
+            Close(new AgentTaskRequest(id, name, instructions.Text ?? "", mode, modelName, revision.Text?.Trim() ?? "HEAD", path,
+                Optional(branch.Text), permission.SelectedIndex == 1 ? AgentPermission.WorkspaceWrite : AgentPermission.ReadOnly, mcp.IsChecked == true)
+                { Provider = profile, Effort = modelName == turn.Model ? turn.Effort : null });
         };
         VisibleFields();
 

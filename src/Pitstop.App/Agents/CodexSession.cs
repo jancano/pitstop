@@ -84,9 +84,9 @@ internal sealed class CodexSession : IAgentSession
         }
     }
 
-    public Task SendAsync(string prompt, CancellationToken cancel) => SendCoreAsync(prompt, schema: null, cancel);
+    public Task SendAsync(string prompt, CancellationToken cancel, AgentTurnOptions? options = null) => SendCoreAsync(prompt, schema: null, cancel, options);
 
-    private async Task SendCoreAsync(string prompt, object? schema, CancellationToken cancel)
+    private async Task SendCoreAsync(string prompt, object? schema, CancellationToken cancel, AgentTurnOptions? options = null)
     {
         if (!launch.Ephemeral)
         {
@@ -114,7 +114,8 @@ internal sealed class CodexSession : IAgentSession
         {
             JsonElement result = await connection.RequestAsync("turn/start", Wire(new
             {
-                threadId, input = new[] { new { type = "text", text = prompt, text_elements = Array.Empty<object>() } }, outputSchema = schema,
+                threadId, model = options?.Model, effort = options is null ? launch.Effort : options.Effort,
+                input = new[] { new { type = "text", text = prompt, text_elements = Array.Empty<object>() } }, outputSchema = schema,
             }), cancel).ConfigureAwait(false);
             lock (gate)
             {

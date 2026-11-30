@@ -712,6 +712,7 @@ public static class AppActions
     public const string ShowGit = "app.vcs.showGit";
     public const string GitWorktrees = "app.vcs.worktrees";
     public const string AgentWorkspace = "app.agents.workspace";
+    public const string AgentSessions = "app.agents.sessions";
     public const string AgentExplain = "app.agents.explain";
     public const string Annotate = "app.vcs.annotate";
     public const string UpdateProject = "app.vcs.update";

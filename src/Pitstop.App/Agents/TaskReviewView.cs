@@ -1,7 +1,9 @@
 using System.Security.Cryptography;
 using System.Text;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Pitstop.App.Run;
 using Pitstop.App.ToolWindows;
@@ -12,7 +14,7 @@ using Pitstop.Vcs;
 
 namespace Pitstop.App.Agents;
 
-internal sealed class TaskReviewDialog : IdeWindow
+internal sealed class TaskReviewView : DockPanel
 {
     private readonly MainWindow host;
     private readonly ProjectSession owner;
@@ -26,52 +28,80 @@ internal sealed class TaskReviewDialog : IdeWindow
     private readonly ListBox comments = new() { Name = "AgentReviewComments", Classes = { StyleClasses.Tree } };
     private readonly TextBlock status = FormRows.Note("");
     private readonly TextBlock evidence = FormRows.Note("");
+    private readonly TextBlock changesTitle = new() { Text = "Preparing changes…", FontWeight = FontWeight.SemiBold };
+    private readonly EmptyState noFiles = new("No changed files") { IsVisible = false };
+    private readonly EmptyState noComments = new("No review comments");
     private readonly ComboBox comparison = new FormDropDown { ItemsSource = new[] { "Since task started", "Uncommitted changes", "Committed changes" }, SelectedIndex = 0 };
     private readonly CancellationTokenSource lifetime = new();
     private string? evidenceIdentity;
     private string? head;
     private int refresh;
 
-    internal TaskReviewDialog(MainWindow host, AgentTasks store, AgentTask task, Action<string> feedback)
+    internal TaskReviewView(MainWindow host, AgentTasks store, AgentTask task, Action back, Action<string> feedback)
     {
         (this.host, this.store, id, workspace, start, this.feedback) = (host, store, task.Id, task.Workspace, task.BaseCommit, feedback);
         owner = host.Session;
         git = owner.Vcs.Repository ?? throw new IOException("Git review requires a repository in the task's worktree.");
         Check();
-        Title = "Review Agent Changes";
-        Width = DialogWidths.Wide;
-        Height = 580;
-        MinWidth = 580;
-        MinHeight = 390;
+        Name = "AgentReview";
+        Classes.Add("agentWorkspace");
+        AutomationProperties.SetName(comparison, "Changes to review");
+        Button returnToChat = new() { Content = "‹  Back to session", Classes = { StyleClasses.Crumb } };
+        returnToChat.Click += (_, _) => back();
         Button open = ButtonFor("Show Diff", OpenDiffAsync);
+        open.Classes.Add(StyleClasses.Primary);
         Button add = ButtonFor("Comment on Line…", AddCommentAsync);
         Button select = ButtonFor("Use Comment as Feedback", SendCommentAsync);
         Button resolve = ButtonFor("Resolve Comment", ResolveCommentAsync);
         Button verify = ButtonFor("Build for Verification", VerifyAsync);
-        Button commit = ButtonFor("Open Commit", () => { Check(); Close(); host.ShowToolWindow(ToolWindowIds.Commit); return Task.CompletedTask; });
-        Button log = ButtonFor("Open Git Log", () => { Check(); Close(); host.ShowToolWindow(ToolWindowIds.Git); return Task.CompletedTask; });
+        Button commit = ButtonFor("Open Commit", () => { host.ShowToolWindow(ToolWindowIds.Commit); return Task.CompletedTask; });
+        Button log = ButtonFor("Open Git Log", () => { host.ShowToolWindow(ToolWindowIds.Git); return Task.CompletedTask; });
         Button again = ButtonFor("Refresh", ReadAsync);
-        StackPanel top = new() { Spacing = Gaps.Small, Children =
+        ToolFlow tools = new() { Spacing = Gaps.Small, Children = { verify, commit, log } };
+        TextBlock title = new() { Text = task.Title, TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center, Classes = { StyleClasses.Muted } };
+        Grid navigation = new() { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = Gaps.Wide, Children =
         {
-            FormRows.Note(workspace),
-            new ToolFlow { Spacing = Gaps.Small, Children = { comparison, open, add, again, verify, commit, log } },
-            evidence, status,
+            returnToChat, title, tools,
         } };
-        DockPanel page = new() { Margin = new Thickness(Gaps.Normal) };
-        DockPanel.SetDock(top, Dock.Top);
-        page.Children.Add(top);
-        DockPanel thread = new();
+        Grid.SetColumn(title, 1);
+        Grid.SetColumn(tools, 2);
+        Border top = new() { Classes = { "agentHeader" }, Child = navigation };
+        SetDock(top, Dock.Top);
+        Children.Add(top);
+        StackPanel fileHeader = new() { Spacing = Gaps.Small, Children = { changesTitle, new ToolFlow { Spacing = Gaps.Small, Children = { comparison, again } } } };
+        DockPanel changed = new() { Margin = new Thickness(Gaps.Wide), Children =
+        {
+            fileHeader,
+            new ToolFlow { Spacing = Gaps.Small, Margin = new Thickness(0, Gaps.Small, 0, 0), Children = { open, add } },
+            new Panel { Children = { files, noFiles } },
+        } };
+        SetDock(fileHeader, Dock.Top);
+        SetDock(changed.Children[1], Dock.Bottom);
+        DockPanel thread = new() { Margin = new Thickness(Gaps.Wide) };
+        TextBlock commentsTitle = new() { Text = "Review comments", FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 0, 0, Gaps.Small) };
+        SetDock(commentsTitle, Dock.Top);
+        thread.Children.Add(commentsTitle);
         ToolFlow commentTools = new() { Spacing = Gaps.Small, Children = { select, resolve } };
-        DockPanel.SetDock(commentTools, Dock.Bottom);
+        SetDock(commentTools, Dock.Bottom);
         thread.Children.Add(commentTools);
-        thread.Children.Add(comments);
-        page.Children.Add(new PaneSplit(files, thread, "1*,1,1*"));
-        Content = DialogFooter.Page(page, DialogFooter.Bar(DialogFooter.Listed(DialogFooter.Cancel(Close, "Close"))));
+        thread.Children.Add(new Panel { Children = { comments, noComments } });
+        StackPanel footer = new() { Spacing = Gaps.Hair, Margin = new Thickness(Gaps.Wide, Gaps.Small), Children = { evidence, status } };
+        SetDock(footer, Dock.Bottom);
+        Children.Add(footer);
+        Children.Add(new PaneSplit(changed, thread, "3*,1,2*"));
         ReusedRows.Use(files, () =>
         {
-            TextBlock row = new() { TextTrimming = TextTrimming.CharacterEllipsis };
-            return row.Showing<FileChange>(file => row.Text = $"{file.Kind} · {Path.GetRelativePath(workspace, file.Path)}"
-                + (file.Staged == StagedState.None ? "" : $" · {file.Staged} staged"));
+            TextBlock filename = new() { TextTrimming = TextTrimming.CharacterEllipsis };
+            TextBlock path = new() { Classes = { StyleClasses.Caption, StyleClasses.Muted }, TextTrimming = TextTrimming.CharacterEllipsis };
+            return new StackPanel { Margin = new Thickness(0, Gaps.Tight), Children = { filename, path } }.Showing<FileChange>(file =>
+            {
+                filename.Text = Path.GetFileName(file.Path);
+                string folder = Path.GetDirectoryName(Path.GetRelativePath(workspace, file.Path)) ?? "";
+                path.Text = (folder.Length == 0 ? "" : $"{folder}  ·  ") + file.Kind
+                    + (file.Staged == StagedState.None ? "" : $" · {file.Staged} staged");
+                ToolTip.SetTip(filename, Path.GetRelativePath(workspace, file.Path));
+            });
         });
         ReusedRows.Use(comments, () =>
         {
@@ -79,11 +109,29 @@ internal sealed class TaskReviewDialog : IdeWindow
             return row.Showing<ShownComment>(item => row.Text = item.Comment.Location
                 + (item.Comment.Resolved ? " · Resolved" : item.Outdated ? " · Outdated" : "") + $"\n{item.Comment.Text}");
         });
-        ListKeys.Act(files, new ListActs { Open = () => IdeErrors.Observe(OpenDiffAsync()) });
+        void Actions()
+        {
+            open.IsEnabled = add.IsEnabled = files.SelectedItem is FileChange;
+            resolve.IsEnabled = comments.SelectedItem is ShownComment { Comment.Resolved: false };
+            select.IsEnabled = comments.SelectedItem is ShownComment { Comment.Resolved: false, Outdated: false };
+        }
+        files.SelectionChanged += (_, _) => Actions();
+        comments.SelectionChanged += (_, _) => Actions();
+        Actions();
+        ListKeys.Act(files, new ListActs { Open = () => IdeErrors.Observe(GuardAsync(OpenDiffAsync)) });
         comparison.SelectionChanged += (_, _) => IdeErrors.Observe(GuardAsync(ReadAsync));
-        Opened += (_, _) => IdeErrors.Observe(GuardAsync(ReadAsync));
-        Closed += (_, _) => lifetime.Cancel();
     }
+
+    internal async Task LoadAsync()
+    {
+        await GuardAsync(ReadAsync);
+        if (!lifetime.IsCancellationRequested)
+        {
+            ListKeys.Hold(files, chooseFirst: true);
+        }
+    }
+
+    internal void Cancel() => lifetime.Cancel();
 
     private Button ButtonFor(string title, Func<Task> command)
     {
@@ -138,11 +186,19 @@ internal sealed class TaskReviewDialog : IdeWindow
         }
         head = gitStatus.Head;
         evidenceIdentity = identity;
+        string? selectedFile = (files.SelectedItem as FileChange)?.Path;
+        Guid? selectedComment = (comments.SelectedItem as ShownComment)?.Comment.Id;
         files.ItemsSource = changes;
+        files.SelectedItem = changes.FirstOrDefault(file => PathNames.Same(file.Path, selectedFile ?? "")) ?? changes.FirstOrDefault();
         comments.ItemsSource = shown;
-        status.Text = $"{changes.Length} changed files · {gitStatus.Changes.Count} uncommitted · HEAD {GitHashes.Short(head)}";
+        comments.SelectedItem = shown.FirstOrDefault(note => note.Comment.Id == selectedComment);
+        noFiles.IsVisible = changes.Length == 0;
+        noComments.IsVisible = shown.Length == 0;
+        changesTitle.Text = changes.Length == 1 ? "1 changed file" : $"{changes.Length} changed files";
+        status.Text = $"{gitStatus.Changes.Count} uncommitted · HEAD {GitHashes.Short(head)}";
         evidence.Text = task.Verification is { } result
-            ? $"Observed in Pitstop · {result.Label} · {result.When.ToLocalTime():g}{(result.Identity == evidenceIdentity ? "" : " · Stale")}" : "No build verification recorded for this task.";
+            ? $"{result.Label} · {result.When.ToLocalTime():g}{(result.Identity == evidenceIdentity ? "" : " · Stale")}" : null;
+        evidence.IsVisible = evidence.Text is not null;
     }
 
     private async Task OpenDiffAsync()
@@ -153,7 +209,6 @@ internal sealed class TaskReviewDialog : IdeWindow
             return;
         }
         int mode = comparison.SelectedIndex;
-        Close();
         if (mode == 2 && start is { } baseCommit && head is { } revision)
         {
             await host.ShowCommittedTaskDiffAsync(file, baseCommit, revision);
@@ -181,7 +236,7 @@ internal sealed class TaskReviewDialog : IdeWindow
         StackPanel detail = new() { Spacing = Gaps.Small, Children = { FormRows.Of("Start line", line), FormRows.Of("End line", end), FormRows.Of("Comment", comment) } };
         FormRows.Scope(detail);
         ConfirmDialog dialog = new("New Review Comment", Path.GetRelativePath(workspace, file.Path), "Add Comment", detail: detail);
-        if (!await dialog.ShowDialog<bool>(this))
+        if (!await dialog.ShowDialog<bool>(host) || lifetime.IsCancellationRequested)
         {
             return;
         }
@@ -208,7 +263,6 @@ internal sealed class TaskReviewDialog : IdeWindow
         if (comments.SelectedItem is ShownComment { Comment: { Resolved: false } comment } && Matches(comment))
         {
             feedback($"Address this review feedback on {comment.Location}\n\n{comment.Text}");
-            Close();
         }
         else
         {
@@ -229,9 +283,9 @@ internal sealed class TaskReviewDialog : IdeWindow
     private async Task VerifyAsync()
     {
         Check();
-        status.Text = "Building the task's worktree…";
         await ReadAsync();
         string? before = evidenceIdentity;
+        status.Text = "Building the task's worktree…";
         BuildOutcome result = await host.BuildAsync(lifetime.Token);
         Check();
         await ReadAsync();

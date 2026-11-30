@@ -1,7 +1,11 @@
 using Pitstop.App.Agents;
+using Pitstop.App.Editors;
 using Pitstop.App.ToolWindows;
 using Pitstop.App.Vcs;
+using Pitstop.App.Workspace;
 using Pitstop.Core;
+using Pitstop.Editor;
+using Pitstop.Modules;
 using Pitstop.ProjectSystem;
 using Pitstop.Text;
 using Pitstop.Vcs;
@@ -11,6 +15,7 @@ namespace Pitstop.App;
 public partial class MainWindow
 {
     private AgentWorkspaceView? agentWorkspace;
+    private (ProjectSession Owner, EditorGroup Group, OpenDocument Document)? lastAgentSource;
 
     internal async Task ShowCommittedTaskDiffAsync(FileChange file, string startingCommit, string revision)
     {
@@ -25,12 +30,28 @@ public partial class MainWindow
 
     private void AddAgentWorkspace()
     {
-        Dock.Add(new Docking.ToolWindow(ToolWindowIds.AgentWorkspace, "Agent Workspace", IconKeys.Branch,
-            () => agentWorkspace = new AgentWorkspaceView(this), Docking.ToolAnchor.RightTop)
+        Editors.ActiveChanged += (_, _) =>
+        {
+            if (Editors.Active is { HoldsText: true } document)
+            {
+                lastAgentSource = (session, Editors.ActiveGroup, document);
+            }
+        };
+        Dock.Add(new Docking.ToolWindow(ToolWindowIds.AgentWorkspace, "Agent Workspace", IconKeys.Conversation,
+            AgentWorkspace, Docking.ToolAnchor.RightTop)
         {
             Serves = ToolWindowServes.EveryFolder,
             Action = AppActions.AgentWorkspace,
+            Mode = Docking.ToolMode.Editor,
             Menus = [new MenuPlace("Git", 3, 5)],
+        });
+        Dock.Add(new Docking.ToolWindow(ToolWindowIds.AgentSessions, "Agent Sessions", IconKeys.Conversation,
+            () => AgentWorkspace().BuildSessionsPanel(), Docking.ToolAnchor.LeftTop)
+        {
+            Serves = ToolWindowServes.EveryFolder,
+            Action = AppActions.AgentSessions,
+            TakesKeysAsShown = true,
+            Menus = [new MenuPlace("Git", 3, 6)],
         });
         actions!.Add(new IdeAction(AppActions.AgentExplain, "Ask Agent About This Code…", "AI Agents", context =>
         {
@@ -46,6 +67,8 @@ public partial class MainWindow
             WhyNot = context => context.ByAgent ? Refusals.AsksThePerson : !session.Trusted ? Refusals.Untrusted : Refusals.NeedsFile(context),
             Menus = [new MenuPlace("Navigate", 3, 8)],
         });
+
+        AgentWorkspaceView AgentWorkspace() => agentWorkspace ??= new AgentWorkspaceView(this);
     }
 
     internal string? AgentAttachment(string kind)
@@ -54,31 +77,47 @@ public partial class MainWindow
         {
             return null;
         }
+        (EditorGroup Group, OpenDocument Document)? source = Editors.Active is { HoldsText: true } active
+            ? (Editors.ActiveGroup, active) : lastAgentSource is { } recent && recent.Owner == session ? (recent.Group, recent.Document) : null;
+        if (source is { } candidate && (!candidate.Group.Has(candidate.Document) || !Allowed(candidate.Document.Path)))
+        {
+            source = null;
+        }
         if (kind == "Native Context")
         {
             INativeWorkspace? model = session.NativeWorkspace;
+            string? target = source is { } file ? session.Cpp?.TargetFor(file.Document.Path) : null;
+            ModuleProvider? provider = source is { } recentFile && session.Modules?.Snapshot is { } modules
+                ? ModuleEditor.ProviderAt(modules, recentFile.Document.Path, target, recentFile.Document.Text.Snapshot,
+                    recentFile.Group.SelectionsOf(recentFile.Document).Primary.Caret) : null;
             return model is null ? null : $"{model.ProviderName} · {model.Configuration.Mode} · {model.Configuration.Platform} · {model.Configuration.Architecture}\n"
-                + (Editors.Active is { } source && session.Cpp?.TargetFor(source.Path) is { } target ? $"Analysis target {target}\n" : "")
-                + (ModuleAtCaret() is { } module ? $"Module {module.Name} · target {module.Unit.Context.Target}\n" : "")
+                + (target is null ? "" : $"Analysis target {target}\n")
+                + (provider is { } module ? $"Module {module.Name} · target {module.Unit.Context.Target}\n" : "")
                 + $"Evaluated targets: {string.Join(", ", model.Targets.Take(24).Select(item => item.Name))}"
                 + (model.Targets.Count > 24 ? " [truncated]" : "");
         }
-        if (kind == "Current File Problems")
-        {
-            return fileProblemsOf is { } current && Allowed(current.Path) && fileProblems.Length > 0
-                ? string.Join('\n', fileProblems.Take(20).Select(problem => $"{Path.GetRelativePath(root, current.Path)}:{problem.Position.Line + 1} "
-                    + $"{problem.Severity} {problem.Code} {Clip(problem.Message.Replace(root, ".", StringComparison.OrdinalIgnoreCase), 350)}"))
-                    + (fileProblems.Length > 20 ? "\n[More problems omitted]" : "")
-                : null;
-        }
-        if (kind != "Editor Selection" || Editors.Active is not { HoldsText: true } document || !Allowed(document.Path))
+        if (source is not { } selectedSource)
         {
             return null;
         }
+        (EditorGroup group, OpenDocument document) = selectedSource;
         TextSnapshot snapshot = document.Text.Snapshot;
-        Selection selected = Editors.CodeEditor.Selections.Primary;
-        int begin = Math.Min(selected.Anchor, selected.Caret);
-        int end = Math.Max(selected.Anchor, selected.Caret);
+        if (kind == "Current File Problems")
+        {
+            string path = Path.GetRelativePath(root, document.Path);
+            Marker[] problems = [.. document.Markers.Where(marker => marker.Kind is MarkerKind.Error or MarkerKind.Warning or MarkerKind.Info).Take(21)];
+            return problems.Length == 0 ? null
+                : string.Join('\n', problems.Take(20).Select(marker => $"{path}:{snapshot.GetLineFromOffset(Math.Clamp(marker.Range.Start, 0, snapshot.Length)) + 1} "
+                    + $"{marker.Kind} {Clip(marker.Message.Replace(root, ".", StringComparison.OrdinalIgnoreCase), 350)}"))
+                + (problems.Length > 20 ? "\n[More problems omitted]" : "");
+        }
+        if (kind != "Editor Selection")
+        {
+            return null;
+        }
+        Selection selected = group.SelectionsOf(document).Primary;
+        int begin = Math.Clamp(Math.Min(selected.Anchor, selected.Caret), 0, snapshot.Length);
+        int end = Math.Clamp(Math.Max(selected.Anchor, selected.Caret), 0, snapshot.Length);
         if (begin == end)
         {
             LineSpan line = snapshot.GetLine(snapshot.GetLineFromOffset(begin));

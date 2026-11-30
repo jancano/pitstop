@@ -1369,6 +1369,124 @@
         <Setter Property="Foreground" Value="{DynamicResource Passenger.Vcs.File.Conflicted}" />
     </Style>
 
+    <!-- The conversation follows the editor's palette. Session navigation and the composer use the IDE's control states. -->
+    <Style Selector="DockPanel.agentWorkspace">
+        <Setter Property="Background" Value="{DynamicResource Passenger.Editor.Background}" />
+    </Style>
+    <Style Selector="Border.agentHeader">
+        <Setter Property="Padding" Value="12,4" />
+        <Setter Property="Background" Value="{DynamicResource Passenger.Panel}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Passenger.Separator}" />
+        <Setter Property="BorderThickness" Value="0,0,0,1" />
+    </Style>
+    <Style Selector="Border.agentChatHeader">
+        <Setter Property="Padding" Value="12,6" />
+    </Style>
+    <Style Selector="ListBox.agentSessionRows">
+        <Setter Property="Padding" Value="8,0" />
+    </Style>
+    <Style Selector="ListBox.agentSessionRows ListBoxItem">
+        <Setter Property="Padding" Value="8,2" />
+    </Style>
+    <Style Selector="TextBlock.agentSessionTitle">
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="FontSize" Value="14" />
+    </Style>
+    <Style Selector="TextBlock.agentSessionState">
+        <Setter Property="Foreground" Value="{DynamicResource Passenger.TextMuted}" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="TextBlock.agentSessionState.agentStateWorking">
+        <Setter Property="Foreground" Value="{DynamicResource Passenger.Link}" />
+    </Style>
+    <Style Selector="Button.agentUtility">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Padding" Value="8,4" />
+        <Setter Property="MinHeight" Value="24" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.agentUtility:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource Passenger.Hover}" />
+    </Style>
+    <Style Selector="ComboBox.agentPicker">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="MinHeight" Value="24" />
+        <Setter Property="Padding" Value="8,2" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="ComboBox.agentPicker:pointerover /template/ Border#Background">
+        <Setter Property="Background" Value="{DynamicResource Passenger.Hover}" />
+    </Style>
+    <Style Selector="Border.agentComposer">
+        <Setter Property="Background" Value="{DynamicResource Passenger.Field}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Passenger.FieldBorder}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="{DynamicResource Passenger.CardRadius}" />
+    </Style>
+    <Style Selector="Border.agentComposer:focus-within">
+        <Setter Property="BorderBrush" Value="{DynamicResource Passenger.Accent}" />
+    </Style>
+    <Style Selector="Border.agentComposerTools">
+        <Setter Property="BorderBrush" Value="{DynamicResource Passenger.Separator}" />
+        <Setter Property="BorderThickness" Value="0,1,0,0" />
+    </Style>
+    <Style Selector="Border.agentAttachment">
+        <Setter Property="Background" Value="{DynamicResource Passenger.Panel}" />
+        <Setter Property="CornerRadius" Value="{DynamicResource Passenger.ChipRadius}" />
+        <Setter Property="Padding" Value="6,2" />
+    </Style>
+    <Style Selector="TextBox.agentPrompt /template/ Border#PART_BorderElement">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="TextBox.agentPrompt">
+        <Setter Property="Padding" Value="12" />
+    </Style>
+    <Style Selector="ListBox.agentTranscript ListBoxItem">
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    </Style>
+    <Style Selector="ListBox.agentTranscript ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Border.agentMessage">
+        <Setter Property="Padding" Value="8,8" />
+        <Setter Property="Margin" Value="0,4" />
+        <Setter Property="CornerRadius" Value="{DynamicResource Passenger.ControlRadius}" />
+    </Style>
+    <Style Selector="Border.agentMessage.userMessage">
+        <Setter Property="Background" Value="{DynamicResource Passenger.Panel}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Passenger.Separator}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="12,8" />
+    </Style>
+    <Style Selector="TextBlock.agentAuthor">
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{DynamicResource Passenger.Text}" />
+    </Style>
+    <Style Selector="Button.agentJump">
+        <Setter Property="Background" Value="{DynamicResource Passenger.Popup}" />
+    </Style>
+    <Style Selector="Border.agentApproval">
+        <Setter Property="Background" Value="{DynamicResource Passenger.Panel}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Passenger.FieldBorder}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="{DynamicResource Passenger.ControlRadius}" />
+        <Setter Property="Padding" Value="12" />
+    </Style>
+    <Style Selector="Button.agentCopy">
+        <Setter Property="Opacity" Value="0" />
+    </Style>
+    <Style Selector="Border.agentMessage:pointerover Button.agentCopy, Border.agentMessage:focus-within Button.agentCopy">
+        <Setter Property="Opacity" Value="1" />
+    </Style>
+    <Style Selector="Expander.agentActivity">
+        <Setter Property="Foreground" Value="{DynamicResource Passenger.TextMuted}" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+
     <!-- The Welcome screen, a start page in the editors' place while nothing is open: the mark and the version, the actions
          as tiles, then the recent solutions. -->
     <Style Selector=":is(UserControl).welcome">

@@ -31,10 +31,16 @@ public sealed class AgentProtocolTests : IDisposable
             AgentAvailability capability = await provider.DiscoverAsync(executable, cancel);
             Assert.True(capability.CanConnect, capability.Problem);
             Assert.Contains("protocol-fixture", capability.Models);
+            Assert.Equal(new[] { "low", "high", "max" }, capability.Efforts["protocol-fixture"]);
+            Assert.Equal("protocol-fixture", capability.DefaultModel);
+            Assert.Equal("low", capability.DefaultEfforts["protocol-fixture"]);
             string thread;
             await using (IAgentSession agent = await provider.ConnectAsync(new(folder, executable, null, AgentPermission.WorkspaceWrite), cancel))
             {
                 thread = Assert.IsType<string>(agent.View().Thread);
+                await agent.SendAsync("report transport options", cancel, new("protocol-fixture", "high"));
+                Assert.Contains((await StateAsync(agent, view => !view.Running && view.Entries.Any(entry => entry.Text == "protocol-fixture/high"), cancel)).Entries,
+                    entry => entry.Kind == "Codex" && entry.Text == "protocol-fixture/high");
                 await agent.SendAsync("hold for approval", cancel);
                 AgentApproval approval = Assert.Single((await StateAsync(agent, view => view.Approvals.Count != 0, cancel)).Approvals);
                 await agent.DecideAsync(approval.Id, false, cancel);
@@ -71,6 +77,44 @@ public sealed class AgentProtocolTests : IDisposable
         finally
         {
             WorkspaceTrust.TakeBack(folder);
+        }
+    }
+
+    [Fact]
+    public async Task Claude_ships_only_prompt_context_and_preserves_provider_sessions()
+    {
+        string executable = FixtureExecutable(scratch, claude: true);
+        string workspace = Directory.CreateDirectory(Path.Combine(scratch, "worktree")).FullName;
+        using IDisposable ask = WorkspaceTrust.Ask(workspace);
+        WorkspaceTrust.Trust(workspace);
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        ClaudeProvider provider = new();
+        AgentLaunch launch = new(workspace, executable, "sonnet", AgentPermission.ReadOnly, SessionDirectory: Path.Combine(scratch, "claude"));
+        try
+        {
+            Assert.True((await provider.DiscoverAsync(executable, cancel)).CanConnect);
+            await Assert.ThrowsAsync<IOException>(() => provider.ConnectAsync(launch with { Permission = AgentPermission.WorkspaceWrite }, cancel));
+            string thread;
+            await using (IAgentSession agent = await provider.ConnectAsync(launch, cancel))
+            {
+                await agent.SendAsync("review the attached code", cancel, new("sonnet", "high"));
+                AgentView reply = await StateAsync(agent, view => !view.Running && view.State == "Ready for review", cancel);
+                Assert.Contains(reply.Entries, entry => entry.Kind == "Claude Code" && entry.Text == "sonnet/high: review the attached code");
+                thread = Assert.IsType<string>(reply.Thread);
+                await agent.SendAsync("interrupt Claude", cancel);
+                await agent.InterruptAsync(cancel);
+                Assert.Equal("Interrupted", (await StateAsync(agent, view => !view.Running, cancel)).State);
+            }
+            await using IAgentSession resumed = await provider.ConnectAsync(launch with { Thread = thread }, cancel);
+            await resumed.SendAsync("second turn", cancel, new("opus", "low"));
+            AgentView second = await StateAsync(resumed, view => !view.Running && view.State == "Ready for review", cancel);
+            Assert.Equal(thread, second.Thread);
+            Assert.Contains(second.Entries, entry => entry.Text == "opus/low: second turn");
+            Assert.Empty(Directory.EnumerateFileSystemEntries(workspace));
+        }
+        finally
+        {
+            WorkspaceTrust.TakeBack(workspace);
         }
     }
 
@@ -142,13 +186,13 @@ public sealed class AgentProtocolTests : IDisposable
         }
     }
 
-    internal static string FixtureExecutable(string directory, bool signedIn = true)
+    internal static string FixtureExecutable(string directory, bool signedIn = true, bool claude = false)
     {
         string? python = Programs.Command("python");
         Assert.SkipWhen(python is null, "The local protocol fixture requires Python.");
         string fixture = Path.Combine(Debuggees.Root, "tests", "fixtures", "agent-workspace", "codex-app-server.py");
-        string name = signedIn ? "fixture-codex" : "fixture-codex-signed-out";
-        string argument = signedIn ? "" : " --fixture-signed-out";
+        string name = claude ? "fixture-claude" : signedIn ? "fixture-codex" : "fixture-codex-signed-out";
+        string argument = claude ? " --fixture-claude" : signedIn ? "" : " --fixture-signed-out";
         string executable = Path.Combine(directory, OperatingSystem.IsWindows() ? name + ".cmd" : name);
         string body = OperatingSystem.IsWindows() ? $"@echo off\r\n\"{python}\" -u \"{fixture}\"{argument} %*\r\n"
             : $"#!/bin/sh\nexec \"{python}\" -u \"{fixture}\"{argument} \"$@\"\n";

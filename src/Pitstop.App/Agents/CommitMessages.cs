@@ -24,6 +24,8 @@ public sealed record CommitMessagePreferences
 public sealed record AgentPreferences
 {
     public string? CodexExecutable { get; init; }
+    public string? ClaudeExecutable { get; init; }
+    public string DefaultProvider { get; init; } = "codex";
     public string? Model { get; init; }
     public string? WorktreeStorage { get; init; }
     public int Concurrency { get; init; } = 2;

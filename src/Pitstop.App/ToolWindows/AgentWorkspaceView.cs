@@ -1,63 +1,99 @@
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
 using Avalonia.Input.Platform;
+using Avalonia.Interactivity;
+using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Styling;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Pitstop.App.Agents;
+using Pitstop.App.Docking;
 using Pitstop.App.Editors;
 using Pitstop.App.State;
 using Pitstop.Core;
+using Pitstop.Editor;
 using Pitstop.Vcs;
 
 namespace Pitstop.App.ToolWindows;
 
-internal sealed class AgentWorkspaceView : DockPanel
+internal sealed partial class AgentWorkspaceView : DockPanel
 {
     private readonly MainWindow window;
     private readonly AgentTasks store;
-    private readonly ListBox tasks = new() { Name = "AgentTasks", MaxHeight = 120, Margin = new Thickness(0, 0, 0, Gaps.Small), Classes = { StyleClasses.Tree } };
-    private readonly ListBox conversation = new() { Name = "AgentConversation", Classes = { StyleClasses.Tree } };
-    private readonly TextBlock heading = new() { TextWrapping = TextWrapping.Wrap, FontWeight = FontWeight.SemiBold };
-    private readonly TextBlock detail = new() { TextWrapping = TextWrapping.Wrap, Classes = { StyleClasses.Muted, StyleClasses.Caption } };
+    private const double ReadingWidth = 752;
+    private readonly ListBox conversation = new() { Name = "AgentConversation", MaxWidth = ReadingWidth, Background = Brushes.Transparent,
+        BorderThickness = default, Margin = new Thickness(Gaps.Group, Gaps.Small), HorizontalAlignment = HorizontalAlignment.Stretch,
+        Classes = { "agentTranscript" } };
+    private readonly ObservableCollection<AgentEntry> entries = [];
+    private readonly TextBlock detail = new() { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis,
+        Classes = { StyleClasses.Muted, StyleClasses.Caption } };
     private readonly TextBlock status = new() { Name = "AgentWorkspaceStatus", TextWrapping = TextWrapping.Wrap, Classes = { StyleClasses.Muted } };
-    private readonly TextBox prompt = new() { Name = "AgentPrompt", AcceptsReturn = true, MinHeight = 62, MaxHeight = 132,
-        TextWrapping = TextWrapping.Wrap, PlaceholderText = "Write instructions or follow-up feedback" };
+    private readonly TextBox prompt = new() { Name = "AgentPrompt", AcceptsReturn = true, MinHeight = 64, MaxHeight = 172,
+        TextWrapping = TextWrapping.Wrap, Classes = { "agentPrompt" } };
+    private readonly TextBlock intro = new() { FontSize = 23, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock introHint = new() { Classes = { StyleClasses.Muted }, TextWrapping = TextWrapping.Wrap };
+    private readonly ComboBox newEnvironment = new() { ItemsSource = new[] { "This workspace", "New worktree" }, SelectedIndex = 0 };
     private readonly StackPanel approvals = new() { Name = "AgentApprovals", Spacing = Gaps.Small };
+    private readonly ToolFlow attachments = new() { Spacing = Gaps.Small, Margin = new Thickness(Gaps.Wide, Gaps.Small, Gaps.Wide, 0), IsVisible = false };
+    private readonly Grid page = new() { RowDefinitions = new RowDefinitions("Auto,*,Auto") };
+    private readonly ContentControl reviewPage = new() { IsVisible = false };
+    private readonly StackPanel composer;
+    private readonly StackPanel welcome;
+    private readonly Border input;
+    private readonly Button newest;
     private readonly Button create;
-    private readonly Button open;
-    private readonly Button connect;
+    private readonly Button configure;
     private readonly Button send;
+    private readonly Button openWorktree;
     private readonly Button interrupt;
     private readonly Button attach;
-    private readonly Button stop;
     private readonly Button review;
-    private readonly Button archive;
-    private readonly Button forget;
-    private readonly Button copy;
-    private readonly Dictionary<Guid, string> drafts = [];
+    private readonly Button options;
+    private AgentDraft newDraft = new();
     private ProjectSession bound;
     private string? repository;
     private Git? identityOf;
     private bool looking;
     private int rendering;
-    private bool selecting;
+    private IReadOnlyList<AgentTask> availableTasks = [];
     private Guid? selectedId;
     private IAgentSession? observed;
     private bool closed;
     private bool busy;
+    private bool composingNew;
+    private bool atLatest = true;
+    private bool turnRunning;
+    private TaskReviewView? currentReview;
 
     internal AgentWorkspaceView(MainWindow window)
     {
         this.window = window;
         bound = window.Session;
         store = AgentTasks.At(window.StateFolder ?? StateStore.DefaultRoot);
-        Margin = new Thickness(Gaps.Small);
-        create = ButtonFor("New Task…", () => CreateAsync());
-        open = ButtonFor("Open Worktree", () => ForSelectedAsync(task => { Open(task); return Task.CompletedTask; }));
-        connect = ButtonFor("Start Session", () => ForSelectedAsync(async task => { await ConnectAsync(task); }));
-        send = ButtonFor("Send", () => ForSelectedAsync(SendAsync));
+        newProfile = AgentProfile.Find(window.Settings.Agents.DefaultProvider) ?? AgentProfile.Codex;
+        newEnvironment.SelectedIndex = window.Settings.Agents.WorktreeByDefault ? 1 : 0;
+        Classes.Add("agentWorkspace");
+        create = new Button { Content = "New session", Classes = { "agentUtility" } };
+        create.Click += (_, _) => NewSession();
+        create.Name = "NewAgentSession";
+        configure = ButtonFor("Configure…", () => CreateAsync(prompt.Text));
+        configure.Classes.Add("agentUtility");
+        send = ButtonFor("Send", SubmitAsync);
         send.Classes.Add(StyleClasses.Primary);
-        attach = ButtonFor("Attach Context…", () => ForSelectedAsync(AttachAsync));
+        ToolTip.SetTip(send, $"Send message ({new Keystroke(Key.Enter, Keystroke.Command).Notation()})");
+        openWorktree = ButtonFor("Open Worktree", () => ForSelectedAsync(task =>
+        {
+            Open(task);
+            return Task.CompletedTask;
+        }));
+        attach = ButtonFor("Attach Context…", () => AttachAsync(Selected));
+        attach.Classes.Add("agentUtility");
         interrupt = ButtonFor("Interrupt", () => ForSelectedAsync(async task =>
         {
             if (store.Session(task.Id) is { } connection)
@@ -65,45 +101,77 @@ internal sealed class AgentWorkspaceView : DockPanel
                 await connection.InterruptAsync(CancellationToken.None);
             }
         }));
-        stop = ButtonFor("Stop Session", () => ForSelectedAsync(task => store.StopAsync(task.Id, "Stopped")));
         review = ButtonFor("Review Changes…", () => ForSelectedAsync(ReviewAsync));
-        archive = ButtonFor("Archive", () => ForSelectedAsync(async task =>
-        {
-            if (!task.Archived)
-            {
-                await store.StopAsync(task.Id, "Archived");
-            }
-            store.Save((store.Get(task.Id) ?? task) with { Archived = !task.Archived, State = task.Archived ? "Ready to resume" : "Archived" });
-        }));
-        forget = ButtonFor("Remove Task…", () => ForSelectedAsync(ForgetAsync));
-        copy = ButtonFor("Copy", async () =>
-        {
-            if (conversation.SelectedItem is AgentEntry entry && TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
-            {
-                await clipboard.SetTextAsync(entry.Text);
-            }
-        });
+        review.Classes.Add("agentUtility");
+        options = ToolButtons.Small(IconKeys.More, "Session actions", ShowSessionActions);
+        newest = new Button { Content = "Jump to latest", Classes = { "agentJump" }, IsVisible = false,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(Gaps.Normal) };
+        newest.Click += (_, _) => ScrollLatest();
 
-        ReusedRows.Use(tasks, TaskRow);
         ReusedRows.Use(conversation, ConversationRow);
-        ToolFlow toolbar = new() { Spacing = Gaps.Small, Children = { create, open, connect, stop, review, archive, forget } };
-        StackPanel top = new() { Spacing = Gaps.Small, Children = { toolbar, heading, detail } };
-        StackPanel foot = new() { Spacing = Gaps.Small, Children =
-            { approvals, status, prompt, new ToolFlow { Spacing = Gaps.Small, Children = { send, attach, interrupt, copy } } } };
-        SetDock(top, Dock.Top);
-        SetDock(foot, Dock.Bottom);
-        Children.Add(top);
-        Children.Add(foot);
-        DockPanel.SetDock(tasks, Dock.Top);
-        Children.Add(new DockPanel { Children = { tasks, conversation } });
-        tasks.SelectionChanged += (_, _) =>
+        conversation.ItemsSource = entries;
+        AutomationProperties.SetName(prompt, "Message to Codex");
+        AutomationProperties.SetName(newEnvironment, "New agent session location");
+        Border header = BuildChatHeader();
+        DockPanel promptTools = new() { Margin = new Thickness(Gaps.Normal, Gaps.Tight) };
+        foreach (Button button in new[] { send, interrupt, openWorktree })
         {
-            if (!selecting)
+            SetDock(button, Dock.Right);
+            button.VerticalAlignment = VerticalAlignment.Bottom;
+            promptTools.Children.Add(button);
+        }
+        ToolFlow promptChoices = new() { Spacing = Gaps.Tight, Children = { attach, newEnvironment } };
+        promptChoices.Children.AddRange(BuildAgentPicker());
+        promptChoices.Children.Add(composerAccess);
+        promptTools.Children.Add(promptChoices);
+        input = new Border { Name = "AgentComposer", Classes = { "agentComposer" }, Child = new StackPanel
+        {
+            Children = { attachments, prompt, new Border { Classes = { "agentComposerTools" }, Child = promptTools } },
+        } };
+        welcome = new StackPanel { MaxWidth = ReadingWidth, VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 0, Gaps.Normal), Spacing = Gaps.Small, Children = { intro, introHint } };
+        composer = new StackPanel { MaxWidth = ReadingWidth, Margin = new Thickness(Gaps.Group, 0, Gaps.Group, Gaps.Group),
+            Spacing = Gaps.Small, Children = { welcome, approvals, status, input } };
+        Panel transcript = new() { Children = { conversation, newest } };
+        Grid.SetRow(transcript, 1);
+        page.Children.Add(header);
+        page.Children.Add(transcript);
+        page.Children.Add(composer);
+        Children.Add(new Panel { Children = { page, reviewPage } });
+        prompt.TextChanged += (_, _) =>
+        {
+            Draft.Text = prompt.Text;
+            RenderButtons();
+        };
+        AttachedToVisualTree += (_, _) =>
+        {
+            prompt.Text = Draft.Text;
+            ShowAttachments();
+        };
+        status.IsVisible = false;
+        status.PropertyChanged += (_, change) =>
+        {
+            if (change.Property == TextBlock.TextProperty)
             {
-                Choose((tasks.SelectedItem as AgentTask)?.Id);
+                status.IsVisible = !string.IsNullOrEmpty(status.Text);
             }
         };
-        conversation.SelectionChanged += (_, _) => copy.IsEnabled = conversation.SelectedItem is AgentEntry;
+        prompt.AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key == Key.Enter && e.KeyModifiers == Keystroke.Command && send is { IsVisible: true, IsEnabled: true })
+            {
+                e.Handled = true;
+                IdeErrors.Observe(RunAsync(SubmitAsync));
+            }
+        }, RoutingStrategies.Tunnel);
+        conversation.AddHandler(ScrollViewer.ScrollChangedEvent, (_, _) =>
+        {
+            if (TranscriptScroll is { } scroll)
+            {
+                atLatest = scroll.Extent.Height - scroll.Viewport.Height - scroll.Offset.Y <= Gaps.Group;
+                newest.IsVisible = !atLatest;
+            }
+        });
         store.Changed += StoreChanged;
         bound.Vcs.Refreshed += RepositoryChanged;
         window.Closed += (_, _) =>
@@ -111,6 +179,8 @@ internal sealed class AgentWorkspaceView : DockPanel
             closed = true;
             bound.Vcs.Refreshed -= RepositoryChanged;
             store.Changed -= StoreChanged;
+            pickerLifetime.Cancel();
+            CloseReview();
             Observe(null);
         };
         IdeErrors.Observe(IdentifyAsync());
@@ -122,31 +192,34 @@ internal sealed class AgentWorkspaceView : DockPanel
         bound.Vcs.Refreshed -= RepositoryChanged;
         bound = next;
         bound.Vcs.Refreshed += RepositoryChanged;
+        CloseReview();
         identityOf = null;
         repository = null;
+        sessionsFilter.Text = null;
+        composingNew = false;
+        newDraft = new();
+        newEnvironment.SelectedIndex = window.Settings.Agents.WorktreeByDefault ? 1 : 0;
         RefreshTasks();
         IdeErrors.Observe(IdentifyAsync());
     }
 
     internal void PrepareAttachment(string instructions, string attachment)
     {
-        string text = $"{instructions}\n\nContext from the editor, supplied by the user\n{attachment}";
-        if (bound.Folder is { } workspace && Selected is { } task && !task.Archived && PathNames.Same(task.Workspace, workspace))
+        CloseReview();
+        if (bound.Folder is { } workspace && Selected is { } task && (task.Archived || !PathNames.Same(task.Workspace, workspace)))
         {
-            prompt.Text = string.IsNullOrWhiteSpace(prompt.Text) ? text : $"{prompt.Text.TrimEnd()}\n\n{text}";
-            prompt.Focus();
+            NewSession();
         }
-        else
-        {
-            IdeErrors.Observe(RunAsync(() => CreateAsync(text)));
-        }
+        newEnvironment.SelectedIndex = 0;
+        AppendToDraft(instructions);
+        AddAttachment("Editor selection", $"Context from the editor, supplied by the user\n{attachment}");
     }
 
-    private async Task AttachAsync(AgentTask task)
+    private async Task AttachAsync(AgentTask? task)
     {
-        MainWindow host = Host(task) ?? throw new IOException("Open the task's worktree to attach its context.");
+        MainWindow host = task is null ? window : Host(task) ?? throw new IOException("Open the task's worktree to attach its context.");
         ProjectSession owner = host.Session;
-        if (!owner.Trusted)
+        if (!owner.Trusted || owner.Folder is not { } workspace)
         {
             throw new IOException("Trust the task's worktree before attaching its context.");
         }
@@ -161,17 +234,66 @@ internal sealed class AgentWorkspaceView : DockPanel
         Preview();
         kind.SelectionChanged += (_, _) => Preview();
         StackPanel detail = new() { Spacing = Gaps.Small, Children = { kind, preview } };
-        ConfirmDialog dialog = new("Attach Task Context", $"Context from {Path.GetFileName(task.Workspace)}. Review it before adding it to the draft.", "Add to Draft", detail: detail);
-        if (await dialog.ShowDialog<bool>(window) && value is not null && Selected?.Id == task.Id && ReferenceEquals(host.Session, owner)
-            && owner.Trusted && WorkspaceTrust.Trusts(task.Workspace))
+        ConfirmDialog dialog = new("Attach Task Context", $"Context from {Path.GetFileName(workspace)}. Review it before adding it to the draft.", "Add to Draft", detail: detail);
+        if (await dialog.ShowDialog<bool>(window) && Selected?.Id == task?.Id && ReferenceEquals(host.Session, owner)
+            && owner.Trusted && WorkspaceTrust.Trusts(workspace))
         {
-            string text = $"{kind.SelectedItem} from the task worktree\n{value}";
-            prompt.Text = string.IsNullOrWhiteSpace(prompt.Text) ? text : $"{prompt.Text.TrimEnd()}\n\n{text}";
-            prompt.Focus();
+            if (value is not null && kind.SelectedItem is string source)
+            {
+                AddAttachment(source, $"{source} from the task worktree\n{value}");
+            }
+            else
+            {
+                status.Text = "That context is unavailable in this worktree.";
+            }
         }
     }
 
-    private AgentTask? Selected => selectedId is { } id ? store.Get(id) : null;
+    internal AgentTask? Selected => selectedId is { } id ? store.Get(id) : null;
+
+    private void AppendToDraft(string text)
+    {
+        prompt.Text = string.IsNullOrWhiteSpace(prompt.Text) ? text : $"{prompt.Text.TrimEnd()}\n\n{text}";
+        prompt.Focus();
+        prompt.CaretIndex = prompt.Text.Length;
+    }
+
+    private AgentDraft Draft => selectedId is { } id ? store.Draft(id) : newDraft;
+
+    private void AddAttachment(string label, string text)
+    {
+        List<AgentDraftAttachment> items = Draft.Attachments;
+        if (items.Count >= 5)
+        {
+            status.Text = "Remove an attachment before adding another.";
+            return;
+        }
+        items.Add(new(label, text));
+        ShowAttachments();
+        prompt.Focus();
+    }
+
+    private void ShowAttachments()
+    {
+        List<AgentDraftAttachment> items = Draft.Attachments;
+        attachments.IsVisible = items.Count > 0;
+        attachments.Children.Clear();
+        foreach (AgentDraftAttachment item in items)
+        {
+            Button remove = ToolButtons.Small(IconKeys.Close, $"Remove {item.Label}", () =>
+            {
+                items.Remove(item);
+                ShowAttachments();
+                prompt.Focus();
+            });
+            Border chip = new() { Classes = { "agentAttachment" }, Child = new StackPanel
+            {
+                Orientation = Orientation.Horizontal, Spacing = Gaps.Small, Children =
+                    { new TextBlock { Text = item.Label, VerticalAlignment = VerticalAlignment.Center }, remove },
+            } };
+            attachments.Children.Add(chip);
+        }
+    }
 
     private static Control TaskRow()
     {
@@ -180,19 +302,56 @@ internal sealed class AgentWorkspaceView : DockPanel
         return new StackPanel { Margin = new Thickness(0, Gaps.Tight), Children = { title, label } }.Showing<AgentTask>(task =>
         {
             title.Text = task.Title;
-            label.Text = task.Archived ? "Archived" : !Directory.Exists(task.Workspace) ? "Worktree unavailable" : task.Branch ?? task.State;
+            string provider = AgentProfile.Find(task.Provider)?.Name ?? task.Provider;
+            label.Text = task.Archived ? $"{provider} · Archived" : !Directory.Exists(task.Workspace) ? "Worktree unavailable"
+                : task.Branch is { } branch ? $"{provider} · {branch}" : provider;
         });
     }
 
     private Control ConversationRow()
     {
-        TextBlock role = new() { Classes = { StyleClasses.Muted, StyleClasses.Caption } };
-        StackPanel body = new() { Spacing = Gaps.Tight };
-        return new StackPanel { Margin = new Thickness(Gaps.Small, Gaps.Small), Spacing = Gaps.Tight, Children = { role, body } }.Showing<AgentEntry>(entry =>
+        TextBlock role = new() { Classes = { StyleClasses.Caption, "agentAuthor" }, VerticalAlignment = VerticalAlignment.Center };
+        Button copy = ToolButtons.Small(IconKeys.Copy, "Copy message");
+        copy.Classes.Add("agentCopy");
+        DockPanel label = new() { Children = { copy, role } };
+        SetDock(copy, Dock.Right);
+        StackPanel body = new() { Spacing = Gaps.Small };
+        Expander activity = new() { Classes = { "agentActivity" }, Content = body };
+        StackPanel content = new() { Spacing = Gaps.Tight };
+        Border row = new() { Classes = { "agentMessage" }, Child = new Panel { Children = { content, activity } } };
+        copy.Click += (_, _) => IdeErrors.Observe(CopyAsync());
+        async Task CopyAsync()
         {
+            if (row.DataContext is AgentEntry visible && TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
+            {
+                await clipboard.SetTextAsync(visible.Text);
+            }
+        }
+        return row.Showing<AgentEntry>(entry =>
+        {
+            bool message = entry.Kind is "You" or "Codex" or "Claude Code" or "Plan" or "Error";
+            content.IsVisible = message;
+            activity.IsVisible = !message;
+            bool fromUser = entry.Kind == "You";
+            row.Classes.Set("userMessage", fromUser);
+            row.HorizontalAlignment = fromUser ? HorizontalAlignment.Right : HorizontalAlignment.Stretch;
+            row.MaxWidth = fromUser ? 564 : double.PositiveInfinity;
+            content.Children.Clear();
+            activity.Content = null;
+            activity.IsExpanded = false;
+            if (message)
+            {
+                content.Children.Add(label);
+                content.Children.Add(body);
+            }
+            else
+            {
+                activity.Header = entry.Kind;
+                activity.Content = body;
+            }
             role.Text = entry.Kind;
             body.Children.Clear();
-            if (entry.Kind == "Codex" && entry.Text.Length <= 8000)
+            if (entry.Kind is "Codex" or "Claude Code" or "Plan")
             {
                 Markdown.Render(Markdown.Parse(entry.Text).Take(120).ToArray(), body, new MarkdownPage(FollowSource) { LocalLinks = true });
             }
@@ -201,6 +360,60 @@ internal sealed class AgentWorkspaceView : DockPanel
                 body.Children.Add(new TextBlock { Text = entry.Text, TextWrapping = TextWrapping.Wrap });
             }
         });
+    }
+
+    private IReadOnlyList<MenuItem> SessionActions()
+    {
+        if (Selected is not { } task)
+        {
+            return [];
+        }
+        bool connected = store.Connected(task.Id);
+        List<MenuItem> items = [];
+        if (!task.Archived && Directory.Exists(task.Workspace))
+        {
+            items.Add(ListMenus.Item("Open Worktree", () => IdeErrors.Observe(RunAsync(() =>
+            {
+                Open(task);
+                return Task.CompletedTask;
+            }))));
+            items.Add(connected
+                ? ListMenus.Item("Disconnect", () => IdeErrors.Observe(RunAsync(() => store.StopAsync(task.Id, "Stopped"))))
+                : ListMenus.Item(task.Thread is null ? "Connect" : "Resume Session", () => IdeErrors.Observe(RunAsync(() => ConnectAsync(task)))));
+        }
+        items.Add(ListMenus.Item(task.Archived ? "Restore Task" : "Archive", () => IdeErrors.Observe(RunAsync(async () =>
+        {
+            if (!task.Archived)
+            {
+                await store.StopAsync(task.Id, "Archived");
+            }
+            store.Save((store.Get(task.Id) ?? task) with { Archived = !task.Archived, State = task.Archived ? "Ready to resume" : "Archived" });
+        }))));
+        if (task.Archived)
+        {
+            items.Add(ListMenus.Item("Remove Task…", () => IdeErrors.Observe(RunAsync(() => ForgetAsync(task)))));
+        }
+        return items;
+    }
+
+    internal MenuFlyout? OpenSessionActions { get; private set; }
+
+    private void ShowSessionActions()
+    {
+        MenuFlyout menu = new() { Placement = PlacementMode.BottomEdgeAlignedRight };
+        foreach (MenuItem item in SessionActions())
+        {
+            menu.Items.Add(item);
+        }
+        OpenSessionActions = menu;
+        menu.Closed += (_, _) =>
+        {
+            if (OpenSessionActions == menu)
+            {
+                OpenSessionActions = null;
+            }
+        };
+        menu.ShowAt(options);
     }
 
     private void FollowSource(Uri link)
@@ -305,26 +518,25 @@ internal sealed class AgentWorkspaceView : DockPanel
         {
             return;
         }
-        selecting = true;
-        IReadOnlyList<AgentTask> list = store.For(repository);
-        tasks.ItemsSource = list;
-        AgentTask? selected = list.FirstOrDefault(task => task.Id == selectedId) ?? list.FirstOrDefault();
-        tasks.SelectedItem = selected;
-        selecting = false;
+        availableTasks = store.For(repository);
+        AgentTask? selected = composingNew ? null : availableTasks.FirstOrDefault(task => task.Id == selectedId)
+            ?? availableTasks.FirstOrDefault(task => bound.Folder is { } folder && PathNames.Same(task.Workspace, folder)) ?? availableTasks.FirstOrDefault();
         Choose(selected?.Id);
+        RefreshSessionList();
     }
 
     private void Choose(Guid? id)
     {
         if (selectedId != id)
         {
-            if (selectedId is { } before)
-            {
-                drafts[before] = prompt.Text ?? "";
-            }
+            CloseReview();
             selectedId = id;
-            prompt.Text = id is { } next ? drafts.GetValueOrDefault(next) : null;
+            prompt.Text = Draft.Text;
             status.Text = null;
+            atLatest = true;
+            entries.Clear();
+            ShowAttachments();
+            RefreshSessionList();
         }
         RenderSelection();
     }
@@ -335,22 +547,46 @@ internal sealed class AgentWorkspaceView : DockPanel
         IAgentSession? session = task is null ? null : store.Session(task.Id);
         Observe(session);
         AgentView? view = session?.View();
-        heading.Text = task?.Title ?? "Agent Workspace";
-        detail.Text = task is null ? "Create a task to work with Codex in this workspace or an independent Git worktree."
-            : $"{task.Branch ?? Path.GetFileName(task.Workspace)} · {(task.Permission == AgentPermission.ReadOnly ? "Read-only" : "Workspace editing")} · "
-                + (task.Archived ? "Archived" : !Directory.Exists(task.Workspace) ? "Worktree unavailable" : view?.State ?? task.State);
-        ToolTip.SetTip(detail, task?.Workspace);
+        turnRunning = view?.Running == true;
+        string? workspace = task?.Workspace ?? bound.Folder;
+        string? location = workspace is null ? null : Path.GetFileName(workspace);
+        string? state = task is null ? null : task.Archived ? "Archived" : !Directory.Exists(task.Workspace)
+            ? "Worktree unavailable" : view?.State ?? task.State;
+        sessionTitle.Text = task?.Title ?? location ?? "Agent Workspace";
+        detail.Text = task is null || location is null ? null : task.Branch is { } branch ? $"{location}  /  {branch}" : location;
+        detail.IsVisible = detail.Text is not null;
+        ToolTip.SetTip(detail, workspace);
+        sessionState.Text = turnRunning ? view?.Approvals.Count > 0 ? "Awaiting approval" : "Working"
+            : state is "Archived" or "Worktree unavailable" or "Turn failed" or "Interrupted" ? state
+            : task?.Thread is not null && session is null ? "Disconnected" : null;
+        sessionState.IsVisible = sessionState.Text is not null;
+        sessionState.Classes.Set("agentStateWorking", turnRunning);
         AgentEntry[] shown = view?.Entries.TakeLast(120).ToArray() ?? [];
-        AgentEntry? was = conversation.SelectedItem as AgentEntry;
-        conversation.ItemsSource = shown;
-        if (was is not null && shown.Contains(was))
-        {
-            conversation.SelectedItem = was;
-        }
-        else if (shown.LastOrDefault() is { } newest)
-        {
-            conversation.ScrollIntoView(newest);
-        }
+        UpdateTranscript(shown);
+        bool landing = shown.Length == 0;
+        conversation.IsVisible = !landing;
+        welcome.IsVisible = landing;
+        newest.IsVisible = !landing && !atLatest;
+        intro.Text = task?.Title ?? "New agent session";
+        introHint.Text = task is null
+            ? workspace is null ? "Open a workspace to start a conversation." : !bound.Trusted
+                ? "Trust this workspace to start a conversation." : null
+            : state is "Created" ? Host(task)?.Session.Trusted switch
+            {
+                null => "Open this task’s worktree to continue.",
+                false => "Trust this worktree to start a conversation.",
+                true => "Send a message to start.",
+            }
+                : !Directory.Exists(task.Workspace) ? "Worktree unavailable." : state;
+        introHint.IsVisible = introHint.Text is not null;
+        composerAccess.Text = CurrentProfile.WorkspaceTools ? Policy(task?.Permission ?? DefaultPermission) : "Attached context";
+        ToolTip.SetTip(composerAccess, CurrentProfile.WorkspaceTools
+            ? "Workspace permission for this session" : "Claude Code uses the context you attach");
+        Grid.SetRow(composer, landing ? 1 : 2);
+        composer.VerticalAlignment = landing ? VerticalAlignment.Center : VerticalAlignment.Stretch;
+        prompt.PlaceholderText = landing ? $"Describe the task for {CurrentProfile.Name}" : "Write a follow-up";
+        AutomationProperties.SetName(prompt, $"Message to {CurrentProfile.Name}");
+        UpdateAgentPicker();
         approvals.Children.Clear();
         if (task is not null && session is not null && view is not null)
         {
@@ -358,11 +594,12 @@ internal sealed class AgentWorkspaceView : DockPanel
             {
                 Button allow = ButtonFor("Allow Once", () => session.DecideAsync(request.Id, true, CancellationToken.None));
                 Button deny = ButtonFor("Deny", () => session.DecideAsync(request.Id, false, CancellationToken.None));
-                approvals.Children.Add(new StackPanel { Spacing = Gaps.Tight, Children =
+                approvals.Children.Add(new Border { Classes = { "agentApproval" }, Child = new StackPanel { Spacing = Gaps.Small, Children =
                 {
-                    FormRows.Note($"Codex approval · {task.Title}\n{request.Kind} · {request.Folder ?? task.Workspace}\n{request.Description}\n{request.Reason}"),
+                    new TextBlock { Text = request.Kind, Classes = { StyleClasses.Strong }, TextWrapping = TextWrapping.Wrap },
+                    FormRows.Note($"{request.Folder ?? task.Workspace}\n{request.Description}\n{request.Reason}"),
                     new ToolFlow { Spacing = Gaps.Small, Children = { allow, deny } },
-                } });
+                } } });
             }
         }
         RenderButtons();
@@ -372,26 +609,72 @@ internal sealed class AgentWorkspaceView : DockPanel
     {
         AgentTask? task = Selected;
         bool present = task is not null && Directory.Exists(task.Workspace);
-        bool active = task is { Archived: false } && present;
-        bool connected = task is not null && store.Connected(task.Id);
-        bool running = observed?.View().Running == true;
-        create.IsEnabled = !busy && bound.Folder is not null && bound.Trusted;
-        open.IsEnabled = !busy && present;
-        connect.IsEnabled = !busy && active && !connected;
-        connect.IsVisible = !connected;
-        connect.Content = task?.Thread is null ? "Start Session" : "Resume Session";
-        send.IsEnabled = !busy && active && !running;
-        attach.IsEnabled = !busy && active;
-        interrupt.IsEnabled = !busy && running;
-        stop.IsEnabled = !busy && connected;
-        stop.IsVisible = connected;
+        bool canCreate = bound.Folder is not null && bound.Trusted;
+        bool active = task is null ? canCreate : task is { Archived: false } && present;
+        MainWindow? host = task is null ? window : Host(task);
+        bool needsWorktree = task is { Archived: false } && present && host is null;
+        create.IsEnabled = !busy && canCreate;
+        create.IsVisible = availableTasks.Count > 0;
+        newFromPanel.IsEnabled = create.IsEnabled;
+        sessionRows.IsEnabled = !busy;
+        configure.IsVisible = task is null && canCreate;
+        configure.IsEnabled = !busy;
+        newEnvironment.IsVisible = task is null && canCreate && bound.Vcs.Repository is not null;
+        newEnvironment.IsEnabled = !busy;
+        send.IsVisible = active && !turnRunning && !needsWorktree;
+        openWorktree.IsVisible = needsWorktree;
+        openWorktree.IsEnabled = !busy;
+        send.IsEnabled = !busy && active && host?.Session.Trusted == true && !string.IsNullOrWhiteSpace(prompt.Text);
+        attach.IsVisible = active;
+        attach.IsEnabled = !busy && active && host?.Session.Trusted == true;
+        interrupt.IsVisible = turnRunning;
+        interrupt.IsEnabled = !busy && turnRunning;
+        review.IsVisible = task is not null && (host?.Vcs.Repository is not null || task.BaseCommit is not null);
         review.IsEnabled = !busy && present;
-        archive.IsEnabled = !busy && task is not null;
-        archive.Content = task?.Archived == true ? "Restore Task" : "Archive";
-        forget.IsEnabled = !busy && task?.Archived == true;
-        forget.IsVisible = task?.Archived == true;
-        copy.IsEnabled = conversation.SelectedItem is AgentEntry;
+        options.IsVisible = task is not null;
+        options.IsEnabled = !busy;
         prompt.IsEnabled = active;
+        input.IsVisible = active;
+        UpdatePickerAvailability(active);
+    }
+
+    private ScrollViewer? TranscriptScroll => conversation.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault();
+
+    private void UpdateTranscript(AgentEntry[] shown)
+    {
+        bool follow = atLatest;
+        bool changed = false;
+        for (int index = 0; index < shown.Length; index++)
+        {
+            if (index >= entries.Count)
+            {
+                entries.Add(shown[index]);
+                changed = true;
+            }
+            else if (entries[index] != shown[index])
+            {
+                entries[index] = shown[index];
+                changed = true;
+            }
+        }
+        while (entries.Count > shown.Length)
+        {
+            entries.RemoveAt(entries.Count - 1);
+            changed = true;
+        }
+        if (follow && changed)
+        {
+            Dispatcher.UIThread.Post(ScrollLatest, DispatcherPriority.Loaded);
+        }
+    }
+
+    private void ScrollLatest()
+    {
+        if (conversation.IsEffectivelyVisible && entries.Count > 0)
+        {
+            conversation.ScrollIntoView(entries.Count - 1);
+            TranscriptScroll?.ScrollToEnd();
+        }
     }
 
     private void Observe(IAgentSession? session)
@@ -434,6 +717,57 @@ internal sealed class AgentWorkspaceView : DockPanel
 
     private Task ForSelectedAsync(Func<AgentTask, Task> action) => Selected is { } task ? action(task) : Task.CompletedTask;
 
+    private AgentPermission DefaultPermission => !CurrentProfile.WorkspaceTools || window.Settings.Agents.ReadOnlyByDefault
+        ? AgentPermission.ReadOnly : AgentPermission.WorkspaceWrite;
+
+    private static string Policy(AgentPermission permission) => permission == AgentPermission.ReadOnly ? "Read-only" : "Workspace editing";
+
+    private void NewSession()
+    {
+        composingNew = true;
+        Choose(null);
+        prompt.Focus();
+    }
+
+    private async Task SubmitAsync()
+    {
+        if (Selected is { } task)
+        {
+            await SendAsync(task);
+            return;
+        }
+        ProjectSession owner = bound;
+        if (owner.Folder is not { } workspace || !owner.Trusted || prompt.Text?.Trim() is not { Length: > 0 } text)
+        {
+            return;
+        }
+        Git? git = owner.Vcs.Repository;
+        if (git is not null && newEnvironment.SelectedIndex == 1)
+        {
+            await CreateAsync(text);
+            return;
+        }
+        GitWorktreeSet? worktrees = git is null ? null : await BackgroundWork.Run(() => git.WorktreesAsync());
+        if (owner != bound || !owner.Trusted || closed)
+        {
+            return;
+        }
+        Guid id = Guid.NewGuid();
+        GitWorktree? tree = worktrees?.Worktrees.FirstOrDefault(candidate => PathNames.Same(candidate.Path, workspace));
+        AgentProfile profile = CurrentProfile;
+        AgentTurnOptions turn = CurrentOptions;
+        AgentTask created = Record(new AgentTaskRequest(id, DraftTitle(text), text, AgentEnvironment.Current, turn.Model,
+            "HEAD", workspace, null, DefaultPermission, profile.WorkspaceTools) { Provider = profile, Effort = turn.Effort },
+            worktrees?.CommonDirectory ?? workspace, tree);
+        await SendAsync(created);
+    }
+
+    internal static string DraftTitle(string text)
+    {
+        string title = text.Split('\n').Select(line => line.Trim()).FirstOrDefault(line => line.Length > 0) ?? "New agent session";
+        return title.Length <= 72 ? title : title[..72].TrimEnd() + "…";
+    }
+
     private async Task CreateAsync(string? draft = null)
     {
         ProjectSession owner = bound;
@@ -448,7 +782,8 @@ internal sealed class AgentWorkspaceView : DockPanel
             return;
         }
         string state = window.StateFolder ?? StateStore.DefaultRoot;
-        NewAgentTaskDialog dialog = new(workspace, worktrees, state, window.Settings.Agents, draft, restrictToCurrent: draft is not null);
+        NewAgentTaskDialog dialog = new(workspace, worktrees, state, window.Settings.Agents with { WorktreeByDefault = newEnvironment.SelectedIndex == 1 },
+            draft, CurrentProfile, CurrentOptions);
         if (await dialog.ShowDialog<AgentTaskRequest?>(window) is not { } request || owner != bound || !owner.Trusted)
         {
             return;
@@ -459,21 +794,32 @@ internal sealed class AgentWorkspaceView : DockPanel
                 request.Branch, checkoutExistingBranch: false)),
             _ => worktrees?.Worktrees.FirstOrDefault(candidate => request.WorktreePath is { } path && PathNames.Same(candidate.Path, path)),
         };
-        string chosen = PathNames.Canonical(request.WorktreePath!);
         if (request.Environment != AgentEnvironment.Current && tree is not { Exists: true })
         {
             throw new IOException("The selected linked worktree is no longer available.");
         }
-        DateTimeOffset now = DateTimeOffset.UtcNow;
-        AgentTask newTask = new(request.Id, request.Title, worktrees?.CommonDirectory ?? workspace, chosen, tree?.Branch, tree?.Head, "codex", request.Model,
-            request.Permission, request.UseMcp, now, now);
-        repository = newTask.Repository;
-        store.Add(newTask);
-        drafts[newTask.Id] = request.Instructions;
-        tasks.SelectedItem = store.For(repository).FirstOrDefault(task => task.Id == newTask.Id);
-        Choose(newTask.Id);
-        prompt.Text = request.Instructions;
+        if (closed || owner != bound || !owner.Trusted)
+        {
+            return;
+        }
+        Record(request, worktrees?.CommonDirectory ?? workspace, tree);
         prompt.Focus();
+    }
+
+    private AgentTask Record(AgentTaskRequest request, string identity, GitWorktree? tree)
+    {
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        AgentTask newTask = new(request.Id, request.Title, identity, PathNames.Canonical(request.WorktreePath!), tree?.Branch, tree?.Head,
+            request.Provider.Id, request.Model, request.Permission, request.UseMcp, now, now) { Effort = request.Effort };
+        repository = newTask.Repository;
+        composingNew = true;
+        store.Add(newTask);
+        AgentDraft draft = store.Draft(newTask.Id);
+        draft.Text = request.Instructions;
+        draft.Attachments.AddRange(newDraft.Attachments);
+        newDraft = new();
+        SelectTask(newTask);
+        return newTask;
     }
 
     private async Task<IAgentSession> ConnectAsync(AgentTask task)
@@ -484,7 +830,7 @@ internal sealed class AgentWorkspaceView : DockPanel
             Open(task);
             throw new IOException("The task's worktree is opening. Trust it in its window, then start the session.");
         }
-        status.Text = "Connecting to Codex…";
+        status.Text = $"Connecting to {AgentProfile.Find(task.Provider)?.Name ?? task.Provider}…";
         IAgentSession connection = await store.ConnectAsync(task, host, window.Settings.Agents, CancellationToken.None);
         if (selectedId == task.Id)
         {
@@ -500,15 +846,46 @@ internal sealed class AgentWorkspaceView : DockPanel
             status.Text = "Enter a prompt to send to this task.";
             return;
         }
-        IAgentSession session = await ConnectAsync(task);
-        await session.SendAsync(text, CancellationToken.None);
-        if (selectedId == task.Id)
+        AgentDraft draft = store.Draft(task.Id);
+        List<AgentDraftAttachment> items = draft.Attachments;
+        AgentDraftAttachment[] submitted = [.. items];
+        string payload = string.Join("\n\n", items.Select(item => item.Text).Prepend(text));
+        if (payload.Length > 60_000)
         {
-            if (prompt.Text?.Trim() == text)
+            status.Text = "Shorten the message or remove attachments to stay within 60,000 characters.";
+            return;
+        }
+        AgentTurnOptions turn = draft.Options ?? new(task.Model, task.Effort);
+        bool resetModel = task.Provider == AgentProfile.Codex.Id && task.Model is not null && turn.Model is null;
+        bool resetEffort = task.Provider == AgentProfile.Codex.Id && task.Effort is not null && turn.Effort is null;
+        if (resetModel || resetEffort)
+        {
+            await LoadModelsAsync();
+        }
+        AgentTurnOptions requested = ResolveTurn(task, turn);
+        if (resetModel && requested.Model is null || resetEffort && requested.Effort is null)
+        {
+            status.Text = "Codex did not report a default for this selection. Choose an explicit model and effort.";
+            return;
+        }
+        IAgentSession session = await ConnectAsync(task);
+        await session.SendAsync(payload, CancellationToken.None, requested);
+        if (store.Get(task.Id) is { } saved && (saved.Model != turn.Model || saved.Effort != turn.Effort))
+        {
+            store.Save(saved with { Model = turn.Model, Effort = turn.Effort });
+        }
+        if (draft.Text?.Trim() == text && items.SequenceEqual(submitted))
+        {
+            draft.Text = null;
+            items.Clear();
+            if (selectedId == task.Id && prompt.Text?.Trim() == text)
             {
                 prompt.Text = null;
-                drafts.Remove(task.Id);
+                ShowAttachments();
             }
+        }
+        if (selectedId == task.Id)
+        {
             status.Text = null;
         }
     }
@@ -525,11 +902,29 @@ internal sealed class AgentWorkspaceView : DockPanel
         if (Host(task) is { } host)
         {
             PitstopApp.BringForward(host);
+            ShowTaskIn(host);
         }
         else
         {
-            PitstopApp.OpenProject(task.Workspace, OpenTarget.NewWindow, window);
+            PitstopApp.OpenProject(task.Workspace, OpenTarget.NewWindow, window, ShowTaskIn);
         }
+
+        void ShowTaskIn(MainWindow target)
+        {
+            target.ShowToolWindow(ToolWindowIds.AgentWorkspace);
+            if (target.DockHost[ToolWindowIds.AgentWorkspace].Content is AgentWorkspaceView view)
+            {
+                view.SelectTask(task);
+            }
+        }
+    }
+
+    private void SelectTask(AgentTask task)
+    {
+        composingNew = false;
+        Choose(task.Id);
+        prompt.Text = Draft.Text;
+        ShowAttachments();
     }
 
     private async Task ReviewAsync(AgentTask task)
@@ -541,15 +936,41 @@ internal sealed class AgentWorkspaceView : DockPanel
             status.Text = "Open and trust the worktree before reviewing its changes.";
             return;
         }
-        TaskReviewDialog dialog = new(host, store, task, feedback =>
+        ToolWindow place = host.DockHost[ToolWindowIds.AgentWorkspace];
+        host.ShowToolWindow(ToolWindowIds.AgentWorkspace);
+        if (place.Content is AgentWorkspaceView target)
         {
-            if (selectedId == task.Id)
-            {
-                prompt.Text = feedback;
-                prompt.Focus();
-            }
+            await target.ShowReviewAsync(task);
+        }
+    }
+
+    private async Task ShowReviewAsync(AgentTask task)
+    {
+        CloseReview();
+        TaskReviewView view = new(window, store, task, () =>
+        {
+            CloseReview();
+            prompt.Focus();
+        }, feedback =>
+        {
+            CloseReview();
+            SelectTask(task);
+            AppendToDraft(feedback);
         });
-        await dialog.ShowDialog(host);
+        currentReview = view;
+        reviewPage.Content = view;
+        reviewPage.IsVisible = true;
+        page.IsVisible = false;
+        await view.LoadAsync();
+    }
+
+    private void CloseReview()
+    {
+        currentReview?.Cancel();
+        currentReview = null;
+        reviewPage.Content = null;
+        reviewPage.IsVisible = false;
+        page.IsVisible = true;
     }
 
     private async Task ForgetAsync(AgentTask task)
@@ -560,4 +981,5 @@ internal sealed class AgentWorkspaceView : DockPanel
             store.RemoveArchived(task.Id);
         }
     }
+
 }

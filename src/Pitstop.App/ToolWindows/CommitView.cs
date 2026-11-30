@@ -195,6 +195,11 @@ public sealed partial class CommitView : DockPanel, IOwnKeys
     private readonly HashSet<string> closed = [];
     private readonly TreeList list;
     private readonly TextBox message;
+    private readonly TextBox filter = SearchBox.Finding("Filter Git changes");
+    private readonly TextBlock selectionSummary = new() { Classes = { StyleClasses.Muted, StyleClasses.Caption },
+        Margin = new Thickness(Gaps.Normal, 0, Gaps.Normal, Gaps.Small), TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock commitHint = new() { Classes = { StyleClasses.Muted, StyleClasses.Caption }, IsVisible = false,
+        TextWrapping = TextWrapping.Wrap, Margin = new Thickness(ListRow.TextStart, 0, ListRow.TextStart, Gaps.Small) };
     private readonly CheckBox amend;
     private readonly CheckBox signOff;
     private readonly CheckBox sign;
@@ -393,20 +398,21 @@ public sealed partial class CommitView : DockPanel, IOwnKeys
         commit.Click += (_, _) => IdeErrors.Observe(CommitAsync(push: false));
         commitAndPush = new Button { Content = "Commit and Push…" };
         commitAndPush.Click += (_, _) => IdeErrors.Observe(CommitAsync(push: true));
+        (Button messageMenu, Control messageFeedback) = MessageTools();
         // Narrower than both, Commit and Push… goes under Commit rather than being cut at the window's edge.
         WrapPanel buttons = new()
         {
             ItemSpacing = Gaps.Normal,
             LineSpacing = Gaps.Normal,
             Margin = new Thickness(ListRow.TextStart, 0, ListRow.TextStart, ListRow.TextStart),
-            Children = { commit, commitAndPush },
+            Children = { commit, commitAndPush, messageMenu },
         };
         // A window shorter than the form scrolls it, so Commit is still reached sharing a column with another window.
         form = new Border
         {
             [DockProperty] = Dock.Bottom,
             BorderThickness = Hairlines.Above,
-            Child = new ScrollViewer { Content = new StackPanel { Children = { underWay, options, unsigned, movesOffer, MessageTools(), message, buttons } } },
+            Child = new ScrollViewer { Content = new StackPanel { Children = { underWay, options, unsigned, movesOffer, message, messageFeedback, commitHint, buttons } } },
         };
         form.Bind(Border.BorderBrushProperty, form.GetResourceObservable(TokenKeys.Divider));
 
@@ -431,8 +437,27 @@ public sealed partial class CommitView : DockPanel, IOwnKeys
             },
         };
         Border top = ToolBars.Top(tools);
+        filter.Name = "CommitFilter";
+        filter.Margin = new Thickness(Gaps.Normal, Gaps.Hair, Gaps.Normal, Gaps.Tight);
+        filter.TextChanged += (_, _) => ShowRows(SelectedFiles().Select(file => file.Change.Path).ToHashSet(PathNames.Comparer));
+        filter.AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key == Key.Escape && Filtering)
+            {
+                filter.Text = "";
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Down && rows.Count > 0)
+            {
+                ListKeys.Hold(list, chooseFirst: true);
+                e.Handled = true;
+            }
+        }, RoutingStrategies.Tunnel);
 
         Children.Add(top);
+        StackPanel changeTools = new() { Children = { filter, selectionSummary } };
+        SetDock(changeTools, Dock.Top);
+        Children.Add(changeTools);
         Children.Add(form);
         Children.Add(new Panel { Children = { list, placeholder } });
         vcs.Changed += OnChanged;
@@ -454,6 +479,7 @@ public sealed partial class CommitView : DockPanel, IOwnKeys
         vcs.SigningChanged -= OnSigning;
         vcs.KeptChanged -= OnKept;
         vcs = next;
+        filter.Text = "";
         vcs.Changed += OnChanged;
         vcs.BusyChanged += OnBusyChanged;
         vcs.Refreshed += OnSigning;
@@ -605,6 +631,14 @@ public sealed partial class CommitView : DockPanel, IOwnKeys
     /// <summary>Show Diff's keys, as the Commit window takes them (<see cref="AppActions.KeysIn"/>), ahead of what they run
     /// elsewhere while a file is chosen.</summary>
     public bool TakesKey(KeyEventArgs e) => list.IsKeyboardFocusWithin && list.SelectedItem is CommitRow && AppActions.Presses(AppActions.ShowDiff, e);
+
+    internal bool CanFilter => vcs.Repository is not null;
+
+    internal void FocusFilter()
+    {
+        filter.Focus();
+        filter.SelectAll();
+    }
 
     /// <summary>What a double-click or Enter opens: a conflicted file's merge, any other file's diff; a group or folder
     /// opens or closes.</summary>
@@ -952,18 +986,11 @@ public sealed partial class CommitView : DockPanel, IOwnKeys
         {
             branch.IsExpanded = !closed.Contains(branch.Key);
         }
-        rows.Show([.. TreeRows<ITreeRow>.Shown(groups, ChildrenOf)]);
-        for (int i = 0; i < rows.Count; i++)
-        {
-            if (rows[i] is CommitRow row && selected.Contains(row.Change.Path) && !list.Selection.IsSelected(i))
-            {
-                list.Selection.Select(i);
-            }
-        }
-        placeholder.Text = vcs.Repository is null ? vcs.NoRepository : "No changes";
         bool creates = vcs.Repository is null && vcs.WhyNotCreate is null;
         placeholder.Offer(creates ? AppActions.CreateRepository : null, VcsController.CreateRepository);
-        placeholder.IsVisible = rows.Count == 0;
+        filter.IsVisible = vcs.Repository is not null;
+        selectionSummary.IsVisible = vcs.Repository is not null;
+        ShowRows(selected);
         // Nothing of the form can be used before there is a repository, and the window is its empty state's.
         form.IsVisible = vcs.Repository is not null;
         underWay.IsVisible = vcs.Merge.UnderWay is not null;
@@ -1063,6 +1090,47 @@ public sealed partial class CommitView : DockPanel, IOwnKeys
                 ? same : made;
     }
 
+    private bool Filtering => !string.IsNullOrWhiteSpace(filter.Text);
+
+    private void ShowRows(HashSet<string> selected)
+    {
+        string search = filter.Text?.Trim().Replace('\\', '/') ?? "";
+        rows.Show(Filtering ? [.. Files.Where(file => Matches(file.Change, search))] : [.. TreeRows<ITreeRow>.Shown(groups, ChildrenOf)]);
+        for (int i = 0; i < rows.Count; i++)
+        {
+            if (rows[i] is CommitRow row && selected.Contains(row.Change.Path) && !list.Selection.IsSelected(i))
+            {
+                list.Selection.Select(i);
+            }
+        }
+        placeholder.Text = vcs.Repository is null ? vcs.NoRepository : Filtering ? "No changes match this filter" : "No changes";
+        placeholder.IsVisible = rows.Count == 0;
+        UpdateSelectionSummary();
+    }
+
+    private bool Matches(FileChange change, string search)
+    {
+        string path = (vcs.Repository?.Relative(change.Path) ?? change.Path).Replace('\\', '/');
+        return path.Contains(search, StringComparison.OrdinalIgnoreCase)
+            || change.From is { } from && (vcs.Repository?.Relative(from) ?? from).Replace('\\', '/')
+                .Contains(search, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void UpdateSelectionSummary()
+    {
+        int destination = Files.Count(file => file.IsChosen);
+        string included = staging ? $"{destination} staged" : $"{destination} included";
+        if (!Filtering)
+        {
+            selectionSummary.Text = $"{vcs.Changes.Count} changed · {included}";
+            return;
+        }
+        CommitRow[] visible = [.. rows.OfType<CommitRow>()];
+        int shown = visible.Select(file => file.Change.Path).Distinct(PathNames.Comparer).Count();
+        int hidden = Math.Max(0, destination - visible.Count(file => file.IsChosen));
+        selectionSummary.Text = $"{shown} of {vcs.Changes.Count} shown · {included}" + (hidden > 0 ? $" ({hidden} hidden)" : "");
+    }
+
     /// <summary>A group's files by their folders from the repository's top, each folder's names in ordinal order.</summary>
     private sealed class FolderTree
     {
@@ -1159,6 +1227,7 @@ public sealed partial class CommitView : DockPanel, IOwnKeys
             branches[i].Update();
         }
         UpdateButtons();
+        UpdateSelectionSummary();
         LookForLostMoves();
     }
 
@@ -1167,6 +1236,8 @@ public sealed partial class CommitView : DockPanel, IOwnKeys
     private void UpdateButtons()
     {
         string? why = vcs.Repository is null ? vcs.NoRepository : vcs.WhyNotCommit(groups.Any(g => g.IsChosen != false), Message, Amend);
+        commitHint.Text = vcs.IsBusy ? "Git is working…" : why;
+        commitHint.IsVisible = vcs.Repository is not null && !string.IsNullOrEmpty(commitHint.Text);
         foreach (Button button in (Button[])[commit, commitAndPush])
         {
             string? refused = button == commitAndPush ? why ?? vcs.WhyNotRemote : why;
@@ -1276,7 +1347,15 @@ public sealed partial class CommitView : DockPanel, IOwnKeys
             {
                 boxed = file.CanChoose;
                 box.IsChecked = file.CheckState;
-                ShowFile(shown, file.Change, vcs.Repository, underFolders: grouped);
+                ShowFile(shown, file.Change, vcs.Repository, underFolders: grouped && !Filtering);
+                if (Filtering && file.Staged is { } staged)
+                {
+                    string stage = staged ? "Staged" : "Unstaged";
+                    string path = vcs.Repository?.Relative(file.Change.Path) ?? file.Change.Path;
+                    string folder = ChangedFileRow.Folder(path);
+                    shown.Show(file.Change, vcs.Repository, folder.Length > 0 ? $"{stage} · {folder}" : stage);
+                    ToolTip.SetTip(shown.Line, $"{stage} · {path}");
+                }
             }
             box.IsVisible = boxed;
             content.Margin = new Thickness(boxed ? 0 : BoxRoom, 0, 0, 0);
