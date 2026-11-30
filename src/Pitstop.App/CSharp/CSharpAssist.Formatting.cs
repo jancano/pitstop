@@ -25,6 +25,15 @@ internal sealed partial class CSharpAssist
     /// and, whatever Settings has, a doc comment's: the '/' that makes a line's '///' and a line break in one.</summary>
     public bool FormatsTyped(string typed)
     {
+        if (context.Current is CppEditorDocument native)
+        {
+            return typed switch
+            {
+                "/" => DoxygenSite(native.Lsp, "//") is not null,
+                "///" => DoxygenSite(native.Lsp, "") is not null,
+                _ => false,
+            };
+        }
         if (context.Editor.Selections.HasMultiple || Formatting() is not { } lsp)
         {
             return false;

@@ -1,5 +1,6 @@
 using Pitstop.App.CSharp;
 using Pitstop.App.Editors;
+using Pitstop.App.ToolWindows;
 using Pitstop.App.Workspace;
 using Pitstop.Core;
 using Pitstop.Lsp;

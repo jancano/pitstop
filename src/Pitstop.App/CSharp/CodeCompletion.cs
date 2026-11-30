@@ -633,6 +633,7 @@ internal sealed partial class CodeCompletion
             Accept = named?.Accept,
             Cpp = lsp.LanguageId is LanguageIds.Cpp or LanguageIds.C,
             CppReceiver = lsp.LanguageId == LanguageIds.Cpp ? CppCompletionPresentation.ReceiverAt(asked, listStart) : null,
+            CppStandardScope = lsp.LanguageId == LanguageIds.Cpp && CppCompletionPresentation.StandardScopeAt(asked, listStart),
         };
         Filter();
         return open;
@@ -795,6 +796,7 @@ internal sealed partial class CodeCompletion
         }
         // The rows of the name as shown, the list grown, answered again or filtered, keep the item chosen and the place scrolled to.
         bool sameList = filtered is { } shown && ReferenceEquals(shown.List, narrowing.List);
+        CppCompletionPresentation.HeaderReference? previousHeader = completion.Selected?.HeaderReference;
         completion.Documentation.IsVisible = narrowing.List.Cpp;
         completion.Classes.Set(StyleClasses.DocumentationCard, narrowing.List.Cpp);
         completion.Show(rows, sameName: !opening && filtered is { } before && before.Typed == narrowing.Typed && before.List.Start == narrowing.List.Start);
@@ -810,6 +812,10 @@ internal sealed partial class CodeCompletion
         {
             TellChosen(opening: true);
             // Its first item's card, which the choice made before the list showed came too early to show.
+            IdeErrors.Observe(DescribeSelected());
+        }
+        else if (narrowing.List.Cpp && completion.Selected?.HeaderReference != previousHeader)
+        {
             IdeErrors.Observe(DescribeSelected());
         }
         else if (narrowing.List.Cpp && itemCard.IsVisible)
@@ -866,7 +872,18 @@ internal sealed partial class CodeCompletion
                 int at = shown[i];
                 made[i] = Volatile.Read(ref rows[at]) ?? Interlocked.CompareExchange(ref rows[at], Row(list.Items[at], list.Cpp), null) ?? rows[at]!;
             }
-            return list.CppReceiver is not null && made.Length > 1 ? CppCompletionPresentation.Group(made) : made;
+            if (made.Length > 1)
+            {
+                if (list.CppReceiver is not null)
+                {
+                    return CppCompletionPresentation.Group(made);
+                }
+                if (list.CppStandardScope)
+                {
+                    return CppCompletionPresentation.Group(CppCompletionPresentation.JoinHeaderReferences(made), standardScope: true);
+                }
+            }
+            return made;
         }
     }
 
@@ -1297,6 +1314,7 @@ internal sealed partial class CodeCompletion
         internal Func<CompletionItem, TextSnapshot, bool>? Accept { get; init; }
         internal bool Cpp { get; init; }
         internal int? CppReceiver { get; init; }
+        internal bool CppStandardScope { get; init; }
     }
 
     /// <summary>The text after the caret a list's items replace, by the first item's range past the caret.</summary>

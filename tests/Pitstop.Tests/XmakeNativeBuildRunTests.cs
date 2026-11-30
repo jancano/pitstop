@@ -1,16 +1,20 @@
 using System.Diagnostics;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Media.Imaging;
 using Avalonia.Styling;
 using Avalonia.VisualTree;
 using Pitstop.App;
+using Pitstop.App.Docking;
 using Pitstop.App.Explorer;
 using Pitstop.App.Run;
 using Pitstop.App.ToolWindows;
 using Pitstop.Core;
+using Pitstop.Editor;
 using Pitstop.Tests.Debugging.Helpers;
+using Pitstop.Text;
 using Pitstop.Xmake;
 
 namespace Pitstop.Tests;
@@ -26,7 +30,7 @@ public sealed class XmakeNativeBuildRunTests
         string folder = Fixture("native-run");
         Configure(xmake, llvm, folder, "debug");
         string database = TestFolders.Write(folder, "compile_commands.json", "[]");
-        MainWindow window = new() { Width = 1320, Height = 810, StartsLanguageServer = false, Autosaves = false, StateFolder = TestFolders.Create("native-build-state-") };
+        MainWindow window = new(managedDevelopment: false) { Width = 1320, Height = 810, StartsLanguageServer = false, Autosaves = false, StateFolder = TestFolders.Create("native-build-state-") };
         window.Show();
         window.KeepLayout();
         try
@@ -36,7 +40,7 @@ public sealed class XmakeNativeBuildRunTests
             Assert.DoesNotContain(window.Configurations, config => config.XmakeTarget == "runtime");
             Assert.True(window.SelectConfiguration("Xmake: interactive"));
             Assert.Null(window.Actions.WhyNot(AppActions.Debug, window.Actions.Context()));
-            Assert.Contains("Native profiling", window.Actions.WhyNot(AppActions.Profile, window.Actions.Context()), StringComparison.Ordinal);
+            Assert.Contains("managed development profile", window.Actions.WhyNot(AppActions.Profile, window.Actions.Context()), StringComparison.Ordinal);
             BuildOutcome built = BuildSelected(window);
             Assert.True(built.Succeeded, string.Join('\n', built.Output));
             Assert.Contains(built.Output, line => line.Contains("[100%]: build ok", StringComparison.Ordinal));
@@ -49,14 +53,94 @@ public sealed class XmakeNativeBuildRunTests
             Assert.Equal(0, error.Position.Line);
             Assert.Contains(compiler.Problems, problem => problem.Severity == ProblemSeverity.Message && problem.Message.Contains("instantiation", StringComparison.Ordinal));
             Assert.Equal(1, Assert.Single(error.Related).Position.Line);
+            Ui.Click(Assert.Single(window.BottomPanel.Build.GetVisualDescendants().OfType<Button>(), button => button.Name == "BuildFailureSource"));
+            Assert.Equal(error.Path, window.EditorArea.Active?.Path);
+            Assert.Equal(error.Position, window.EditorArea.CodeEditor.CaretPosition);
+            OutputView buildConsole = window.BottomPanel.Build;
+            Problem warning = Assert.Single(compiler.Problems, problem => problem is { Severity: ProblemSeverity.Warning, Path: not null });
+            TextSnapshot log = buildConsole.Document.Snapshot;
+            string message = error.Message.Split('\n')[0];
+            string line = Assert.Single(log.ToString().Split('\n'), text => text.Contains($"error: {message}", StringComparison.Ordinal));
+            int at = log.ToString().IndexOf(message, StringComparison.Ordinal);
+            Assert.Contains(buildConsole.Editor.Highlighter!.GetSpans(log, at, message.Length), span =>
+                span.Kind == TokenKind.BuildError && span.Start <= at && span.End >= at + message.Length);
+            Assert.Null(window.OpenFile(Path.Combine(folder, "interactive.cpp")));
+            Ui.ClickLink(buildConsole, line, link => link.Target is FileLink file && file.Path == error.Path && file.Position == error.Position);
+            Assert.Equal(error.Path, window.EditorArea.Active?.Path);
+            Assert.Equal(error.Position, window.EditorArea.CodeEditor.CaretPosition);
+            DockHost dock = window.DockHost;
+            dock.Move(dock[ToolWindowIds.Problems], ToolAnchor.BottomRight);
             window.ShowToolWindow(ToolWindowIds.Problems);
-            ProblemsModel problems = window.BottomPanel.Problems;
-            problems.Shown = ProblemsTab.Build;
+            dock.Apply(dock.Capture() with { BottomHeight = 355 });
             Ui.Settle();
-            ProblemRow row = Assert.Single(problems.Rows, item => item.Problem == error);
-            ProblemsView view = Assert.IsType<ProblemsView>(window.DockHost[ToolWindowIds.Problems].Content);
+            ProblemsModel problems = window.BottomPanel.Problems;
+            ProblemsView view = Assert.IsType<ProblemsView>(dock[ToolWindowIds.Problems].Content);
             TreeList list = Assert.Single(view.GetVisualDescendants().OfType<TreeList>());
-            list.SelectedItem = row;
+            ToggleButton errors = BuildFilter("BuildFilterErrors");
+            ToggleButton warnings = BuildFilter("BuildFilterWarnings");
+            Ui.Click(errors);
+            string shown = buildConsole.Editor.Document.Snapshot.ToString();
+            Assert.Contains(line, shown, StringComparison.Ordinal);
+            Assert.Contains("instantiation", shown, StringComparison.Ordinal);
+            Assert.DoesNotContain(warning.Message.Split('\n')[0], shown, StringComparison.Ordinal);
+            Assert.DoesNotContain("cache compiling", shown, StringComparison.Ordinal);
+            Ui.Click(warnings);
+            Assert.Contains(warning.Message.Split('\n')[0], buildConsole.Editor.Document.Snapshot.ToString(), StringComparison.Ordinal);
+            Assert.Same(log, buildConsole.Document.Snapshot);
+            problems.Shown = ProblemsTab.File;
+            Ui.Press(window, "alt PAGE_DOWN");
+            Assert.Equal(warning.Position, window.EditorArea.CodeEditor.CaretPosition);
+            Assert.Same(warning, problems.Selected);
+            Assert.Equal(ProblemsTab.Build, problems.Shown);
+            Assert.True(buildConsole.Editor.IsFocused);
+            Ui.Press(window, "alt PAGE_DOWN");
+            Assert.Equal(error.Position, window.EditorArea.CodeEditor.CaretPosition);
+            ProblemRow row = Assert.IsType<ProblemRow>(list.SelectedItem);
+            Assert.Same(error, row.Problem);
+            Assert.Contains(message, SelectedBuildLine(), StringComparison.Ordinal);
+            window.MouseMove(new Avalonia.Point(900, 265));
+            Capture(window, "synchronized-from-build", scale: 2);
+            Ui.Press(window, "alt PAGE_UP");
+            Assert.Equal(warning.Position, window.EditorArea.CodeEditor.CaretPosition);
+            Assert.Same(warning, problems.Selected);
+            Ui.Click(errors);
+            Assert.DoesNotContain(line, buildConsole.Editor.Document.Snapshot.ToString(), StringComparison.Ordinal);
+            Ui.Press(window, "alt PAGE_DOWN");
+            Assert.Equal(warning.Position, window.EditorArea.CodeEditor.CaretPosition);
+            Ui.Click(BuildFilter("BuildAllOutput"));
+            Assert.Same(log, buildConsole.Editor.Document.Snapshot);
+
+            ToggleButton BuildFilter(string name) => Assert.Single(buildConsole.GetVisualDescendants().OfType<ToggleButton>(), button => button.Name == name);
+            string SelectedBuildLine()
+            {
+                TextRange selection = buildConsole.Editor.Selections.Primary.Range;
+                return buildConsole.Editor.Document.Snapshot.GetText(selection.Start, selection.Length);
+            }
+
+            Ui.Click(Assert.Single(buildConsole.GetVisualDescendants().OfType<Button>(), button => button.Name == "BuildFailureProblems"));
+            Assert.Equal(ProblemsTab.Build, problems.Shown);
+            Assert.Same(warning, problems.Selected);
+            Ui.Click(warnings);
+            Assert.DoesNotContain(line, buildConsole.Editor.Document.Snapshot.ToString(), StringComparison.Ordinal);
+            Ui.Click(Assert.IsAssignableFrom<Control>(list.ContainerFromItem(row)));
+            Assert.Same(row, list.SelectedItem);
+            Assert.True(errors.IsChecked);
+            Assert.True(warnings.IsChecked);
+            Assert.Contains(message, SelectedBuildLine(), StringComparison.Ordinal);
+            Assert.False(buildConsole.Editor.IsFocused);
+            window.EditorArea.CodeEditor.GoTo(default(TextPosition));
+            Ui.Click(Assert.Single(view.GetVisualDescendants().OfType<Button>(), button =>
+                button.Name == "ProblemSourceLink" && Equals(button.Content, error.Where)));
+            Assert.Equal(error.Position, window.EditorArea.CodeEditor.CaretPosition);
+            Ui.Click(Assert.Single(view.GetVisualDescendants().OfType<Button>(), button =>
+                button.Name == "ProblemSourceLink" && Equals(button.Content, warning.Where)));
+            Assert.Same(warning, problems.Selected);
+            Assert.Contains(warning.Message.Split('\n')[0], SelectedBuildLine(), StringComparison.Ordinal);
+            Assert.Equal(warning.Path, window.EditorArea.Active?.Path);
+            window.MouseMove(new Avalonia.Point(900, 265));
+            Capture(window, "synchronized-from-problems", scale: 2);
+            Ui.Click(Assert.Single(view.GetVisualDescendants().OfType<Button>(), button =>
+                button.Name == "ProblemSourceLink" && Equals(button.Content, error.Where)));
             Ui.ChooseFromMenu(list, "Go to Source");
             Assert.Equal(error.Path, window.EditorArea.Active?.Path);
             Assert.Equal(error.Position, window.EditorArea.CodeEditor.CaretPosition);
@@ -67,6 +151,7 @@ public sealed class XmakeNativeBuildRunTests
             Problem unresolved = Assert.Single(linker.Problems, problem => problem.Message.Contains("undefined symbol", StringComparison.Ordinal));
             Assert.Null(unresolved.Path);
             Assert.Contains("missing_definition", unresolved.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain(problems.Rows, item => ReferenceEquals(item.Problem, error));
 
             Assert.True(window.SelectConfiguration("Xmake: interactive"));
             RunConfigurationsDialog dialog = window.ShowRunConfigurations();
@@ -373,7 +458,7 @@ public sealed class XmakeNativeBuildRunTests
         Ui.Settle();
     }
 
-    private static void Capture(Window window, string state)
+    private static void Capture(Window window, string state, double scale = 1)
     {
         if (Environment.GetEnvironmentVariable("PITSTOP_TEST_NATIVE_SHOTS") is not { Length: > 0 } folder)
         {
@@ -381,13 +466,22 @@ public sealed class XmakeNativeBuildRunTests
         }
         Directory.CreateDirectory(folder);
         ThemeVariant? previous = window.RequestedThemeVariant;
-        foreach ((string name, ThemeVariant theme) in new[] { ("light", ThemeVariant.Light), ("dark", ThemeVariant.Dark) })
+        double previousScale = window.RenderScaling;
+        try
         {
-            window.RequestedThemeVariant = theme;
-            Ui.Settle();
-            using WriteableBitmap frame = window.CaptureRenderedFrame() ?? throw new InvalidOperationException($"No rendered frame for {state}.");
-            frame.Save(Path.Combine(folder, $"{state}-{name}.png"), PngBitmapEncoderOptions.Default);
+            window.SetRenderScaling(scale);
+            foreach ((string name, ThemeVariant theme) in new[] { ("light", ThemeVariant.Light), ("dark", ThemeVariant.Dark) })
+            {
+                window.RequestedThemeVariant = theme;
+                Ui.Settle();
+                using WriteableBitmap frame = window.CaptureRenderedFrame() ?? throw new InvalidOperationException($"No rendered frame for {state}.");
+                frame.Save(Path.Combine(folder, $"{state}-{name}.png"), PngBitmapEncoderOptions.Default);
+            }
         }
-        window.RequestedThemeVariant = previous;
+        finally
+        {
+            window.RequestedThemeVariant = previous;
+            window.SetRenderScaling(previousScale);
+        }
     }
 }

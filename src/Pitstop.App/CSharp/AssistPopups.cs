@@ -48,7 +48,7 @@ internal sealed class InfoCard : Border, IHoverCard, IHeldToEditor, IHeardPopup
     }
 
     /// <summary>The most the card is wide: a value's rows the widest of the popups, words and code a width they read at.</summary>
-    private double Widest => Values is not null ? PopupFrame.Wide : CompletionPreview ? 360 : PopupFrame.Medium;
+    private double Widest => Values is not null ? PopupFrame.Wide : CompletionPreview ? 400 : PopupFrame.Medium;
 
     public AutomationControlType Role => AutomationControlType.ToolTip;
 
@@ -169,10 +169,15 @@ internal sealed class InfoCard : Border, IHoverCard, IHeldToEditor, IHeardPopup
     /// caret's argument fills strong (<see cref="ColouredCode.Marked"/>), set back where the call's arguments no longer fit
     /// it; with <paramref name="chosen"/>, a row of a list stepped through, marked as a chosen row is where it is the one.</summary>
     public void AddOverload(string code, IReadOnlyList<Roslyn.Extension.CodePart>? given, Languages.Language? language, bool fits, int parameter,
-        bool? chosen = null, (int Start, int Length)? span = null, Action? select = null)
+        bool? chosen = null, (int Start, int Length)? span = null, Action? select = null, bool compact = false)
     {
         AddServed(code, given, language);
         ColouredCode shown = (ColouredCode)parts.Children[^1];
+        if (compact)
+        {
+            shown.Classes.Add(StyleClasses.DocumentationSignature);
+            shown.Margin = new Thickness(7, 2, 3, 2);
+        }
         if (span is { } exact)
         {
             shown.Marked = exact;
@@ -210,6 +215,31 @@ internal sealed class InfoCard : Border, IHoverCard, IHeldToEditor, IHeardPopup
     /// <summary>The most overloads a card lists at once, so what follows them shows in the editor's room: Parameter Info's
     /// round the one chosen, a completion item's first.</summary>
     public const int MostOverloads = 8;
+
+    internal void AddCppOverloads(int chosen, int count, Action<int> add, Action<int> step)
+    {
+        const int shown = 6;
+        int start = Math.Clamp(chosen - shown / 2, 0, Math.Max(0, count - shown));
+        for (int i = start; i < Math.Min(count, start + shown); i++)
+        {
+            add(i);
+        }
+
+        Button previous = ToolButtons.Small(IconKeys.ArrowUp, "Previous overload", () => step(-1));
+        Button next = ToolButtons.Small(IconKeys.ArrowDown, "Next overload", () => step(1));
+        previous.Focusable = next.Focusable = false;
+        ActionTips.Set(previous, AppActions.PreviousOverload, "Previous overload");
+        ActionTips.Set(next, AppActions.NextOverload, "Next overload");
+        TextBlock position = new() { Text = $"{chosen + 1} / {count}", VerticalAlignment = VerticalAlignment.Center, Classes = { StyleClasses.Caption } };
+        AutomationProperties.SetName(position, $"Overload {chosen + 1} of {count}");
+        TextBlock keys = new() { VerticalAlignment = VerticalAlignment.Center, Classes = { StyleClasses.Caption }, Foreground = Brush(TokenKeys.TextMuted) };
+        ActionTips.SetWords(keys, shortcuts => shortcuts(AppActions.PreviousOverload) is { } back && shortcuts(AppActions.NextOverload) is { } forward
+            ? $"{back} / {forward}" : string.Empty);
+        parts.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = Gaps.Small, Children = { previous, position, next, keys },
+        });
+    }
 
     /// <summary>A completion item's first <see cref="MostOverloads"/> overloads, each as <see cref="AddOverload"/> shows it,
     /// set back where the arguments of a call its name already makes no longer fit it, and how many more there are.</summary>
@@ -318,7 +348,7 @@ internal sealed class InfoCard : Border, IHoverCard, IHeldToEditor, IHeardPopup
             return;
         }
 
-        IReadOnlyList<Markdown.Block> blocks = CppLibraryDocumentation.AddMissingSummary(Markdown.Parse(HoverMarkdown.Dataless(Lsp.Shapes.Text(hover.Contents))));
+        IReadOnlyList<Markdown.Block> blocks = CppLibraryDocumentation.AddMissingSummary(CppCommentDocumentation.Parse(Lsp.Shapes.Text(hover.Contents)));
         // clangd places the declaration after the description. Keep its other sections in their original order.
         Markdown.Code? signature = blocks.OfType<Markdown.Code>().LastOrDefault();
         if (signature is not null)
@@ -328,11 +358,20 @@ internal sealed class InfoCard : Border, IHoverCard, IHeldToEditor, IHeardPopup
             parts.Children.Add(declaration);
         }
 
+        bool documentedParameters = signature is not null && blocks.Any(block => block is Markdown.Heading { Level: 4, Text: "Parameters" });
         bool separate = signature is not null;
-        foreach (Markdown.Block block in blocks)
+        for (int i = 0; i < blocks.Count; i++)
         {
-            if (ReferenceEquals(block, signature) || (signature is not null && ReferenceEquals(block, blocks[0]) && block is Markdown.Heading))
+            Markdown.Block block = blocks[i];
+            if (ReferenceEquals(block, signature) || (signature is not null && i == 0 && block is Markdown.Heading))
             {
+                continue;
+            }
+            if (documentedParameters && block is Markdown.Paragraph { Text: "Parameters:" } && i + 1 < blocks.Count
+                && blocks[i + 1] is Markdown.Listing { Ordered: false } parameters
+                && parameters.Items.All(parameter => parameter is [Markdown.Paragraph label] && Markdown.Inlines(label.Text) is [Markdown.CodeSpan]))
+            {
+                i++;
                 continue;
             }
             if (block is Markdown.Rule)
@@ -345,12 +384,7 @@ internal sealed class InfoCard : Border, IHoverCard, IHeldToEditor, IHeardPopup
                 AddSectionDivider();
                 separate = false;
             }
-            parts.Children.Add(block switch
-            {
-                Markdown.Heading heading => Markdown.Control(heading with { Level = 4 }, documentationPage),
-                Markdown.Paragraph paragraph => MarkdownText.Of(Markdown.Inlines(paragraph.Text), documentationPage, StyleClasses.Caption),
-                _ => Markdown.Control(block, documentationPage),
-            });
+            parts.Children.Add(CppDocumentationPart(block));
         }
     }
 
@@ -449,7 +483,7 @@ internal sealed class InfoCard : Border, IHoverCard, IHeldToEditor, IHeardPopup
         }
     }
 
-    private void AddSectionDivider()
+    internal void AddSectionDivider()
     {
         if (!IsEmpty)
         {
@@ -464,6 +498,35 @@ internal sealed class InfoCard : Border, IHoverCard, IHeldToEditor, IHeardPopup
             parts.Children.Add(Markdown.Control(block, documentationPage));
         }
     }
+
+    internal void AddCppSymbolDocumentation(string text, Action relayout)
+    {
+        IReadOnlyList<Markdown.Block> blocks = CppCommentDocumentation.Parse(text);
+        const int initial = 6;
+        int visible = Math.Min(initial, blocks.Count);
+        if (visible < blocks.Count && blocks[visible - 1] is Markdown.Heading)
+        {
+            visible--;
+        }
+        parts.Children.AddRange(blocks.Take(visible).Select(CppDocumentationPart));
+        if (visible < blocks.Count)
+        {
+            FormFold extra = new() { Title = "More documentation" };
+            extra.Opener.Classes.Add(StyleClasses.Caption);
+            AutomationProperties.SetName(extra.Opener, extra.Title);
+            extra.Opener.Click += (_, _) => relayout();
+            extra.Rows.Children.AddRange(blocks.Skip(visible).Select(CppDocumentationPart));
+            parts.Children.Add(extra.Opener);
+            parts.Children.Add(extra.Rows);
+        }
+    }
+
+    private Control CppDocumentationPart(Markdown.Block block) => block switch
+    {
+        Markdown.Heading heading => MarkdownText.Of([new Markdown.Strong(Markdown.Inlines(heading.Text))], documentationPage, StyleClasses.Caption),
+        Markdown.Paragraph paragraph => MarkdownText.Of(Markdown.Inlines(paragraph.Text), documentationPage, StyleClasses.Caption),
+        _ => Markdown.Control(block, documentationPage),
+    };
 
     internal void AddCompletionReference(string summary, string reference, Action relayout)
     {
@@ -483,6 +546,20 @@ internal sealed class InfoCard : Border, IHoverCard, IHeldToEditor, IHeardPopup
         AddCompletionMarkdown(summary.Length == 0 ? reference : $"{summary}\n\n{reference}");
     }
 
+    internal void AddCppReference(CppReferenceDocumentation.Article article, string? detail, bool grouped, Action relayout)
+    {
+        if (detail is not null)
+        {
+            AddCompletionSection("Selected overload");
+            AddCppSymbolDocumentation(detail, relayout);
+        }
+        if (grouped && article.SharedSummary.Length > 0)
+        {
+            AddCompletionSection("Shared library documentation");
+        }
+        AddCompletionReference(grouped || detail is not null ? article.SharedSummary : article.Summary, article.Reference, relayout);
+    }
+
     internal void AddCompletionSection(string name)
     {
         AddSectionDivider();
@@ -493,6 +570,13 @@ internal sealed class InfoCard : Border, IHoverCard, IHeldToEditor, IHeardPopup
     {
         AddCode(signature, language);
         parts.Children[^1].Classes.Add(StyleClasses.DocumentationSignature);
+    }
+
+    internal void AddCompletionAction(string text, Action action)
+    {
+        Button button = new() { Content = text, Classes = { StyleClasses.Link, StyleClasses.Caption }, Focusable = false };
+        button.Click += (_, _) => action();
+        parts.Children.Add(button);
     }
 
     /// <summary>A hover's Markdown: its fenced code as code (<see cref="AddServed"/>, by the parts given for it, else as the
@@ -568,6 +652,7 @@ internal sealed record CompletionRow(Lsp.CompletionItem Item, string Letter, str
     public string Label => Item.Label + (Item.LabelDetails?.Detail ?? string.Empty);
     internal bool Cpp { get; init; }
     internal IReadOnlyList<Lsp.CompletionItem>? Variants { get; init; }
+    internal CppCompletionPresentation.HeaderReference? HeaderReference { get; init; }
 }
 
 /// <summary>A place in the completion list, kept for good: the row it shows now, which its control follows while shown

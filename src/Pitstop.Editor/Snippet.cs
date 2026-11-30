@@ -12,6 +12,9 @@ public readonly record struct SnippetVariable(string Name, string Value, bool St
 /// them, and where the caret ends up (or what is selected at the end, as try...catch's selects its catch's body).</summary>
 public sealed record Snippet(string Text, IReadOnlyList<IReadOnlyList<TextRange>> Fields, TextRange End)
 {
+    /// <summary>Text Enter inserts after a line break within a field, including any indentation. Null keeps Enter's next-field behavior.</summary>
+    public string? ContinuationPrefix { get; init; }
+
     /// <summary>How deep the protocol's placeholders are read inside one another, past what any server sends and short of
     /// what its reader reaches on a thread's stack: past it they read as the text they are written as.</summary>
     private const int DeepestNesting = 64;

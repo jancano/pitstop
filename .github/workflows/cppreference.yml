@@ -28,7 +28,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check for a newer HTML book
+      - name: Check for a newer index or HTML book
         id: check
         run: |
           python3 tools/refresh-cppreference.py "$CANDIDATE"
@@ -52,7 +52,8 @@ jobs:
           BASE: ${{ github.event.repository.default_branch }}
         run: |
           tag=$(jq -er '.tag | select(test("^v[0-9]{8}$"))' "$CANDIDATE/CppReference.source.json")
-          branch="automation/cppreference-$tag"
+          revision=$(jq -er '.revision | select(type == "number" and . > 0)' "$CANDIDATE/CppReference.source.json")
+          branch="automation/cppreference-$tag-r$revision"
           existing=$(gh pr list --state all --head "$branch" --json number --jq length)
           if [[ "$existing" != 0 ]]; then
             exit 0

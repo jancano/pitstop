@@ -245,8 +245,12 @@ public sealed class StatusBar
     /// <summary>The context a file in several of the server's projects is analysed in, which a click offers the others of:
     /// the target framework alone (Roslyn names a multi-targeted project's "Lib (net10.0)") when they are one project's,
     /// else the project's name too; nothing for a file in one.</summary>
+    private string? nativeContext;
+
     private void ShowContext(OpenDocument? textual)
     {
+        nativeContext = null;
+        framework.Focusable = false;
         if (textual is not { ProjectContexts.Count: > 1, ProjectContext: { } chosen })
         {
             framework.IsVisible = false;
@@ -263,13 +267,15 @@ public sealed class StatusBar
     }
 
     /// <summary>The context the file shown is analysed in, as its widget says it; null while it shows none.</summary>
-    public string? Context => framework.IsVisible ? frameworkText.Text : null;
+    public string? Context => framework.IsVisible ? nativeContext ?? frameworkText.Text : null;
 
     internal void ShowNativeContext(string target)
     {
         framework.IsVisible = true;
-        frameworkText.Text = target;
-        ToolTip.SetTip(framework, $"C++ analysis uses {target}. Click to select an analysis target.");
+        framework.Focusable = true;
+        nativeContext = target;
+        frameworkText.Text = $"Analysis · {target}";
+        ToolTip.SetTip(framework, $"This file is analysed as {target}. Open analysis contexts and details.");
         Avalonia.Automation.AutomationProperties.SetName(framework, $"C++ analysis target: {target}");
     }
 

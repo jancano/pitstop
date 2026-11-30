@@ -631,7 +631,8 @@ public partial class MainWindow
     {
         RunConfiguration? chosen = configurations.Chosen;
         string? why = chosen is null ? null : configurations.WhyNotHere(chosen);
-        RunConfigName.Text = chosen is null ? ManagedDevelopment ? "No configurations" : "Select a run target" : Shown(chosen);
+        RunConfigName.Text = chosen is null ? ManagedDevelopment ? "No configurations" : "Select a run target"
+            : ManagedDevelopment ? Shown(chosen) : $"Run/Debug · {Shown(chosen)}";
         RunConfigName.Classes.Set(StyleClasses.Muted, why is not null);
         ToolTip.SetTip(RunConfigButton, why is null ? "Run/Debug configurations" : $"{chosen!.Name} cannot run here: {why}");
     }

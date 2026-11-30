@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
@@ -69,7 +70,7 @@ public sealed class ProblemsView : DockPanel
         {
             if (!following)
             {
-                model.ChosenRow = list.SelectedItem as ProblemRow;
+                model.ChooseRow(list.SelectedItem as ProblemRow);
             }
         };
         ListMenus.Attach(list, () => list.SelectedItem is not ProblemRow { Problem: { } problem } ? [] :
@@ -192,12 +193,28 @@ public sealed class ProblemsView : DockPanel
         TextBlock after = new() { VerticalAlignment = VerticalAlignment.Center };
         TextBlock detail = new() { Classes = { StyleClasses.Caption }, Margin = new Thickness(Gaps.Wide, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         detail.Classes.Add(StyleClasses.Muted);
-        ShrinkingRow panel = new() { Height = ListRow.Height, Children = { icon, text, open, after, detail } };
+        Button source = new()
+        {
+            Name = "ProblemSourceLink", Classes = { StyleClasses.Link, StyleClasses.Caption }, MaxWidth = 220,
+            VerticalAlignment = VerticalAlignment.Stretch, Margin = new Thickness(Gaps.Wide, 0, 0, 0),
+            [DockPanel.DockProperty] = Dock.Right,
+        };
+        ShrinkingRow message = new() { Children = { icon, text, open, after, detail } };
+        DockPanel panel = new() { Height = ListRow.Height, Children = { source, message } };
         open.Click += (_, e) =>
         {
             if (panel.DataContext is ProblemRow { Problem.Link: { } link })
             {
                 model.Open(link);
+                e.Handled = true;
+            }
+        };
+        source.Click += (_, e) =>
+        {
+            if (panel.DataContext is ProblemRow { Problem: { Path: not null } problem } row)
+            {
+                list.SelectedItem = row;
+                model.GoTo(problem);
                 e.Handled = true;
             }
         };
@@ -209,7 +226,19 @@ public sealed class ProblemsView : DockPanel
                 drawn = row;
                 Draw(row);
             }
-            detail.Text = row.Problem?.Code is { Length: > 0 } code ? $"{row.Detail}  {code}" : row.Detail;
+            string? place = row.Problem is { Path: not null } problem && row.Detail == problem.Where ? row.Detail : null;
+            source.IsVisible = place is not null;
+            source.Content = place;
+            if (place is not null)
+            {
+                string label = $"Go to {place}";
+                ToolTip.SetTip(source, label);
+                AutomationProperties.SetName(source, label);
+            }
+            string? description = place is null ? row.Detail : null;
+            detail.Text = row.Problem?.Code is { Length: > 0 } code
+                ? string.IsNullOrEmpty(description) ? code : $"{description}  {code}"
+                : description;
         });
 
         void Draw(ProblemRow row)

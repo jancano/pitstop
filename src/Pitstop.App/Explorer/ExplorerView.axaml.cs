@@ -46,6 +46,16 @@ public partial class ExplorerView : UserControl
     private readonly TextBox filter = SearchBox.Finding("Filter files");
     private readonly Border filterBar;
     private readonly Debounce filtering;
+    private readonly Segments<ExplorerViewKind> nativeViews = new() { Margin = new Thickness(Gaps.Small, 0), IsVisible = false };
+    private readonly TextBlock readinessText = new() { TextWrapping = TextWrapping.Wrap, MaxLines = 3,
+        TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly Button readinessAction = new() { Name = "NativeReadinessAction", Classes = { StyleClasses.Link } };
+    private readonly Button readinessRetry = new() { Content = "Retry Xmake", Classes = { StyleClasses.Link } };
+    private readonly Border readiness;
+    private Action? recoverNative;
+    private Action? retryNative;
+
+    internal event EventHandler<ExplorerViewKind>? ViewChosen;
 
     /// <summary>Under the rows, how many more files a filter matched than the tree shows.</summary>
     private readonly EmptyState more = new() { IsVisible = false };
@@ -66,12 +76,29 @@ public partial class ExplorerView : UserControl
     public ExplorerView()
     {
         InitializeComponent();
+        nativeViews.Add(ExplorerViewKind.Xmake, "Targets", "ExplorerTargetsView");
+        nativeViews.Add(ExplorerViewKind.Files, "Files", "ExplorerFilesView");
+        nativeViews.Add(ExplorerViewKind.Modules, "Modules", "ExplorerModulesView");
+        nativeViews.Add(ExplorerViewKind.Solution, "Solution", "ExplorerSolutionView");
+        nativeViews.Chosen += (_, view) => ViewChosen?.Invoke(this, view);
+        Body.Children.Add(nativeViews);
+        readinessAction.Click += (_, _) => recoverNative?.Invoke();
+        readinessRetry.Click += (_, _) => retryNative?.Invoke();
+        readiness = ToolBars.Top(new StackPanel
+        {
+            Margin = new Thickness(Gaps.Normal, Gaps.Small),
+            Children = { readinessText, new ToolFlow { Spacing = Gaps.Small, Children = { readinessAction, readinessRetry } } },
+        });
+        readiness.IsVisible = false;
+        Grid.SetRow(readiness, 1);
+        Body.Children.Add(readiness);
         filter.Margin = new Thickness(Gaps.Small, 0, Gaps.Tight, 0);
         filterBar = ToolWindows.ToolBars.Top(filter);
         filterBar.IsVisible = false;
+        Grid.SetRow(filterBar, 2);
         Body.Children.Add(filterBar);
         more.Margin = new Thickness(Gaps.Group, Gaps.Small);
-        Grid.SetRow(more, 2);
+        Grid.SetRow(more, 4);
         Body.Children.Add(more);
         filtering = new Debounce(FilterPause, MatchAsync);
         filter.TextChanged += (_, _) =>
@@ -264,6 +291,8 @@ public partial class ExplorerView : UserControl
         project = null;
         xmake = null;
         ViewSwitch.IsVisible = false;
+        nativeViews.IsVisible = false;
+        ShowNativeReadiness(null);
         Tree.Clear();
         Rows.IsVisible = false;
         filterBar.IsVisible = false;
@@ -332,7 +361,7 @@ public partial class ExplorerView : UserControl
         programs = [.. workspace.Programs];
         projects = workspace.Projects;
         project = workspace.ProjectFile is null ? null : workspace.Projects.FirstOrDefault();
-        ViewSwitch.IsVisible = HasProjectView;
+        UpdateViewControls();
     }
 
     internal void BindXmake(XmakeWorkspaceSession? workspace) => xmake = workspace;
@@ -349,7 +378,7 @@ public partial class ExplorerView : UserControl
 
     internal void FollowXmake()
     {
-        ViewSwitch.IsVisible = HasProjectView;
+        UpdateViewControls();
         if (folder is not null && viewAsked != ExplorerViewKind.Files
             && (Tree.IsXmakeView || viewAsked == ExplorerViewKind.Xmake || !HasSolutionView))
         {
@@ -367,9 +396,8 @@ public partial class ExplorerView : UserControl
         {
             Tree.LoadModules(folder, modules);
             ViewName.Text = "Modules";
-            return;
         }
-        if (xmake is { IsXmake: true } && folder is not null
+        else if (xmake is { IsXmake: true } && folder is not null
             && (viewAsked == ExplorerViewKind.Xmake || viewAsked == ExplorerViewKind.Solution && !HasSolutionView))
         {
             Tree.LoadXmake(folder, xmake);
@@ -379,6 +407,27 @@ public partial class ExplorerView : UserControl
         {
             Show(solutionView: viewAsked != ExplorerViewKind.Files);
         }
+        UpdateViewControls();
+    }
+
+    private void UpdateViewControls()
+    {
+        nativeViews.IsVisible = folder is not null && xmake is { IsXmake: true };
+        ViewSwitch.IsVisible = !nativeViews.IsVisible && HasSolutionView;
+        nativeViews[ExplorerViewKind.Solution].IsVisible = HasSolutionView;
+        nativeViews.Choice = ViewShown;
+    }
+
+    internal void ShowNativeReadiness(string? message, string? action = null, Action? recover = null, Action? retry = null, string? details = null)
+    {
+        readiness.IsVisible = message is not null;
+        readinessText.Text = message;
+        ToolTip.SetTip(readinessText, details);
+        readinessAction.IsVisible = action is not null;
+        readinessAction.Content = action;
+        readinessRetry.IsVisible = retry is not null;
+        recoverNative = recover;
+        retryNative = retry;
     }
 
     private void Show(bool solutionView)

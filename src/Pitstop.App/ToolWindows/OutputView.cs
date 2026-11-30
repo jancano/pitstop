@@ -20,7 +20,7 @@ namespace Pitstop.App.ToolWindows;
 /// person types goes to the program's <see cref="Input"/> a line at a time, in the input colour. It keeps a cycle buffer of
 /// text, the oldest lines dropped past it. Its file locations, web addresses and the folder a publish landed in are links
 /// (<see cref="Links"/>).</summary>
-public sealed class OutputView : DockPanel, IOwnKeys
+public sealed partial class OutputView : DockPanel, IOwnKeys
 {
     /// <summary>The cycle buffer a console keeps by default: 1024 KB of text.</summary>
     public const int DefaultLimitKb = 1024;
@@ -28,10 +28,13 @@ public sealed class OutputView : DockPanel, IOwnKeys
     private readonly Button rerun;
     private readonly Button stop;
     private readonly Button hotReload;
+    private readonly Button buildProblems;
     private readonly ConsoleColours colours = new();
 
     /// <summary>The editor, under what the console says while it is empty.</summary>
     private readonly Panel body = new();
+    private Border? buildFailure;
+    private Action? showBuildProblems;
 
     /// <summary>What the console says while it is empty and nothing runs in it, once given words (<see cref="OfferWhenEmpty"/>).</summary>
     private readonly EmptyState empty = new() { IsVisible = false };
@@ -52,13 +55,17 @@ public sealed class OutputView : DockPanel, IOwnKeys
     private CodeEditor? editor;
 
     /// <param name="toolbar">Whether it has the run toolbar: none for a dialog's console, which its own buttons run.</param>
-    public OutputView(bool toolbar = true)
+    /// <param name="buildDiagnostics">Whether it has Build's diagnostic filters and navigation.</param>
+    public OutputView(bool toolbar = true, bool buildDiagnostics = false)
     {
         Document = new TextDocument();
         Sink = new ConsoleSink(Flush, limit);
         colours.Links = Links;
         rerun = ToolButtons.Of(IconKeys.Rerun, "Rerun");
         stop = ToolButtons.Of(IconKeys.Stop, "Stop");
+        buildProblems = ToolButtons.Of(IconKeys.Problems, "Open Problems", () => showBuildProblems?.Invoke());
+        buildProblems.Name = "BuildFailureProblems";
+        buildProblems.IsVisible = false;
         hotReload = ToolButtons.Of(IconKeys.HotReload, "Apply Hot Reload Changes");
         ((PathIcon)hotReload.Content!).Bind(PathIcon.ForegroundProperty, hotReload.GetResourceObservable(TokenKeys.HotReload));
         hotReload.IsVisible = false;
@@ -72,10 +79,14 @@ public sealed class OutputView : DockPanel, IOwnKeys
         hotReload.Click += (_, _) => HotReloadClicked?.Invoke(this, EventArgs.Empty);
         clear.Click += (_, _) => Clear();
         empty.ActionRequested += (_, action) => ActionRequested?.Invoke(this, action);
-        Border tools = ToolBars.Side(rerun, stop, hotReload, clear, foldFilter, ToolBars.Gap(), Overlays);
+        Border tools = ToolBars.Side(rerun, stop, buildProblems, hotReload, clear, foldFilter, ToolBars.Gap(), Overlays);
         if (toolbar)
         {
             Children.Add(tools);
+        }
+        if (buildDiagnostics)
+        {
+            MakeBuildDiagnosticsBar();
         }
         body.Children.Add(empty);
         Children.Add(body);
@@ -84,13 +95,19 @@ public sealed class OutputView : DockPanel, IOwnKeys
             if (!editing)
             {
                 // Another's change ends the line being typed; one that takes text away is a Clear, colours and all.
-                if (change.Edits.Any(e => e.Length > 0))
+                bool removed = change.Edits.Any(e => e.Length > 0);
+                if (removed)
                 {
                     colours.Clear();
                 }
+                bool replaced = removed || change.Edits.Any(e => e.Start < typedFrom);
                 typedFrom = Document.Snapshot.Length;
+                UpdateBuildDiagnostics(reset: replaced);
             }
-            editor?.ScrollToEnd();
+            if (editor?.Document == Document)
+            {
+                editor.ScrollToEnd();
+            }
             ShowEmpty();
         };
     }
@@ -142,6 +159,49 @@ public sealed class OutputView : DockPanel, IOwnKeys
     public event EventHandler? RerunClicked;
     public event EventHandler? StopClicked;
 
+    internal void ShowBuildFailure(string scope, string message, string? location, Action? navigate, Action showProblems)
+    {
+        ClearBuildFailure();
+        DockPanel row = new()
+        {
+            Margin = new Thickness(Gaps.Normal, 0), HorizontalSpacing = Gaps.Small,
+            Children = { new RowIcon { DataKey = IconKeys.Error, ForegroundKey = TokenKeys.Error, VerticalAlignment = VerticalAlignment.Center } },
+        };
+        if (navigate is not null && location is not null)
+        {
+            Button source = new()
+            {
+                Name = "BuildFailureSource", Content = location, MaxWidth = 220,
+                VerticalAlignment = VerticalAlignment.Stretch, Classes = { StyleClasses.Link },
+            };
+            ToolTip.SetTip(source, $"Go to {location}");
+            source.Click += (_, _) => navigate();
+            row.Children.Add(source);
+        }
+        TextBlock error = new()
+        {
+            Text = message, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
+        };
+        ToolTip.SetTip(error, $"{message}\n{scope}");
+        row.Children.Add(error);
+        buildFailure = ToolBars.Top(row);
+        buildFailure.IsVisible = ShowsBuildFailure;
+        Children.Insert(Children.Count - 1, buildFailure);
+        showBuildProblems = showProblems;
+        buildProblems.IsVisible = true;
+    }
+
+    internal void ClearBuildFailure()
+    {
+        showBuildProblems = null;
+        buildProblems.IsVisible = false;
+        if (buildFailure is { } summary)
+        {
+            Children.Remove(summary);
+            buildFailure = null;
+        }
+    }
+
     /// <summary>Avalonia's debug overlays in the app the console runs, shown while one with the inspector in it runs.</summary>
     public OverlaysButton Overlays { get; } = new() { MenuPlacement = PlacementMode.RightEdgeAlignedTop };
 
@@ -170,7 +230,7 @@ public sealed class OutputView : DockPanel, IOwnKeys
     /// <summary>The action the empty console offers, asked for by its link.</summary>
     public event EventHandler<string>? ActionRequested;
 
-    private void ShowEmpty() => empty.IsVisible = saysEmpty && !running && Document.Snapshot.Length == 0;
+    private void ShowEmpty() => empty.IsVisible = saysEmpty && !running && Document.Snapshot.Length == 0 && !HasBuildFilter;
 
     /// <summary>Shows Apply Hot Reload Changes while the program runs with Hot Reload.</summary>
     public void ShowHotReload(bool on) => hotReload.IsVisible = on;
@@ -297,7 +357,7 @@ public sealed class OutputView : DockPanel, IOwnKeys
         {
             limit = Math.Max(1, value);
             Sink.Limit = limit;
-            Trim();
+            UpdateBuildDiagnostics(Trim());
         }
     }
 
@@ -385,8 +445,10 @@ public sealed class OutputView : DockPanel, IOwnKeys
     private void Clear(bool sameProgram)
     {
         UiThread.Check();
+        ClearBuildFailure();
         Sink.Drop();
         Document.Clear();
+        UpdateBuildDiagnostics(reset: true);
         ShowOffer(null);
         Links.Forget(sameProgram);
         ForgetFolds();
@@ -676,6 +738,10 @@ public sealed class OutputView : DockPanel, IOwnKeys
         this.running = running;
         stop.IsEnabled = running;
         rerun.IsEnabled = !running || RerunsWhileRunning;
+        if (!running)
+        {
+            UpdateBuildDiagnostics();
+        }
         ShowEmpty();
     }
 
@@ -690,17 +756,18 @@ public sealed class OutputView : DockPanel, IOwnKeys
         int at = typedFrom;
         // With no editor yet there is no caret to keep: the one made later starts at the end.
         Selection caret = editor?.Selections.Primary ?? new Selection(at, at);
-        bool following = editor is not null && !editor.Selections.HasMultiple && caret.IsEmpty && caret.Caret >= at;
+        bool following = editor?.Document == Document && !editor.Selections.HasMultiple && caret.IsEmpty && caret.Caret >= at;
         int typedCaret = caret.Caret - at;
         Edit(at, 0, text);
         colours.Insert(at, text.Length, Coloured(at, runs));
         typedFrom += text.Length;
-        Trim();
+        int cut = Trim();
         if (following)
         {
             // A caret at the end, or in the line being typed, stays where it was in that line.
             editor!.Selections = SelectionSet.Single(typedFrom + typedCaret);
         }
+        UpdateBuildDiagnostics(cut);
     }
 
     /// <summary>The stretches of a batch put in at an offset that are drawn in colours of their own: standard error's in the
@@ -720,24 +787,25 @@ public sealed class OutputView : DockPanel, IOwnKeys
     }
 
     /// <summary>Drops the oldest lines while the text is past the limit, from a line's start where one is near enough.</summary>
-    private void Trim()
+    private int Trim()
     {
         TextSnapshot text = Document.Snapshot;
         int over = text.Length - limit;
         if (over <= 0)
         {
-            return;
+            return 0;
         }
         int line = text.GetLineFromOffset(over);
         int cut = text.GetLineStart(line) == over || line + 1 >= text.LineCount ? over : text.GetLineStart(line + 1);
         cut = Math.Min(cut, typedFrom);
         if (cut <= 0)
         {
-            return;
+            return 0;
         }
         Edit(0, cut, string.Empty);
         colours.Trim(cut);
         typedFrom -= cut;
+        return cut;
     }
 
     private void Edit(int start, int length, string text)
@@ -783,7 +851,8 @@ public sealed class OutputView : DockPanel, IOwnKeys
 
     /// <summary>The keys the console takes for its program's input while its editor has the keys, ahead of the IDE's
     /// keymap.</summary>
-    public bool TakesKey(KeyEventArgs e) => editor is { IsFocused: true } && InputKey(e) is not null;
+    public bool TakesKey(KeyEventArgs e) =>
+        (editor is { IsFocused: true } && InputKey(e) is not null) || BuildDiagnosticStep(e) != 0;
 
     /// <summary>What a key does to the program's input, null with none waiting or for a key it leaves to the keymap.</summary>
     private Action? InputKey(KeyEventArgs e) =>
@@ -903,7 +972,7 @@ public sealed class OutputView : DockPanel, IOwnKeys
     private sealed class ConsoleColours : IHighlighter
     {
         /// <summary>Lines longer than this are never read for a problem, as output written without line breaks.</summary>
-        private const int LongestLine = 4096;
+        private const int LongestLine = MaxDiagnosticLine;
 
         private readonly List<SyntaxSpan> spans = [];
         private readonly char[] reading = new char[LongestLine];
@@ -1018,9 +1087,15 @@ public sealed class OutputView : DockPanel, IOwnKeys
                 }
                 Span<char> chars = reading.AsSpan(0, span.Length);
                 text.CopyTo(span.Start, chars);
-                if (Run.BuildOutput.SeverityOf(chars) is { } severity)
+                TokenKind? severity = SeverityOf(chars, links?.NativeBuildRoot is not null).Kind switch
                 {
-                    (found ??= []).Add(new SyntaxSpan(span.Start, span.Length, severity == Run.ProblemSeverity.Error ? TokenKind.BuildError : TokenKind.BuildWarning));
+                    Run.ProblemSeverity.Error => TokenKind.BuildError,
+                    Run.ProblemSeverity.Warning => TokenKind.BuildWarning,
+                    _ => null,
+                };
+                if (severity is { } kind)
+                {
+                    (found ??= []).Add(new SyntaxSpan(span.Start, span.Length, kind));
                 }
             }
             return found;

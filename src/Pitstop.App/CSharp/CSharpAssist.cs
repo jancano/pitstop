@@ -25,6 +25,16 @@ internal sealed partial class CSharpAssist(AssistContext context, PopupPlacement
         {
             if (native.Lsp is { } served)
             {
+                if ((text is "/" or "///") && DoxygenSite(served, "///") is { } site)
+                {
+                    IdeErrors.Observe(WriteDoxygenAsync(served, site));
+                    return true;
+                }
+                TextSnapshot snapshot = served.Text.Snapshot;
+                if (context.Editor.IsInSnippet && DocumentationLine(snapshot, snapshot.GetLineFromOffset(caret)))
+                {
+                    return true;
+                }
                 string? trigger = text.Length == 1 && served.CompletionTriggers.Contains(text) ? text : null;
                 if (trigger is not null || context.StartsName(last, caret))
                 {

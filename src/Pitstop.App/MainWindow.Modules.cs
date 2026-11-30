@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using Avalonia.Controls;
 using Pitstop.App.CSharp;
 using Pitstop.App.Explorer;
+using Pitstop.App.Settings;
 using Pitstop.App.ToolWindows;
 using Pitstop.App.Workspace;
 using Pitstop.Core;
@@ -38,7 +39,8 @@ public partial class MainWindow
         actions.Add(new IdeAction(AppActions.CppAnalysisContext, "Select C++ Analysis Context", "C++ Modules", c => ShowCppContexts(c.File!))
         {
             WhyNot = c => c.File is not { } file ? Refusals.NoFile
-                : session.Cpp?.AnalysisContextsFor(file.Path).Skip(1).Any() != true ? "This file has one available analysis context." : null,
+                : !session.Trusted ? Refusals.Untrusted
+                : session.Cpp?.AnalysisContextsFor(file.Path).Any() != true ? "No evaluated analysis context for this file." : null,
         });
         actions.Add(new IdeAction(AppActions.InspectModuleApi, "Inspect Module API", "C++ Modules", context => ShowModuleApi(ProviderOf(context)))
         {
@@ -199,16 +201,55 @@ public partial class MainWindow
                     && PathNames.Same(provider.Unit.Source, file.Path)).Select(provider => provider.Name).Distinct(StringComparer.Ordinal) ?? []);
                 return new CppAnalysisContextDialog.Entry(context, providers);
             })];
-        if (choices.Length > 1)
+        if (choices.Length > 0)
         {
             CppAnalysisContextDialog dialog = new(file.Name, choices, service.TargetFor(file.Path), context => session.Cpp == service
-                && service.AnalysisContextsFor(file.Path).Contains(context) && service.SelectAnalysisTarget(file, context.Target));
+                && service.AnalysisContextsFor(file.Path).Contains(context) && service.SelectAnalysisTarget(file, context.Target))
+            { LaunchTarget = Configuration?.Name };
             IdeErrors.Observe(dialog.ShowDialog(this));
         }
     }
 
     private string? NeedsModuleWorkspace() => session.Xmake is not { IsXmake: true } ? Refusals.NoXmakeProject
         : !session.Trusted ? Refusals.Untrusted : null;
+
+    private void OpenNativeToolchains() => ShowSettings().Page = SettingsDialog.NativeToolchainsPage;
+
+    private void UpdateNativeReadiness()
+    {
+        if (session.Xmake is not { IsXmake: true } native)
+        {
+            Explorer.ShowNativeReadiness(null);
+        }
+        else if (!session.Trusted)
+        {
+            Explorer.ShowNativeReadiness(XmakeWorkspaceSession.TrustRequired, "Trust Folder", () => Request(AppActions.TrustFolder));
+        }
+        else if (native.IsEvaluating)
+        {
+            Explorer.ShowNativeReadiness("Evaluating Xmake targets…");
+        }
+        else if (native.Problem is { } problem)
+        {
+            string message = problem.StartsWith("Xmake was not found", StringComparison.Ordinal)
+                ? "Xmake was not found. Check the active toolchain."
+                : "Xmake could not evaluate this project.";
+            Explorer.ShowNativeReadiness(message, "Toolchains", OpenNativeToolchains, native.Refresh, problem);
+        }
+        else if (native.Snapshot?.CompilationDatabaseProblem is { } database)
+        {
+            Explorer.ShowNativeReadiness("C++ analysis needs a compilation database.", "Toolchains", OpenNativeToolchains, native.Refresh, database);
+        }
+        else if (session.Cpp?.State is { } state && (state.StartsWith("clangd could not start", StringComparison.Ordinal)
+                  || state.StartsWith("clangd stopped", StringComparison.Ordinal)))
+        {
+            Explorer.ShowNativeReadiness("C++ analysis is unavailable. Check clangd in Toolchains.", "Toolchains", OpenNativeToolchains, native.Refresh, state);
+        }
+        else
+        {
+            Explorer.ShowNativeReadiness(null);
+        }
+    }
 
     public void ShowModules(string? source = null)
     {

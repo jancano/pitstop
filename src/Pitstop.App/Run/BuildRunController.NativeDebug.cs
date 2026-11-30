@@ -68,7 +68,7 @@ public sealed partial class BuildRunController
             if (chosen.BuildBeforeLaunch && await BuildXmakeAsync(BuildKind.Build, [chosen.XmakeTarget], BuildCause.BeforeLaunch, preparing.Token, operation)
                 is { Succeeded: false } failed)
             {
-                return Said(failed.Message);
+                return failed.Status == BuildStatus.Failed ? failed.Message : Said(failed.Message);
             }
             if (!operation.IsCurrent)
             {
@@ -80,7 +80,16 @@ public sealed partial class BuildRunController
                 chosen.Console == ConsoleKind.Terminal ? NativeConsole.IntegratedTerminal : NativeConsole.Internal,
                 BuildBeforeDebug: false, StopOnEntry: chosen.NativeStopOnEntry, SourceMaps: NativeSourceMaps(chosen.NativeSourceMapText, workspace.Root));
             NativeLaunchPlan plan = await BackgroundWork.Run(() => XmakeDebugLaunch.ResolveAsync(workspace, chosen.XmakeTarget, options, preparing.Token), preparing.Token);
-            LldbInstallation installation = await FindLldbAsync(workspace.Root, preparing.Token);
+            LldbInstallation installation;
+            try
+            {
+                installation = await FindLldbAsync(workspace.Root, preparing.Token);
+            }
+            catch (NativeDebugException error) when (!session.IsEnded && parts.OpenNativeToolchains is { } open)
+            {
+                parts.Say(error.Message, new StatusPlace("open Native Toolchains", open));
+                return error.Message;
+            }
             if (!operation.IsCurrent)
             {
                 return Said($"Debug launch canceled because {operation.ObsoleteReason}.");

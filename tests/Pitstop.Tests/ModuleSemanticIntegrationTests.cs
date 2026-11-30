@@ -385,6 +385,9 @@ public sealed class ModuleSemanticIntegrationTests : McpRig
             ListBoxItem beta = Assert.Single(targets.GetVisualDescendants().OfType<ListBoxItem>(), row => row.IsSelected);
             Assert.Contains(beta.GetVisualDescendants().OfType<TextBlock>(), label => label.Text == "beta");
             TextBox command = Assert.Single(chooser.GetVisualDescendants().OfType<TextBox>(), field => field.Name == "CppAnalysisCommand");
+            Assert.False(command.IsEffectivelyVisible);
+            Ui.Click(Assert.Single(chooser.GetVisualDescendants().OfType<Button>(), button => button.Name == "CppAnalysisCommandDetails"));
+            Assert.True(command.IsEffectivelyVisible);
             Assert.True(command.IsReadOnly);
             Assert.Contains("shared.cpp", command.Text, StringComparison.OrdinalIgnoreCase);
             Capture(chooser, "compilation-context");

@@ -5,6 +5,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 import argparse
 import gzip
+import json
 import re
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
@@ -15,6 +16,11 @@ ARTICLE = re.compile(r'(?:cpp|c)/[a-zA-Z0-9_./-]+')
 SECTION = re.compile(r'<h[2-6][\s>]', re.IGNORECASE)
 QUALIFIED_TAG_NAME = re.compile(r'([a-zA-Z_]\w*) \([^()]+\)')
 FIRST_OVERLOAD = re.compile(r'<div class="t-li1">\s*<span class="t-li">1\)</span>(.*?)(?=</div>|<(?:ol|ul|table)\b)', re.DOTALL)
+DECLARATIONS = re.compile(r'<table class="t-dcl-begin[^"]*">(.*?)</table>', re.DOTALL)
+GROUP = re.compile(r'<tbody([^>]*)>(.*?)</tbody>', re.DOTALL)
+ROW = re.compile(r'<tr class="([^"]*)"[^>]*>(.*?)</tr>', re.DOTALL)
+CELL = re.compile(r'<td\b[^>]*>(.*?)</td>', re.DOTALL)
+NOTE = re.compile(r'<div class="t-li1">\s*<span class="t-li">([1-9][0-9]?)\)</span>((?:(?!<div\b).)*?)</div>', re.DOTALL)
 MAX_SUMMARY = 350
 MAX_ARTICLE_SIZE = 2 * 1024 * 1024
 MAX_TAG_SIZE = 12 * 1024 * 1024
@@ -64,12 +70,61 @@ def summary_of(introduction):
     summary = parts[0]
     if len(parts) > 1 and not parts[1].endswith(':') and len(summary) + 1 + len(parts[1]) <= MAX_SUMMARY:
         summary += ' ' + parts[1]
+    return shorten(summary)
+
+
+def shorten(summary):
     if len(summary) > MAX_SUMMARY:
         boundary = summary.rfind('. ', 0, MAX_SUMMARY)
         if boundary >= 80:
             return summary[:boundary + 1]
         return summary[:MAX_SUMMARY].rsplit(' ', 1)[0].rstrip(',;:') + '…'
     return summary
+
+
+def visible(fragment):
+    parts = Prose('<p>' + re.sub(r'</?p\b[^>]*>', ' ', fragment) + '</p>').paragraphs
+    return parts[0] if parts else ''
+
+
+def numbered_overloads(introduction):
+    table = DECLARATIONS.search(introduction)
+    if table is None or DECLARATIONS.search(introduction, table.end()):
+        return ()
+    prose = {}
+    for match in NOTE.finditer(introduction, table.end()):
+        number, fragment = match.groups()
+        summary = shorten(visible(fragment))
+        if not summary or number in prose:
+            return ()
+        prose[number] = summary
+    if not prose:
+        return ()
+
+    declarations = set()
+    for attrs, group in GROUP.findall(table[1]):
+        inherited = None
+        for classes, row in ROW.findall(group):
+            cells = CELL.findall(row)
+            role = classes.split()
+            if len(cells) < 2:
+                if 't-dcl' in role:
+                    return ()
+                continue
+            number = visible(cells[1])
+            number = number[1:-1] if re.fullmatch(r'\([1-9][0-9]?\)', number) else None
+            if 't-dcl-rev-aux' in role and 't-dcl-rev-num' in attrs:
+                inherited = number
+            if 't-dcl' in role:
+                if not (number := number or inherited):
+                    return ()
+                declaration = visible(cells[0])
+                if not declaration or len(declaration) > 768:
+                    return ()
+                declarations.add((int(number), declaration, prose.get(number, '')))
+    if not 2 <= len({number for number, _, _ in declarations}) or len(declarations) > 32:
+        return ()
+    return tuple(sorted(declarations)) if any(summary for _, _, summary in declarations) else ()
 
 
 def entries(book):
@@ -86,7 +141,7 @@ def entries(book):
         html = book.read(entry).decode('utf-8')
         _, _, content = html.partition('id="mw-content-text"')
         intro = SECTION.split(content, maxsplit=1)[0]
-        return tuple(sorted(set(HEADER.findall(intro)))), summary_of(intro)
+        return tuple(sorted(set(HEADER.findall(intro)))), summary_of(intro), numbered_overloads(intro)
 
     rows = {}
     tag_file = book.getinfo('cppreference-doxygen-local.tag.xml')
@@ -96,7 +151,7 @@ def entries(book):
         owner = compound.findtext('name', '')
         if owner != 'std' and not owner.startswith('std::'):
             continue
-        owner_headers, _ = article(compound.findtext('filename', '')) or ((), '')
+        owner_headers, _, _ = article(compound.findtext('filename', '')) or ((), '', ())
         for member in compound.findall('member'):
             if member.get('kind') != 'function':
                 continue
@@ -107,14 +162,16 @@ def entries(book):
             target = article(path)
             if not name or target is None:
                 continue
-            headers, summary = target
+            headers, summary, overloads = target
             for header in headers or owner_headers:
                 key = (f'<{header}>', f'{owner}::{name}')
-                rows.setdefault(key, set()).add((path, summary))
+                rows.setdefault(key, set()).add((path, summary, overloads))
 
     for key, values in sorted(rows.items()):
         if len(values) == 1:
-            yield (*key, *next(iter(values)))
+            path, summary, overloads = next(iter(values))
+            base = (*key, path, summary)
+            yield (*base, json.dumps(overloads, ensure_ascii=False, separators=(',', ':'))) if overloads else base
 
 
 def main():
@@ -128,7 +185,7 @@ def main():
         parser.error('the book did not produce any hover entries')
     with args.output.open('wb') as stream, gzip.GzipFile(filename='', fileobj=stream, mode='wb', mtime=0) as compressed:
         compressed.write(''.join('\t'.join(row) + '\n' for row in rows).encode('utf-8'))
-    print(f'{len(rows)} entries, {sum(bool(row[-1]) for row in rows)} with summaries')
+    print(f'{len(rows)} entries, {sum(bool(row[3]) for row in rows)} with summaries, {sum(len(row) == 5 for row in rows)} with overloads')
 
 
 if __name__ == '__main__':

@@ -10,9 +10,11 @@ public sealed class ToolViews
     {
         Tests = new TestsView(TestTree);
         RunWindow = new RunPane(Run);
+        Build.DiagnosticChosen += (_, problem) => Problems.RevealBuildDiagnostic(problem);
+        Problems.BuildDiagnosticChosen += (_, problem) => Build.RevealProblem(problem);
     }
 
-    public OutputView Build { get; } = new();
+    public OutputView Build { get; } = new(buildDiagnostics: true);
     public OutputView Run { get; } = new() { RerunsWhileRunning = true };
 
     /// <summary>The Run window: its console, with its run's Telemetry beside it while the run collects logs and traces.</summary>

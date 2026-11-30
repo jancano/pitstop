@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Media.Imaging;
@@ -60,10 +61,10 @@ public sealed class XmakeNativeExplorerTests
             CheckDatabases(initial, database, existing);
 
             ExplorerTree tree = window.ExplorerView.Tree;
-            Ui.Click(window.ExplorerView.ViewSwitchButton);
+            Ui.Click(Assert.Single(window.ExplorerView.GetVisualDescendants().OfType<ToggleButton>(), button => button.Name == "ExplorerFilesView"));
             Assert.Equal(ExplorerViewKind.Files, window.ExplorerView.ViewShown);
             Assert.Contains(tree.Rows, row => row.Kind == NodeKind.File && row.Name == XmakeService.ProjectFile);
-            Ui.Click(window.ExplorerView.ViewSwitchButton);
+            Ui.Click(Assert.Single(window.ExplorerView.GetVisualDescendants().OfType<ToggleButton>(), button => button.Name == "ExplorerTargetsView"));
             Assert.Equal(ExplorerViewKind.Xmake, window.ExplorerView.ViewShown);
             tree.Expand(Row(tree, NodeKind.XmakeTarget, "arithmetic"));
             tree.Expand(Row(tree, NodeKind.XmakeTarget, "modules"));

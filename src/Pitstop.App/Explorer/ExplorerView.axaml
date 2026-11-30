@@ -19,8 +19,8 @@
         </DockPanel>
         <!-- The filter's bar goes in the first row, after the tree among the parts, so the Explorer's action gives the
              tree's row the keys and only Find's keys give them to the filter; the last row says what it left out. -->
-        <Grid Name="Body" RowDefinitions="Auto,*,Auto">
-            <Panel Name="Surface" Grid.Row="1">
+        <Grid Name="Body" RowDefinitions="Auto,Auto,Auto,*,Auto">
+            <Panel Name="Surface" Grid.Row="3">
                 <toolWindows:EmptyState Name="Hint" Text="Nothing open" />
                 <app:TreeList Name="Rows" Classes="tree" IsVisible="False" SelectionMode="Multiple" />
             </Panel>

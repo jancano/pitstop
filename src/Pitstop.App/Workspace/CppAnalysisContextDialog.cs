@@ -15,10 +15,16 @@ internal sealed class CppAnalysisContextDialog : IdeWindow
     private readonly TextBlock name = new() { Classes = { StyleClasses.PaneTitle } };
     private readonly TextBlock configuration = new() { Classes = { StyleClasses.Muted }, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock provider = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock launch = new() { TextWrapping = TextWrapping.Wrap, Classes = { StyleClasses.Muted } };
     private readonly TextBox command = new() { Name = "CppAnalysisCommand", Classes = { StyleClasses.Code }, IsReadOnly = true,
-        AcceptsReturn = true, TextWrapping = TextWrapping.Wrap };
+        AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 145 };
     private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap };
     private readonly Button use = DialogFooter.Default("Use Context");
+
+    internal string? LaunchTarget
+    {
+        set => launch.Text = value is null ? "No Run/Debug target selected" : $"Run/Debug · {value}";
+    }
 
     internal CppAnalysisContextDialog(string file, IReadOnlyList<Entry> entries, string? active, Func<CppAnalysisContext, bool> select)
     {
@@ -43,12 +49,14 @@ internal sealed class CppAnalysisContextDialog : IdeWindow
         StackPanel about = new() { Spacing = Gaps.Hair, Children =
         {
             new TextBlock { Text = file, Classes = { StyleClasses.Strong }, TextTrimming = TextTrimming.CharacterEllipsis },
-            new TextBlock { Text = "Choose the target that supplies analysis for this file. Build and Run use the toolbar configuration.", TextWrapping = TextWrapping.Wrap },
+            new TextBlock { Text = "Choose which target supplies editor analysis for this file.", TextWrapping = TextWrapping.Wrap }, launch,
         } };
+        FormFold detailsFold = new() { Title = "Compile Command" };
+        detailsFold.Opener.Name = "CppAnalysisCommandDetails";
+        detailsFold.Rows.Children.Add(command);
         StackPanel details = new() { Spacing = Gaps.Small, Children = { name, configuration, provider,
-            new TextBlock { Text = "Compile command", Classes = { StyleClasses.Strong } } } };
-        DockPanel.SetDock(details, Dock.Top);
-        DockPanel inspector = new() { Margin = new Thickness(Gaps.Normal, 0, 0, 0), Children = { details, command } };
+            detailsFold.Opener, detailsFold.Rows } };
+        ScrollViewer inspector = new() { Margin = new Thickness(Gaps.Normal, 0, 0, 0), Content = details };
         Content = DialogFooter.Headed(Title, about, new PaneSplit(targets, inspector, "2*,1,3*", "1*,1,2*"),
             DialogFooter.OkCancel(use, Close, status));
 

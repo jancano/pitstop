@@ -28,7 +28,36 @@ public partial class MainWindow
 
     /// <summary>The status bar's context widget was clicked: Target Framework offers the file's others.</summary>
     private void OnTargetFrameworkClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
-        Request(Editors.Active?.Language.Service == Languages.LanguageService.Clangd ? A.CppAnalysisContext : A.TargetFramework);
+        ShowStatusContext();
+
+    private void ShowStatusContext()
+    {
+        if (Editors.Active is not { Language.Service: Languages.LanguageService.Clangd } file)
+        {
+            Request(A.TargetFramework);
+            return;
+        }
+        if (session.Cpp is not { } cpp || !session.Trusted)
+        {
+            return;
+        }
+        string? active = cpp.TargetFor(file.Path);
+        List<Control> items = [.. cpp.AnalysisContextsFor(file.Path).Select(context => context.Target)
+            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
+            .Select(target => MenuChoice.Of(target, target == active, () =>
+            {
+                if (session.Cpp == cpp && Editors.Active == file)
+                {
+                    cpp.SelectAnalysisTarget(file, target);
+                }
+            }))];
+        if (items.Count > 0)
+        {
+            items.Add(new Separator());
+            items.Add(ToolWindows.ListMenus.Item("Analysis Details…", () => Request(A.CppAnalysisContext)));
+            Open(new ContextMenu { ItemsSource = items }, TargetFrameworkButton);
+        }
+    }
 
     /// <summary>What the status bar's context widget says of the file shown (its target framework); null while it shows none.</summary>
     public string? TargetFrameworkShown => status.Context;

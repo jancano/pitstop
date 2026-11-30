@@ -1084,6 +1084,10 @@ public sealed class LspDocument : IDisposable
             : symbol.Deserialize<DocumentSymbol>(Json.Options)).OfType<DocumentSymbol>()];
     }
 
+    /// <summary>The smallest clangd AST node covering a source range.</summary>
+    public Task<ClangAstNode?> ClangAstAsync(TextRange range, CancellationToken cancel = default) =>
+        Server.RequestAsync<ClangAstNode>(LspMethods.ClangAst, new ClangAstParams(Identifier, RangeOf(range)), cancel);
+
     /// <summary>The whole document formatted in its indentation, its end and its trailing whitespace as the text and its
     /// .editorconfig ask (<see cref="FormattingOptions.Of"/>).</summary>
     public async Task<IReadOnlyList<LspTextEdit>> FormatAsync(IndentOptions indent, EditorConfig conventions, CancellationToken cancel = default) =>

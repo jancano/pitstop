@@ -204,9 +204,9 @@ internal sealed class ParameterInfo
                 {
                     return;
                 }
-                if (type is not null && CppReferenceDocumentation.FindMember(type, call.Member) is { } article)
+                if (type is not null && CppReferenceDocumentation.MemberArticle(type, call.Member) is { } article)
                 {
-                    cppDescription = (article.Summary, article.Reference);
+                    cppDescription = (call.Member, type, article);
                     Draw(chosen, language);
                     popups.Place(card, caret, above: true);
                 }
@@ -229,7 +229,7 @@ internal sealed class ParameterInfo
     /// <summary>Whether the person stepped to the overload chosen, which then stays chosen as the server answers again.</summary>
     private bool stepped;
     private Languages.Language? shownIn;
-    private (string Summary, string Reference)? cppDescription;
+    private (string Member, string Receiver, CppReferenceDocumentation.Article Article)? cppDescription;
 
     /// <summary>Whether the card shows a call of several overloads, which the keys step through.</summary>
     public bool Steps => card.IsVisible && answer is { Signatures.Count: > 1 } help
@@ -261,60 +261,104 @@ internal sealed class ParameterInfo
         card.Clear();
         int count = help.Signatures.Count;
         bool cpp = language == Languages.Language.Cpp;
+        List<string> names = [.. ParameterNames(signature)];
         if (cpp)
         {
-            card.Classes.Add(StyleClasses.DocumentationCard);
-        }
-        if (count > 1 && (cpp || help.Signatures.Any(s => s.Fits is not null)))
-        {
-            int top = Math.Clamp(overload - (InfoCard.MostOverloads / 2), 0, Math.Max(0, count - InfoCard.MostOverloads));
-            for (int i = top; i < Math.Min(count, top + InfoCard.MostOverloads); i++)
-            {
-                SignatureInformation each = help.Signatures[i];
-                bool fits = each.Fits != false;
-                int parameter = fits ? each.ActiveParameter ?? help.ActiveParameter ?? -1 : -1;
-                int index = i;
-                card.AddOverload(each.Label, each.Code, language, fits, parameter, chosen: i == overload,
-                    span: cpp ? CppTemplateParameter(each, parameter) : null,
-                    select: cpp ? () => Step(index - chosen) : null);
-            }
-            card.AddText($"Overload {overload + 1} of {Numbers.Said(count)}");
-        }
-        else if (cpp)
-        {
-            card.AddOverload(signature.Label, signature.Code, language, fits: true, active, span: CppTemplateParameter(signature, active));
+            DrawCpp(help, signature, overload, active, names);
         }
         else
         {
-            card.AddServed(signature.Label, signature.Code, language);
-        }
-        List<string> names = [.. ParameterNames(signature)];
-        JsonElement? documentation = signature.Parameters is { } parameters && active >= 0 && active < parameters.Count
-            && Shapes.Text(parameters[active].Documentation).Length > 0 ? parameters[active].Documentation : signature.Documentation;
-        string about = Shapes.Text(documentation);
-        if (cpp && cppDescription is { } article && !CppCompletionPresentation.HasProse(about))
-        {
-            card.AddCompletionReference(article.Summary, article.Reference, () => popups.Place(card, context.Caret, above: true));
-        }
-        else if (about.Length > 0)
-        {
-            string text = SentencesApart(about, names);
-            if (language == Languages.Language.CSharp && documentation is { ValueKind: JsonValueKind.Object } markup && !HoverMarkdown.IsPlain(markup))
+            if (count > 1 && help.Signatures.Any(s => s.Fits is not null))
             {
-                card.AddMarkdown(text, rich: true);
+                int top = Math.Clamp(overload - (InfoCard.MostOverloads / 2), 0, Math.Max(0, count - InfoCard.MostOverloads));
+                for (int i = top; i < Math.Min(count, top + InfoCard.MostOverloads); i++)
+                {
+                    SignatureInformation each = help.Signatures[i];
+                    bool fits = each.Fits != false;
+                    int parameter = fits ? each.ActiveParameter ?? help.ActiveParameter ?? -1 : -1;
+                    card.AddOverload(each.Label, each.Code, language, fits, parameter, chosen: i == overload);
+                }
+                card.AddText($"Overload {overload + 1} of {Numbers.Said(count)}");
             }
-            else if (cpp && documentation is { ValueKind: JsonValueKind.Object } cppMarkup && !HoverMarkdown.IsPlain(cppMarkup))
+            else
             {
-                card.AddCompletionMarkdown(text);
+                card.AddServed(signature.Label, signature.Code, language);
+            }
+            JsonElement? parameterDoc = ParameterDocumentation(signature, active);
+            JsonElement? documentation = Shapes.Text(parameterDoc).Length > 0 ? parameterDoc : signature.Documentation;
+            if (Shapes.Text(documentation) is { Length: > 0 } about)
+            {
+                string text = SentencesApart(about, names);
+                if (language == Languages.Language.CSharp && documentation is { ValueKind: JsonValueKind.Object } markup && !HoverMarkdown.IsPlain(markup))
+                {
+                    card.AddMarkdown(text, rich: true);
+                }
+                else
+                {
+                    card.AddText(text);
+                }
+            }
+        }
+        card.IsVisible = true;
+        Tell(signature.Label, count > 1 ? $"overload {overload + 1} of {Numbers.Said(count)}" : null, ParameterLabel(signature, active));
+    }
+
+    private void DrawCpp(SignatureHelp help, SignatureInformation signature, int overload, int active, IReadOnlyList<string> names)
+    {
+        card.Classes.Add(StyleClasses.DocumentationCard);
+        Languages.Language language = Languages.Language.Cpp;
+        if (help.Signatures.Count > 1)
+        {
+            card.AddCppOverloads(overload, help.Signatures.Count, index =>
+            {
+                SignatureInformation each = help.Signatures[index];
+                bool fits = each.Fits != false;
+                int parameter = fits ? each.ActiveParameter ?? help.ActiveParameter ?? -1 : -1;
+                card.AddOverload(each.Label, each.Code, language, fits, parameter, chosen: index == overload,
+                    span: CppTemplateParameter(each, parameter), select: () => Step(index - chosen), compact: true);
+            }, Step);
+        }
+        else
+        {
+            card.AddOverload(signature.Label, signature.Code, language, fits: true, active, span: CppTemplateParameter(signature, active), compact: true);
+        }
+        string summary = Shapes.Text(signature.Documentation);
+        if (CppCompletionPresentation.HasProse(summary))
+        {
+            card.AddSectionDivider();
+            Describe(signature.Documentation, summary);
+        }
+        else if (cppDescription is { } reference)
+        {
+            string? overloadSummary = reference.Article.ForOverload(reference.Member, reference.Receiver, signature.Label);
+            card.AddCppReference(reference.Article, overloadSummary, help.Signatures.Count > 1, Relayout);
+        }
+
+        JsonElement? parameterDoc = ParameterDocumentation(signature, active);
+        if (Shapes.Text(parameterDoc) is { Length: > 0 } detail && detail != summary)
+        {
+            card.AddCompletionSection(ParameterLabel(signature, active) is { } label ? $"Parameter · {label}" : "Active parameter");
+            Describe(parameterDoc, detail);
+        }
+
+        void Describe(JsonElement? documentation, string text)
+        {
+            text = SentencesApart(text, names);
+            if (documentation is { ValueKind: JsonValueKind.Object } markup && !HoverMarkdown.IsPlain(markup))
+            {
+                card.AddCppSymbolDocumentation(text, Relayout);
             }
             else
             {
                 card.AddText(text);
             }
         }
-        card.IsVisible = true;
-        Tell(signature.Label, count > 1 ? $"overload {overload + 1} of {Numbers.Said(count)}" : null, ParameterLabel(signature, active));
+
+        void Relayout() => popups.Place(card, context.Caret, above: true);
     }
+
+    private static JsonElement? ParameterDocumentation(SignatureInformation signature, int active) =>
+        signature.Parameters is { } parameters && active >= 0 && active < parameters.Count ? parameters[active].Documentation : null;
 
     private static bool IsCppTemplateSignature(SignatureInformation signature) => CppTemplateParameter(signature, 0) is not null;
 

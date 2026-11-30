@@ -416,6 +416,11 @@ public sealed record WorkspaceSymbolParams(string Query);
 
 public sealed record DocumentSymbolParams(TextDocumentIdentifier TextDocument);
 
+public sealed record ClangAstParams(TextDocumentIdentifier TextDocument, LspRange Range);
+
+/// <summary>A clangd AST node. Only structured source and declaration information is read.</summary>
+public sealed record ClangAstNode(string? Role, string? Kind, string? Detail, LspRange? Range, IReadOnlyList<ClangAstNode>? Children);
+
 public sealed record FoldingRangeParams(TextDocumentIdentifier TextDocument);
 
 /// <summary>A symbol found by name across the workspace.</summary>

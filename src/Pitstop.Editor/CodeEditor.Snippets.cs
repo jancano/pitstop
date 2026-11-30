@@ -5,7 +5,7 @@ using Pitstop.Text;
 namespace Pitstop.Editor;
 
 /// <summary>A live template being filled in: each variable in turn has all its places selected, so what is typed fills
-/// every one, Tab (or Enter) goes on to the next and Shift+Tab back, and after the last the caret goes to the
+/// every one, Tab goes on to the next and Shift+Tab back, and after the last the caret goes to the
 /// template's end. Escape, a caret that leaves the variable or another document shown ends it. Each place is boxed
 /// while it lasts, and the document carries it through edits by its anchors, which its end takes away.</summary>
 public sealed partial class CodeEditor
@@ -22,7 +22,42 @@ public sealed partial class CodeEditor
     {
         EndSnippet();
         string eol = document.LineEnding;
-        // A template is written with '\n'; in a CRLF file each such break grows by one, and every place after it moves on.
+        ApplyEdits([new TextEdit(replace.Start, replace.Length, LineEndings.In(inserted.Text, eol))]);
+        SelectSnippet(replace, inserted, eol);
+    }
+
+    /// <summary>Inserts a template as part of the key that triggered it, while that key and its snapshot are still current.</summary>
+    public void FormatSnippetAt(TextSnapshot asked, TextRange replace, Snippet inserted)
+    {
+        if (formattedKey is null || !ReferenceEquals(document.Snapshot, asked) || IsReadOnly || selections.HasMultiple)
+        {
+            return;
+        }
+        EndSnippet();
+        string eol = document.LineEnding;
+        TextRange first = inserted.Fields.FirstOrDefault() is [{ } stop, ..] ? stop : inserted.End;
+        SelectionSet after = SelectionSet.Single(new Selection(Placed(first.Start), Placed(first.End)));
+        JoinFormatting(asked, [new TextEdit(replace.Start, replace.Length, LineEndings.In(inserted.Text, eol))], after);
+        SelectSnippet(replace, inserted, eol);
+
+        int Placed(int offset) => replace.Start + LineEndings.In(inserted.Text[..offset], eol).Length;
+    }
+
+    private void SelectSnippet(TextRange replace, Snippet inserted, string eol)
+    {
+        int at = replace.Start;
+        TextRange end = TextRange.FromBounds(Placed(inserted.End.Start) + at, Placed(inserted.End.End) + at);
+        // A place grows with what is typed at either end of it; the end, once empty, goes along with what is typed at it.
+        snippet = new Session(
+            [.. inserted.Fields.Select(f => f.Select(r => document.RangeAt(TextRange.FromBounds(Placed(r.Start) + at, Placed(r.End) + at), AnchorGravity.Before, AnchorGravity.After)).ToList())],
+            document.RangeAt(end, AnchorGravity.Before, AnchorGravity.After, empty: AnchorGravity.After))
+        {
+            Insertion = document.NextUndo,
+            ContinuationPrefix = inserted.ContinuationPrefix,
+        };
+        StepField(1);
+
+        // Every place after a break in a template written with '\n' moves as the break grows in a CRLF file.
         int Placed(int offset)
         {
             int grown = 0;
@@ -35,14 +70,6 @@ public sealed partial class CodeEditor
             }
             return offset + grown;
         }
-        ApplyEdits([new TextEdit(replace.Start, replace.Length, LineEndings.In(inserted.Text, eol))]);
-        int at = replace.Start;
-        TextRange end = TextRange.FromBounds(Placed(inserted.End.Start) + at, Placed(inserted.End.End) + at);
-        // A place grows with what is typed at either end of it; the end, once empty, goes along with what is typed at it.
-        snippet = new Session(
-            [.. inserted.Fields.Select(f => f.Select(r => document.RangeAt(TextRange.FromBounds(Placed(r.Start) + at, Placed(r.End) + at), AnchorGravity.Before, AnchorGravity.After)).ToList())],
-            document.RangeAt(end, AnchorGravity.Before, AnchorGravity.After, empty: AnchorGravity.After));
-        StepField(1);
     }
 
     /// <summary>Ends the template being filled in, if one is, its places no longer carried.</summary>
@@ -58,12 +85,19 @@ public sealed partial class CodeEditor
     /// <summary>Tab, Shift+Tab, Enter and Escape while a template is filled in; false for any other action.</summary>
     private bool RunSnippetKey(string action)
     {
-        if (snippet is null)
+        if (snippet is not { Current: >= 0 } session)
         {
             return false;
         }
         switch (action)
         {
+            case EditorActions.NewLine when session.ContinuationPrefix is { } prefix:
+                List<AnchoredRange> field = session.Fields[session.Current];
+                // Tab selects a whole field. Enter there appends a line after its existing text.
+                SelectionSet at = selections.With(selection => field.Any(range => range.Start == selection.Start && range.End == selection.End)
+                    ? Selection.At(selection.End) : selection);
+                Apply(TextEditing.Insert(document.Snapshot, at, document.LineEnding + prefix, EditKind.Other));
+                return true;
             case EditorActions.Indent or EditorActions.NewLine:
                 StepField(1);
                 return true;
@@ -129,25 +163,45 @@ public sealed partial class CodeEditor
             foreach (AnchoredRange field in session.Fields[f])
             {
                 TextRange place = field.Range;
-                if (place.End > text.Length)
+                if (place.End > text.Length || place.End < frameStart || place.Start > frameEnd)
                 {
                     continue;
                 }
-                int line = text.GetLineFromOffset(place.Start);
-                if (line != text.GetLineFromOffset(place.End) || IsHidden(line))
+                int firstLine = text.GetLineFromOffset(place.Start);
+                for (int index = 0; index < rowsShown.Count; index++)
                 {
-                    continue;
+                    RowSpan row = rowsShown[index];
+                    if (row.End < place.Start)
+                    {
+                        continue;
+                    }
+                    if (row.Start > place.End)
+                    {
+                        break;
+                    }
+                    int start = Math.Max(row.Start, place.Start);
+                    int end = Math.Min(row.End, place.End);
+                    if (row.Line > firstLine && session.ContinuationPrefix is { } prefix)
+                    {
+                        LineSpan line = text.GetLine(row.Line);
+                        if (line.Length >= prefix.Length && text.GetText(line.Start, prefix.Length) == prefix)
+                        {
+                            start = Math.Max(start, line.Start + prefix.Length);
+                        }
+                    }
+                    if (start > end || (start == end && (end != place.End || (!row.IsLast && end == row.End)
+                        || (row.Row != 0 && end == row.Start && place.Length != 0))))
+                    {
+                        continue;
+                    }
+                    LineView view = ViewOf(text, row);
+                    Gap[] gaps = GapsOn(row);
+                    double from = left + row.Indent;
+                    double x1 = from + XWith(view, gaps, start - row.Start, StandsAfterHints(start));
+                    double x2 = Math.Max(x1 + 2, from + XWith(view, gaps, end - row.Start, StandsAfterHints(end)));
+                    double y = ((frameRow + index) * metrics.LineHeight) - scroll.Y;
+                    context.DrawRectangle(null, pen, new Rect(x1 - 1, y + 1, x2 - x1 + 2, metrics.LineHeight - 2), 2, 2);
                 }
-                (int row, double start) = Place(text, place.Start, beforeWrap: false);
-                (int endRow, double end) = Place(text, place.End, beforeWrap: true);
-                if (row != endRow)
-                {
-                    continue;
-                }
-                double x1 = left + start;
-                double x2 = Math.Max(x1 + 2, left + end);
-                double y = (row * metrics.LineHeight) - scroll.Y;
-                context.DrawRectangle(null, pen, new Rect(x1 - 1, y + 1, x2 - x1 + 2, metrics.LineHeight - 2), 2, 2);
             }
         }
     }
@@ -157,6 +211,8 @@ public sealed partial class CodeEditor
     {
         public List<List<AnchoredRange>> Fields { get; } = fields;
         public AnchoredRange End { get; } = end;
+        public object? Insertion { get; init; }
+        public string? ContinuationPrefix { get; init; }
         public int Current { get; set; } = -1;
 
         public void Remove()

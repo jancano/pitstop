@@ -191,6 +191,189 @@ public sealed class CppNativeLanguageTests
     }
 
     [AvaloniaFact]
+    public void Typing_three_slashes_generates_doxygen_from_the_next_cpp_declaration()
+    {
+        (string folder, _) = Configure("headers", "cxx23");
+        string source = """
+            using NoResult = void;
+
+            struct Writer {
+                TRIGGER
+                int write(int amount, const char* label);
+                TRIGGER
+                void write(const char* message);
+                TRIGGER
+                NoResult clear(int count);
+                TRIGGER
+                Writer(int capacity);
+                TRIGGER
+                void ignored(int);
+            };
+
+            TRIGGER
+            template<class T, int N>
+            T pick(const T (&values)[N], int index) { return values[index]; }
+
+            TRIGGER
+            auto apply(int (*callback)(int), int value) -> int;
+
+            TRIGGER
+            [[nodiscard]]
+            int read(int code);
+
+            TRIGGER
+            auto reset(bool active) { if (active) return; }
+
+            TRIGGER
+            auto pending(int later);
+
+            TRIGGER
+            int member = 0;
+
+            /// Existing documentation.
+            TRIGGER
+            int documented(int already);
+
+            TRIGGER
+            int rapid(int late);
+            """.Replace("TRIGGER", "", StringComparison.Ordinal).ReplaceLineEndings("\r\n");
+        TestFolders.Write(folder, "main.cpp", source);
+        MainWindow window = Ui.OpenFolder(folder, languageServer: false, autosaves: false);
+        try
+        {
+            OpenDocument document = Open(window, "main.cpp");
+            _ = Ready(window, document);
+            CodeEditor editor = window.EditorArea.CodeEditor;
+            TypeAbove("int write(int", "    ", @"\param amount", @"\param label", @"\return");
+            Ui.Run(window, EditorActions.Undo);
+            Assert.Equal(source.Replace("    \r\n    int write(int", "    //\r\n    int write(int", StringComparison.Ordinal), document.Text.Snapshot.ToString());
+            Assert.False(editor.IsInSnippet);
+            Ui.Run(window, EditorActions.Redo);
+            Assert.Contains("    /// \\return \r\n    int write(int", document.Text.Snapshot.ToString(), StringComparison.Ordinal);
+
+            TypeAbove("void write(const", "    ", @"\param message");
+            window.KeyTextInput("Writes a message.");
+            ContinueField("    ");
+            window.KeyTextInput("Uses the report's formatter.");
+            TabTo(@"    /// \param message ");
+            ContinueField("    ");
+            window.KeyTextInput("Text to write.");
+            Ui.Press(window, "shift TAB");
+            Selection continuedSummary = editor.Selections.Primary;
+            const string Summary = "Writes a message.\r\n    /// Uses the report's formatter.";
+            Assert.Equal(Summary, document.Text.Snapshot.GetText(continuedSummary.Start, continuedSummary.End - continuedSummary.Start));
+            ContinueField("    ");
+            Assert.Contains(Summary + "\r\n    /// \r\n    /// \\param message", document.Text.Snapshot.ToString(), StringComparison.Ordinal);
+            Ui.Run(window, EditorActions.Undo);
+            Assert.True(editor.IsInSnippet);
+            Ui.Press(window, "TAB");
+            Selection continuedParameter = editor.Selections.Primary;
+            Assert.Equal("\r\n    /// Text to write.", document.Text.Snapshot.GetText(continuedParameter.Start, continuedParameter.End - continuedParameter.Start));
+            Ui.Press(window, "TAB");
+            Assert.False(editor.IsInSnippet);
+            Assert.Contains("    /// \\param message \r\n    /// Text to write.\r\n    void write", document.Text.Snapshot.ToString(), StringComparison.Ordinal);
+
+            TypeAbove("NoResult clear(", "    ", @"\param count");
+            TypeAbove("Writer(int capacity)", "    ", @"\param capacity");
+            TypeAbove("void ignored(", "    ");
+            TypeAbove("template<class", "", @"\tparam T", @"\tparam N", @"\param values", @"\param index", @"\return");
+            window.KeyTextInput("Selects an element.");
+            TabTo(@"/// \tparam T ");
+            window.KeyTextInput("Element type.");
+            Ui.Press(window, "shift TAB");
+            Selection summarySelection = editor.Selections.Primary;
+            Assert.Equal("Selects an element.", document.Text.Snapshot.GetText(summarySelection.Start, summarySelection.End - summarySelection.Start));
+            window.KeyTextInput("Returns an element by index.");
+            Ui.Press(window, "TAB");
+            Selection typeSelection = editor.Selections.Primary;
+            Assert.Equal("Element type.", document.Text.Snapshot.GetText(typeSelection.Start, typeSelection.End - typeSelection.Start));
+            TabTo(@"/// \tparam N ");
+            window.KeyTextInput("Array length.");
+            TabTo(@"/// \param values ");
+            window.KeyTextInput("Source array.");
+            TabTo(@"/// \param index ");
+            window.KeyTextInput("Zero-based index.");
+            TabTo(@"/// \return ");
+            window.KeyTextInput("The element at index.");
+            ContinueField("");
+            window.KeyTextInput("The caller supplies a valid index.");
+            Ui.Press(window, "TAB");
+            Assert.False(editor.IsInSnippet);
+            Assert.Contains("/// Returns an element by index.\r\n/// \\tparam T Element type.\r\n/// \\tparam N Array length.\r\n"
+                + "/// \\param values Source array.\r\n/// \\param index Zero-based index.\r\n/// \\return The element at index.\r\n"
+                + "/// The caller supplies a valid index.\r\n"
+                + "template<class T, int N>", document.Text.Snapshot.ToString(), StringComparison.Ordinal);
+
+            TypeAbove("auto apply(", "", @"\param callback", @"\param value", @"\return");
+            TypeAbove("[[nodiscard]]", "", @"\param code", @"\return");
+            TypeAbove("auto reset(", "", @"\param active");
+            TypeAbove("auto pending(", "", @"\param later");
+
+            TypeAboveLiteral("int member = 0;", "///");
+            TypeAboveLiteral("int documented(", "///");
+            TypeAboveLiteral("int rapid(", "///manual", typeAfter: "manual");
+
+            void GoAbove(string declaration)
+            {
+                TextSnapshot text = document.Text.Snapshot;
+                int line = text.GetLineFromOffset(At(document, declaration));
+                Assert.True(line > 0, declaration);
+                editor.GoTo(text.GetPosition(text.GetLine(line - 1).End));
+                editor.Focus();
+            }
+
+            void TypeAbove(string declaration, string indent, params string[] tags)
+            {
+                GoAbove(declaration);
+                int summary = editor.CaretPosition.Line;
+                window.KeyTextInput("/");
+                window.KeyTextInput("/");
+                window.KeyTextInput("/");
+                string expected = indent + "/// \r\n" + string.Concat(tags.Select(tag => indent + "/// " + tag + " \r\n")) + indent + declaration;
+                Ui.WaitFor(() => document.Text.Snapshot.ToString().Contains(expected, StringComparison.Ordinal),
+                    () => $"Doxygen above {declaration}. Source:\n{document.Text.Snapshot}", TimeSpan.FromSeconds(10));
+                Assert.Equal(new TextPosition(summary, indent.Length + 4), editor.CaretPosition);
+                Assert.True(editor.IsInSnippet);
+            }
+
+            void TabTo(string expected)
+            {
+                Ui.Press(window, "TAB");
+                Assert.True(editor.IsInSnippet);
+                TextPosition caret = editor.CaretPosition;
+                Assert.Equal(expected, document.Text.Snapshot.GetLineText(caret.Line));
+                Assert.Equal(expected.Length, caret.Column);
+            }
+
+            void ContinueField(string indent)
+            {
+                TextSnapshot before = document.Text.Snapshot;
+                int line = before.GetLineFromOffset(editor.Selections.Primary.End);
+                Ui.Press(window, "ENTER");
+                Assert.True(editor.IsInSnippet);
+                Assert.Equal(new TextPosition(line + 1, indent.Length + 4), editor.CaretPosition);
+                Assert.Equal(indent + "/// ", document.Text.Snapshot.GetLineText(line + 1));
+            }
+
+            void TypeAboveLiteral(string declaration, string expected, string? typeAfter = null)
+            {
+                GoAbove(declaration);
+                window.KeyTextInput("///");
+                if (typeAfter is not null)
+                {
+                    window.KeyTextInput(typeAfter);
+                }
+                Ui.Settle();
+                Assert.Contains(expected + "\r\n" + declaration, document.Text.Snapshot.ToString(), StringComparison.Ordinal);
+            }
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
     public void Cpp_completion_groups_overloads_and_uses_offline_documentation()
     {
         (string folder, _) = Configure("headers", "cxx23");
@@ -208,6 +391,8 @@ public sealed class CppNativeLanguageTests
                 std::vector<int> items;
                 items.push_back(10);
                 items.reserve(32);
+                int value = 10;
+                items.push_back(value);
                 project::vector local;
                 local.push_back(10);
             }
@@ -229,6 +414,16 @@ public sealed class CppNativeLanguageTests
             Assert.Contains("const_reference x", window.Assist.ItemDocumentation, StringComparison.Ordinal);
             Assert.Contains("value_type &&x", window.Assist.ItemDocumentation, StringComparison.Ordinal);
             Capture(window, "completion-overloads");
+
+            ChooseVariant(window.Assist.ItemCard!, "value_type &&x");
+            Assert.Contains("Selected overload", window.Assist.ItemDocumentation, StringComparison.Ordinal);
+            Assert.Contains("moved into the new element", window.Assist.ItemDocumentation, StringComparison.Ordinal);
+            Assert.DoesNotContain("copy of value", window.Assist.ItemDocumentation, StringComparison.Ordinal);
+            Capture(window, "push-back-move");
+            ChooseVariant(window.Assist.ItemCard!, "const_reference x");
+            Assert.Contains("copy of value", window.Assist.ItemDocumentation, StringComparison.Ordinal);
+            Assert.DoesNotContain("moved into the new element", window.Assist.ItemDocumentation, StringComparison.Ordinal);
+            Capture(window, "push-back-copy");
 
             Button more = Assert.Single(window.Assist.ItemCard!.GetVisualDescendants().OfType<Button>(),
                 button => AutomationProperties.GetName(button) == "More documentation");
@@ -261,8 +456,15 @@ public sealed class CppNativeLanguageTests
             Assert.Contains("value_type &&x", window.Assist.SignatureText, StringComparison.Ordinal);
             Assert.Equal(2, window.Assist.SignatureCard!.GetVisualDescendants().OfType<ColouredCode>().Count(code => code.Marked is not null));
             Assert.True(window.Assist.StepsOverloads);
+            ChooseVariant(window.Assist.SignatureCard!, "const_reference x");
+            Assert.Contains("copy of value", window.Assist.SignatureText, StringComparison.Ordinal);
+            ChooseVariant(window.Assist.SignatureCard!, "value_type &&x");
+            Assert.Contains("moved into the new element", window.Assist.SignatureText, StringComparison.Ordinal);
             Capture(window, "call-overloads");
             Ui.Press(window, "Escape");
+
+            ExpectHover("items.push_back(10)", "moved into the new element");
+            ExpectHover("items.push_back(value)", "copy of value");
 
             Complete("items.reserve", "reserve", "cppreference");
             Assert.Contains("void reserve(size_type n)", window.Assist.ItemDocumentation, StringComparison.Ordinal);
@@ -274,6 +476,19 @@ public sealed class CppNativeLanguageTests
             Assert.DoesNotContain("cppreference", window.Assist.ItemDocumentation, StringComparison.Ordinal);
             Assert.Same(lsp, window.Session.Cpp!.For(document)!.Lsp);
 
+            static void ChooseVariant(Control card, string signature) =>
+                Ui.Click(Assert.Single(card.GetVisualDescendants().OfType<Button>(),
+                    button => AutomationProperties.GetName(button)?.Contains(signature, StringComparison.Ordinal) == true));
+
+            void ExpectHover(string call, string description)
+            {
+                Place(window, document, call, "items.push".Length);
+                Ui.Run(window, AppActions.QuickDocumentation);
+                Ui.WaitFor(() => window.Assist.HoverText?.Contains(description, StringComparison.Ordinal) == true,
+                    () => $"offline overload documentation for {call}. Actual hover: {window.Assist.HoverText}", TimeSpan.FromSeconds(15));
+                Ui.Press(window, "Escape");
+            }
+
             void Complete(string expression, string member, string description)
             {
                 Place(window, document, expression, expression.Length);
@@ -281,6 +496,150 @@ public sealed class CppNativeLanguageTests
                 Ui.WaitFor(() => window.Assist.CompletionChosen?.Trim() == member
                     && window.Assist.ItemDocumentation?.Contains(description, StringComparison.Ordinal) == true,
                     () => $"documentation for {expression}. Actual card: {window.Assist.ItemDocumentation}", TimeSpan.FromSeconds(20));
+            }
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void Cpp_overload_cards_show_the_selected_declarations_own_documentation()
+    {
+        (string folder, _) = Configure("headers", "cxx23");
+        TestFolders.Write(folder, "main.cpp", """
+            struct ReportError {};
+
+            struct Report {
+                /// Writes an event number to the report.
+                /// \param event The number assigned to the event.
+                void write(int event) const {}
+
+                /// Writes a text message to the report.
+                /// \param message The text to append to the report.
+                /// \throws ReportError If the report is closed.
+                void write(const char* message) const {}
+
+                /// Writes an event with its status code.
+                void write(int event, int code) const {}
+            };
+
+            int main() {
+                Report report;
+                report.write(42);
+                report.write("Ready");
+            }
+            """);
+        MainWindow window = Ui.OpenFolder(folder, width: 1320, height: 760, languageServer: false, autosaves: false);
+        try
+        {
+            OpenDocument document = Open(window, "main.cpp");
+            _ = Ready(window, document);
+            Place(window, document, """report.write("Ready")""", "report.wr".Length);
+            Ui.Run(window, AppActions.Complete);
+            Ui.WaitFor(() => window.Assist.ItemDocumentation?.Contains("3 overloads", StringComparison.Ordinal) == true,
+                () => $"A grouped write completion. Actual card: {window.Assist.ItemDocumentation}", TimeSpan.FromSeconds(20));
+            Assert.Single(window.Assist.CompletionLabels, label => label.Trim() == "write");
+
+            Select(window.Assist.ItemCard!, "(int event)");
+            ExpectEvent(window.Assist.ItemDocumentation);
+            Ui.Run(window, AppActions.KeysIn(AppActions.NextOverload));
+            Assert.DoesNotContain("Writes an event number", window.Assist.ItemDocumentation, StringComparison.Ordinal);
+            Select(window.Assist.ItemCard!, "const char *message");
+            ExpectMessage(window.Assist.ItemDocumentation);
+            Assert.Contains("(const char *message) const -> void", window.Assist.ItemDocumentation, StringComparison.Ordinal);
+            Capture(window, "completion-overload-docs");
+            Ui.Press(window, "Escape");
+
+            Place(window, document, "report.write(42)", "report.write(".Length);
+            Ui.Run(window, AppActions.ParameterInfo);
+            Ui.WaitFor(() => window.Assist.SignatureText?.Contains("The number assigned to the event", StringComparison.Ordinal) == true,
+                () => $"Call documentation for the integer overload. Actual card: {window.Assist.SignatureText}");
+            Ui.Click(Assert.Single(window.Assist.SignatureCard!.GetVisualDescendants().OfType<Button>(),
+                button => AutomationProperties.GetName(button) == "Next overload"));
+            Assert.DoesNotContain("Writes an event number", window.Assist.SignatureText, StringComparison.Ordinal);
+            Select(window.Assist.SignatureCard!, "const char *message");
+            ExpectMessage(window.Assist.SignatureText);
+            Capture(window, "call-overload-docs");
+            Ui.Press(window, "Escape");
+
+            Place(window, document, """report.write("Ready")""", "report.wri".Length);
+            Ui.Run(window, AppActions.QuickDocumentation);
+            Ui.WaitFor(() => window.Assist.HoverText?.Contains("If the report is closed", StringComparison.Ordinal) == true,
+                () => $"Hover for the invoked overload. Actual card: {window.Assist.HoverText}");
+            ExpectMessage(window.Assist.HoverText);
+            Assert.Contains("void write(const char *message) const", window.Assist.HoverText, StringComparison.Ordinal);
+            Capture(window, "hover-overload-docs");
+        }
+        finally
+        {
+            window.Close();
+        }
+
+        static void Select(Control card, string signature) =>
+            Ui.Click(Assert.Single(card.GetVisualDescendants().OfType<Button>(),
+                button => AutomationProperties.GetName(button)?.Contains(signature, StringComparison.Ordinal) == true));
+
+        static void ExpectEvent(string? text)
+        {
+            Assert.Contains("Writes an event number", text, StringComparison.Ordinal);
+            Assert.Contains("The number assigned to the event", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("Writes a text message", text, StringComparison.Ordinal);
+        }
+
+        static void ExpectMessage(string? text)
+        {
+            Assert.Contains("Writes a text message", text, StringComparison.Ordinal);
+            Assert.Contains("Parameters", text, StringComparison.Ordinal);
+            Assert.Contains("The text to append", text, StringComparison.Ordinal);
+            Assert.Contains("Exceptions", text, StringComparison.Ordinal);
+            Assert.Contains("ReportError", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("Writes an event number", text, StringComparison.Ordinal);
+            Assert.DoesNotContain(@"\param", text, StringComparison.Ordinal);
+            Assert.DoesNotContain(@"\throws", text, StringComparison.Ordinal);
+        }
+    }
+
+    [AvaloniaFact]
+    public void Cpp_completion_joins_the_standard_using_reference_and_preserves_name_only_insertion()
+    {
+        (string folder, _) = Configure("headers", "cxx23");
+        TestFolders.Write(folder, "main.cpp", """
+            #include <cstdio>
+            int main() {
+                std::printf("ok %d\n", 1);
+                std::pri
+                return 0;
+            }
+            """);
+        MainWindow window = Ui.OpenFolder(folder, width: 1240, height: 760, languageServer: false, autosaves: false);
+        try
+        {
+            OpenDocument document = Open(window, "main.cpp");
+            _ = Ready(window, document);
+            CodeEditor editor = window.EditorArea.CodeEditor;
+            int name = document.Text.Snapshot.ToString().LastIndexOf("std::pri", StringComparison.Ordinal) + "std::".Length;
+
+            Complete(3);
+            Assert.Single(window.Assist.CompletionLabels, label => label.Trim() == "printf");
+            Assert.Contains("Provided by <cstdio>", window.Assist.ItemDocumentation, StringComparison.Ordinal);
+            Assert.Contains("int printf(", window.Assist.ItemDocumentation, StringComparison.Ordinal);
+            Capture(window, "completion-printf");
+            Ui.ClickButton(window.Assist.ItemCard!, "Insert name only");
+            string bare = document.Text.Snapshot.ToString();
+            Assert.Contains("std::printf\n", bare.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+
+            Complete("printf".Length);
+            Ui.Press(window, "Enter");
+            Assert.StartsWith("printf(const char", document.Text.Snapshot.GetText(name, 17), StringComparison.Ordinal);
+
+            void Complete(int characters)
+            {
+                editor.GoTo(document.Text.Snapshot.GetPosition(name + characters));
+                Ui.Run(window, AppActions.Complete);
+                Ui.WaitFor(() => window.Assist.ItemDocumentation?.Contains("Writes formatted text to stdout", StringComparison.Ordinal) == true,
+                    () => $"local printf documentation. Actual card: {window.Assist.ItemDocumentation}", TimeSpan.FromSeconds(20));
             }
         }
         finally

@@ -851,7 +851,7 @@ public partial class MainWindow : IdeWindow
         Dock.WhyUnserved = window => !ManagedDevelopment && NativeProduct.ManagedToolWindow(window.Id)
             ? "This tool window is available only in the managed development profile."
             : window.Serves.WhyNot(session.Folder is null ? null : session.Holds);
-        Dock.Add(new Docking.ToolWindow(ToolWindowIds.Explorer, "Project Explorer", IconKeys.Explorer, Explorer, Docking.ToolAnchor.LeftTop)
+        Dock.Add(new Docking.ToolWindow(ToolWindowIds.Explorer, ManagedDevelopment ? "Project Explorer" : "Explorer", IconKeys.Explorer, Explorer, Docking.ToolAnchor.LeftTop)
         {
             Serves = ToolWindowServes.EveryFolder,
             Action = AppActions.FocusExplorer,
@@ -1347,9 +1347,10 @@ public partial class MainWindow : IdeWindow
     /// <summary>The status bar and the title follow the file shown.</summary>
     private void UpdateStatus()
     {
+        UpdateNativeReadiness();
         status.ShowFile(Editors.Active, Folder, Editors.CodeEditor, LanguageLabel());
-        if (Editors.Active is { } file && session.Cpp is { } cpp && cpp.AnalysisContextsFor(file.Path).Skip(1).Any()
-            && cpp.TargetFor(file.Path) is { } target)
+        if (Editors.Active is { Diff: null, Tool: null, Language.Service: Languages.LanguageService.Clangd } file
+            && session.Cpp is { } cpp && cpp.TargetFor(file.Path) is { } target && cpp.AnalysisContextsFor(file.Path).Any())
         {
             status.ShowNativeContext(target);
         }
@@ -1374,7 +1375,7 @@ public partial class MainWindow : IdeWindow
         string language = Editors.Active is { Diff: null, Tool: null } file ? file.Language.Name : string.Empty;
         if (Editors.Active is { Diff: null, Tool: null } native && native.Language.Service == Languages.LanguageService.Clangd)
         {
-            return session.Cpp?.Label(native) is { } label ? $"{language} · {label}" : language;
+            return session.Cpp?.StatusLabel(native) is { } label ? $"{language} · {label}" : language;
         }
         if (Editors.Active is { Diff: null, Tool: null } active && Web.WebLanguages.LanguageOf(active.Path) is not null)
         {

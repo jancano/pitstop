@@ -25,7 +25,7 @@ internal sealed class NativePackageDialog : IdeWindow
     private readonly TextBlock packageSource = new() { Classes = { StyleClasses.Muted, StyleClasses.Caption } };
     private readonly TextBlock packageFacts = new() { Classes = { StyleClasses.Muted, StyleClasses.Caption }, TextWrapping = TextWrapping.Wrap, IsVisible = false };
     private readonly EmptyState packageEmpty = new("Select a package to see its details.");
-    private readonly EmptyState catalogEmpty = new("Refresh the catalog to browse packages.");
+    private readonly EmptyState catalogEmpty = new("Reading local package recipes…");
     private readonly XmakeWorkspaceSession session;
     private readonly Func<string, bool> hasUnsavedChanges;
     private readonly XrepoService service = new();
@@ -132,6 +132,7 @@ internal sealed class NativePackageDialog : IdeWindow
         recipeVersions.IsVisible = false;
 
         refresh = Button("Refresh Catalog", () => RefreshAsync(update: false));
+        ToolTip.SetTip(refresh, "Read the package recipes already on disk");
         downloadIndex = Button("Refresh Official Index", DownloadIndexAsync);
         updateSources = Button("Update Repositories", () => RefreshAsync(update: true));
         inspect = Button("Read Package Details", InspectAsync);
@@ -351,11 +352,22 @@ internal sealed class NativePackageDialog : IdeWindow
         apply.Bind(IsVisibleProperty, preview.GetObservable(IsVisibleProperty));
         DockPanel.SetDock(review, Dock.Bottom);
         pages.Chosen += (_, page) => SelectPage(page);
+        catalogEmpty.ActionRequested += (_, _) => SelectPage("Sources");
         SelectPage("Discover");
         Content = DialogFooter.Page(new DockPanel { Children = { pageBar, review, pageHost } },
             DialogFooter.Bar(DialogFooter.Listed(cancel, apply, restore), status));
-        status.Text = "Refresh the catalog to list packages in configured local repositories.";
+        status.Text = "Reading local package repositories…";
         WorkspaceChanged(null, EventArgs.Empty);
+        Opened += (_, _) => IdeErrors.Observe(ReadLocalCatalogOnOpenAsync());
+    }
+
+    private async Task ReadLocalCatalogOnOpenAsync()
+    {
+        await RefreshAsync(update: false);
+        if (!closed)
+        {
+            Filter();
+        }
     }
 
     internal void RevealInstallation(NativePackageInstallation package)
@@ -491,7 +503,8 @@ internal sealed class NativePackageDialog : IdeWindow
         catalog.ItemsSource = matches;
         catalogCount.Text = $"{matches.Length} of {packages.Length} packages";
         catalogEmpty.IsVisible = matches.Length == 0;
-        catalogEmpty.Text = packages.Length == 0 ? "Refresh the catalog to browse packages." : "No packages match your search and filters.";
+        catalogEmpty.Text = packages.Length == 0 ? "No local package recipes are available." : "No packages match your search and filters.";
+        catalogEmpty.Offer(packages.Length == 0 ? "xrepo.sources" : null, "View Package Sources");
     }
 
     private void ClearPlan()

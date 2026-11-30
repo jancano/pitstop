@@ -6,6 +6,32 @@ namespace Pitstop.UnitTests.Lsp;
 public sealed class CppLibraryDocumentationTests
 {
     [Theory]
+    [InlineData("void push_back(const_reference x)", "copy of value")]
+    [InlineData("push_back(value_type &&x) -> void", "moved into the new element")]
+    [InlineData("void push_back(int const & x)", "copy of value")]
+    [InlineData("void push_back(int&& x)", "moved into the new element")]
+    public void Numbered_vector_descriptions_follow_the_signature_even_when_clangd_uses_aliases(string signature, string expected)
+    {
+        CppReferenceDocumentation.Article article = Assert.IsType<CppReferenceDocumentation.Article>(
+            CppReferenceDocumentation.MemberArticle("std::vector<int>", "push_back"));
+        Assert.Contains(expected, article.ForOverload("push_back", "std::vector<int>", signature), StringComparison.Ordinal);
+        Assert.Contains("end of the container", article.Summary, StringComparison.Ordinal);
+        Assert.Null(article.ForOverload("push_back", "std::vector<int>", "void push_back(int x)"));
+        Assert.Null(article.ForOverload("push_back", "std::vector<bool>", signature));
+    }
+
+    [Fact]
+    public void A_signature_without_member_qualifiers_cannot_choose_between_const_and_mutable_overloads()
+    {
+        CppReferenceIndex.Overload[] both = [
+            new(1, "T& at(size_type pos);", "Mutable element."),
+            new(2, "const T& at(size_type pos) const;", "Constant element."),
+        ];
+        Assert.Null(CppReferenceOverloads.Find(both, "at", "std::vector<int>", "at(size_type index) -> reference"));
+        Assert.Equal("Constant element.", CppReferenceOverloads.Find(both, "at", "std::vector<int>", "const T& at(size_type index) const"));
+    }
+
+    [Theory]
     [InlineData("push_back", "end of the container")]
     [InlineData("reserve", "capacity")]
     public void A_confirmed_standard_receiver_recovers_member_documentation_without_a_hover_header(string member, string summary)
@@ -93,6 +119,19 @@ public sealed class CppLibraryDocumentationTests
         public: constexpr void push_back(value_type &&__x)
         ```
         """;
+
+    [Theory]
+    [InlineData("[vector.modifiers], modifiers")]
+    [InlineData(@"\[vector.modifiers\], modifiers")]
+    public void A_standard_section_marker_allows_the_overload_documentation_in_hover(string marker)
+    {
+        string hover = VectorPushBack.Replace("value_type && __x (aka int &&)", "const_reference __x (aka const int &)", StringComparison.Ordinal)
+            .Replace("push_back(value_type &&__x)", "push_back(const_reference __x)", StringComparison.Ordinal)
+            .Replace("\n---\n```cpp", $"\n{marker}\n\n---\n```cpp", StringComparison.Ordinal);
+        IReadOnlyList<Markdown.Block> blocks = CppLibraryDocumentation.AddMissingSummary(Markdown.Parse(hover));
+        Assert.Contains(blocks.OfType<Markdown.Paragraph>(), block => block.Text.Contains("copy of value", StringComparison.Ordinal));
+        Assert.DoesNotContain(blocks.OfType<Markdown.Paragraph>(), block => block.Text.Contains("moved into the new element", StringComparison.Ordinal));
+    }
 
     private const string UtilityMove = """
         ### function `move`

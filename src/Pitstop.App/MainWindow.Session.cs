@@ -129,6 +129,7 @@ public partial class MainWindow
         StopInGodotEditor = StopInGodotEditorAsync,
         PlaysInGodotEditor = () => PlaysInGodotEditor,
         PreferXmake = () => PreferXmakeBuild,
+        OpenNativeToolchains = OpenNativeToolchains,
     };
 
     /// <summary>Opens a folder, or a solution (.sln, .slnx) or C# project (.csproj) over its folder, as the workspace (a
@@ -354,6 +355,7 @@ public partial class MainWindow
                 if (session == next)
                 {
                     Explorer.FollowXmake();
+                    UpdateNativeReadiness();
                 }
             };
         }

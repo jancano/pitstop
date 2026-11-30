@@ -124,5 +124,13 @@ public sealed class XmakeOperationsTests
         Assert.Equal(XmakeDiagnosticSeverity.Warning, diagnostics[2].Severity);
         Assert.Contains("referenced by link-error.cpp:2", diagnostics[3].Message, StringComparison.Ordinal);
         Assert.All(diagnostics.Skip(3), diagnostic => Assert.Null(diagnostic.Path));
+
+        const string log = "  error: C:/source files/main.cpp:12: warning: unused variable";
+        XmakeBuildOutput.Header warning = Assert.IsType<XmakeBuildOutput.Header>(XmakeBuildOutput.ReadHeader(log));
+        Assert.Equal(XmakeDiagnosticSeverity.Warning, warning.Severity);
+        XmakeBuildOutput.SourceLocation source = Assert.IsType<XmakeBuildOutput.SourceLocation>(warning.Source);
+        Assert.Equal((12, 1), (source.Line, source.Column));
+        Assert.Equal("C:/source files/main.cpp:12", log.Substring(source.Start, source.Length));
+        Assert.Null(XmakeBuildOutput.ReadHeader("[ 23%]: <demo> compiling.debug error-helper.cpp"));
     }
 }

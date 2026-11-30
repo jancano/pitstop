@@ -37,6 +37,7 @@ public sealed record BuildRunParts(
     Func<RunConfiguration, CancellationToken, Task<string?>>? PrepareAspire = null)
 {
     public Func<bool>? PreferXmake { get; init; }
+    internal Action? OpenNativeToolchains { get; init; }
 
     /// <summary>Shows a Compose project in the Containers window, chosen there, as a container run comes up.</summary>
     public Action<string>? Reveal { get; init; }
@@ -133,6 +134,7 @@ public sealed partial class BuildRunController
     /// <summary>The problem the build's last line began, kept from Problems until a line that doesn't go on with its
     /// message, so a message of several lines is one problem, listed once however often MSBuild repeats it.</summary>
     private Problem? reading;
+    private string? readingHeader;
 
     /// <summary>The files the build's problems name, each as the disk spells it, found once a build.</summary>
     private readonly Dictionary<string, string> builtPaths = new(StringComparer.Ordinal);
@@ -210,6 +212,7 @@ public sealed partial class BuildRunController
             if (!continued)
             {
                 ReadProblem();
+                readingHeader = next is null ? null : line;
             }
             reading = next;
             if (BuildOutput.Made(line) is { } assembly)
@@ -475,6 +478,7 @@ public sealed partial class BuildRunController
         xmakeProblems = null;
         session.Problems.Clear();
         reading = null;
+        readingHeader = null;
         builtTexts = null;
         builtPaths.Clear();
         builtLines.Clear();
@@ -731,8 +735,13 @@ public sealed partial class BuildRunController
         if (reading is { } read && Placed(Chosen(read)) is var problem && !session.Problems.Contains(problem))
         {
             session.Problems.Add(problem);
+            if (readingHeader is { } header)
+            {
+                parts.Views.Build.AssociateProblem(problem, header);
+            }
         }
         reading = null;
+        readingHeader = null;
     }
 
     /// <summary>A build's problem with why global.json's SDK does not build its project, where that is what it says.</summary>
@@ -911,6 +920,10 @@ public sealed partial class BuildRunController
     {
         List<Problem> problems = session.Problems;
         parts.Views.Problems.Show(problems);
+        if (parts.Views.Build.SelectedProblem is { } selected)
+        {
+            parts.Views.Problems.RevealBuildDiagnostic(selected);
+        }
         if (parts.Dock[ToolWindowIds.Problems] is { } problemsWindow)
         {
             problemsWindow.Title = problems.Count == 0 ? "Problems" : $"Problems {Numbers.Said(problems.Count)}";

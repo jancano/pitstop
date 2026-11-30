@@ -120,6 +120,12 @@ public partial class MainWindow
             Words = ["Solution View", "Xmake View", "Files View", "File System View", "Show Files on Disk"],
         });
         ActionButtons.Bind(Explorer.ViewSwitchButton, A.SwitchExplorerView, actions, id => Request(id));
+        Explorer.ViewChosen += (_, view) =>
+        {
+            Explorer.ShowView(view);
+            explorerView = view;
+            KeepWorkspace();
+        };
 
         static string? Holds(ExplorerNode row) => NewGoesIn(row) is { } into ? ExplorerNode.KeptOut(into) : $"Nothing new goes in {row.Name}";
         static string? Referencing(ExplorerNode row) => row.Kind == NodeKind.Project && !row.IsProgram ? row.Path

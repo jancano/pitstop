@@ -21,7 +21,18 @@ internal sealed partial class CodeCompletion
         }
     }
 
-    private CompletionItem SelectedItem(CompletionRow row) => row.Variants?.FirstOrDefault(item => CompletionItem.Same(item, cppVariant)) ?? row.Item;
+    private CompletionItem SelectedItem(CompletionRow row) => row.HeaderReference is { } alternative && CompletionItem.Same(alternative.Item, cppVariant)
+        ? alternative.Item : row.Variants?.FirstOrDefault(item => CompletionItem.Same(item, cppVariant)) ?? row.Item;
+
+    private void InsertNameOnly(CompletionRow row)
+    {
+        if (completion.IsVisible && completion.Selected is { HeaderReference: { } header } current && CompletionItem.Same(current.Item, row.Item))
+        {
+            cppVariant = header.Item;
+            Editor.Focus();
+            IdeErrors.Observe(Commit());
+        }
+    }
 
     internal bool StepsOverloads => completion.IsVisible && completion.Selected?.Variants is { Count: > 1 };
 
@@ -31,9 +42,12 @@ internal sealed partial class CodeCompletion
         {
             return;
         }
-        int current = Array.IndexOf(variants.ToArray(), SelectedItem(row));
+        int current = VariantIndex(variants);
         SelectVariant(variants[(current + by + variants.Count) % variants.Count]);
     }
+
+    private int VariantIndex(IReadOnlyList<CompletionItem> variants) =>
+        Enumerable.Range(0, variants.Count).FirstOrDefault(index => CompletionItem.Same(variants[index], cppVariant));
 
     private void SelectVariant(CompletionItem item)
     {
@@ -51,7 +65,7 @@ internal sealed partial class CodeCompletion
             itemCard.IsVisible = false;
             return;
         }
-        if (row.Variants is null || !row.Variants.Any(item => CompletionItem.Same(item, cppVariant)))
+        if (!CompletionItem.Same(row.HeaderReference?.Item, cppVariant) && row.Variants?.Any(item => CompletionItem.Same(item, cppVariant)) != true)
         {
             cppVariant = null;
         }
@@ -124,12 +138,17 @@ internal sealed partial class CodeCompletion
         Languages.Language language = context.Editors.Active?.Language ?? Languages.Language.Cpp;
         if (row.Variants is { Count: > 1 } variants)
         {
-            itemCard.AddCppCompletionSignature(CppCompletionPresentation.Name(item), language);
+            int chosen = VariantIndex(variants);
+            itemCard.AddCompletionSection($"{CppCompletionPresentation.Name(item)} · {variants.Count} overloads");
+            itemCard.AddCppOverloads(chosen, variants.Count, index =>
+            {
+                CompletionItem variant = variants[index];
+                itemCard.AddOverload(CppCompletionPresentation.OverloadLabel(variant), null, language, fits: true, parameter: -1,
+                    chosen: index == chosen, select: () => SelectVariant(variant), compact: true);
+            }, StepOverload);
+            itemCard.AddSectionDivider();
         }
-        else
-        {
-            itemCard.AddCppCompletionSignature(CppCompletionPresentation.Signature(item), language);
-        }
+        itemCard.AddCppCompletionSignature(CppCompletionPresentation.Signature(item), language);
 
         if (CppCompletionPresentation.Import(item) is { } import)
         {
@@ -137,8 +156,16 @@ internal sealed partial class CodeCompletion
             itemCard.AddCode(import, language);
         }
         string documentation = Shapes.Text(item.Documentation);
-        (string Header, string Summary, string Reference)? reference = owner is null ? null : CppReferenceDocumentation.FindMember(owner, CppCompletionPresentation.Name(item));
-        if (reference is { } article)
+        string name = CppCompletionPresentation.Name(item);
+        CppReferenceDocumentation.Article? article = owner is null ? null : CppReferenceDocumentation.MemberArticle(owner, name);
+        (string Summary, string Reference)? manual = null;
+        if (row.HeaderReference is { Header: { } header })
+        {
+            itemCard.AddText($"Provided by {header}");
+            manual = CppLibraryDocumentation.DescribeFunction(header, name, inStd: true);
+            article = CppReferenceDocumentation.StandardArticle(header, name);
+        }
+        else if (article is not null)
         {
             itemCard.AddText($"{owner} · {article.Header}");
         }
@@ -155,26 +182,26 @@ internal sealed partial class CodeCompletion
             }
             else
             {
-                itemCard.AddCompletionMarkdown(documentation);
+                itemCard.AddCppSymbolDocumentation(documentation, () => popups.PlaceBeside(itemCard, completion));
             }
         }
-        else if (reference is { } indexed)
+        else if (manual is { } indexed)
         {
-            itemCard.AddCompletionReference(indexed.Summary, indexed.Reference, () => popups.PlaceBeside(itemCard, completion));
+            itemCard.AddCompletionReference(indexed.Summary, indexed.Reference, Relayout);
+        }
+        else if (article is not null)
+        {
+            string? detail = article.ForOverload(name, owner, CppCompletionPresentation.Signature(item));
+            itemCard.AddCppReference(article, detail, row.Variants is { Count: > 1 }, Relayout);
         }
 
-        if (row.Variants is { Count: > 1 } overloads)
+        if (row.HeaderReference is { Item.TextEdit: { } plain } && row.Item.TextEdit?.NewText != plain.NewText)
         {
-            int chosen = Array.IndexOf(overloads.ToArray(), SelectedItem(row));
-            int top = Math.Clamp(chosen - (InfoCard.MostOverloads / 2), 0, Math.Max(0, overloads.Count - InfoCard.MostOverloads));
-            itemCard.AddCompletionSection($"{overloads.Count} overloads");
-            foreach (CompletionItem variant in overloads.Skip(top).Take(InfoCard.MostOverloads))
-            {
-                itemCard.AddOverload(CppCompletionPresentation.Signature(variant), null, language, fits: true, parameter: -1,
-                    chosen: CompletionItem.Same(variant, SelectedItem(row)), select: () => SelectVariant(variant));
-            }
+            itemCard.AddCompletionAction("Insert name only", () => InsertNameOnly(row));
         }
         itemCard.IsVisible = true;
-        popups.PlaceBeside(itemCard, completion);
+        Relayout();
+
+        void Relayout() => popups.PlaceBeside(itemCard, completion);
     }
 }

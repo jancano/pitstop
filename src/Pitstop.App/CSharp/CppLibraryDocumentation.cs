@@ -21,7 +21,19 @@ internal static class CppLibraryDocumentation
         }
 
         bool inStd = signature.Text.StartsWith("// In namespace std\n", StringComparison.Ordinal);
-        (string Summary, string Reference)? documentation = (kind == "function " ? (header, name) : default) switch
+        (string Summary, string Reference)? documentation = kind == "function " ? DescribeFunction(header, name, inStd) : null;
+        if ((documentation ?? CppReferenceDocumentation.Find(header, kind, name, signature.Text)) is not { } entry)
+        {
+            return blocks;
+        }
+
+        return entry.Summary.Length != 0
+            ? [.. blocks.Take(2), new Markdown.Paragraph(entry.Summary), new Markdown.Paragraph(entry.Reference), .. blocks.Skip(2)]
+            : [.. blocks.Take(2), new Markdown.Paragraph(entry.Reference), .. blocks.Skip(2)];
+    }
+
+    internal static (string Summary, string Reference)? DescribeFunction(string header, string name, bool inStd) =>
+        (header, name) switch
         {
             ("<cstdio>" or "<stdio.h>", "printf") => ("Writes formatted text to `stdout`. Conversions such as `%d` use the arguments after the format string. Returns the character count, or a negative value if output fails.", PrintfReference),
             ("<cstdio>" or "<stdio.h>", "fprintf") => ("Writes formatted text to the supplied stream. Returns the character count, or a negative value if output fails.", PrintfReference),
@@ -36,20 +48,12 @@ internal static class CppLibraryDocumentation
             ("<memory>", "make_shared_for_overwrite") when inStd => ("Returns a `std::shared_ptr` to a default-initialized object or array. Write a value before reading any scalar that default initialization leaves uninitialized.", SharedReference),
             _ => null,
         };
-        if ((documentation ?? CppReferenceDocumentation.Find(header, kind, name, signature.Text)) is not { } entry)
-        {
-            return blocks;
-        }
-
-        return entry.Summary.Length != 0
-            ? [.. blocks.Take(2), new Markdown.Paragraph(entry.Summary), new Markdown.Paragraph(entry.Reference), .. blocks.Skip(2)]
-            : [.. blocks.Take(2), new Markdown.Paragraph(entry.Reference), .. blocks.Skip(2)];
-    }
 
     private static bool IsSignatureDetail(Markdown.Block block) => block switch
     {
         Markdown.Rule or Markdown.Paragraph { Text: "Parameters:" } => true,
-        Markdown.Paragraph paragraph => Markdown.Inlines(paragraph.Text) is [Markdown.Words { Text: "→ " }, Markdown.CodeSpan],
+        Markdown.Paragraph paragraph => CppCommentDocumentation.IsStandardSection(paragraph.Text)
+            || Markdown.Inlines(paragraph.Text) is [Markdown.Words { Text: "→ " }, Markdown.CodeSpan],
         Markdown.Listing { Ordered: false } list => list.Items.All(item => item is [Markdown.Paragraph parameter]
             && Markdown.Inlines(parameter.Text) is [Markdown.CodeSpan]),
         _ => false,

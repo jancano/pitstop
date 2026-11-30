@@ -454,6 +454,13 @@ public sealed partial class DebugController
         }
         LineSpan span = text.GetLine(line);
         string source = text.GetText(span.Start, span.Length);
+        // A stop's variables are a snapshot of the frame. Avoid placing them next to a statement
+        // that could be declaring or changing the value at the current instruction.
+        if (source.AsSpan().IndexOfAny('=', '{', '(') >= 0 || source.Contains("++", StringComparison.Ordinal)
+            || source.Contains("--", StringComparison.Ordinal))
+        {
+            return [];
+        }
         List<string> found = [];
         HashSet<string> seen = new(StringComparer.Ordinal);
         for (int at = 0; at < source.Length && found.Count < 4;)
@@ -473,6 +480,6 @@ public sealed partial class DebugController
                 found.Add($"{token} = {VariableNode.Cut(value)}");
             }
         }
-        return found.Count == 0 ? [] : [new LineAnnotation(line, string.Join("    ", found), LineAnnotationLook.Muted)];
+        return found.Count == 0 ? [] : [new LineAnnotation(line, "At pause · " + string.Join("    ", found), LineAnnotationLook.Muted)];
     }
 }

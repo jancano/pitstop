@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Pitstop.App.ToolWindows;
 using Pitstop.App.Workspace;
 using Pitstop.Core;
 using Pitstop.Text;
@@ -42,6 +43,7 @@ public sealed partial class BuildRunController
         {
             xmakeProblems = null;
             session.Problems.Clear();
+            parts.Views.Build.ClearBuildFailure();
             ShowProblems();
         }
     }
@@ -119,10 +121,11 @@ public sealed partial class BuildRunController
             }
             if (!session.IsEnded)
             {
-                parts.Views.Build.Append($"\n{outcome.Message}\n");
+                parts.Views.Build.Append($"\n{outcome.Message}\n", error: outcome.Status is BuildStatus.Failed or BuildStatus.NotStarted);
                 parts.Views.Build.SetRunning(false);
-                work.Tell(outcome.Succeeded, outcome.Message);
-                parts.Say(outcome.Message, Place(outcome));
+                string summary = ShowXmakeFailure(outcome, subject, operation?.Snapshot) ?? outcome.Message;
+                work.Tell(outcome.Succeeded, summary);
+                parts.Say(summary, Place(outcome));
                 if (ShowsBuildResults(outcome))
                 {
                     parts.Dock.Show(ToolWindowIds.Build);
@@ -159,6 +162,7 @@ public sealed partial class BuildRunController
                 lastXmakeBuild = (kind, [.. targets]);
                 builtLines.Clear();
                 XmakeBuildOutput output = xmakeOutput = new(snapshot.Root);
+                parts.Views.Build.Links.NativeBuildRoot = snapshot.Root;
                 XmakeConfiguration config = snapshot.Configuration;
                 parts.Views.Build.Append($"{verb} {subject} ({config.Mode}, {config.Platform} {config.Architecture})\n");
                 Stopwatch duration = Stopwatch.StartNew();
@@ -188,7 +192,12 @@ public sealed partial class BuildRunController
                 {
                     return new(BuildStatus.Stopped, $"{verb} results discarded because {obsolete} {time}") { Output = [.. builtLines] };
                 }
-                List<Problem> problems = NativeProblems(output.Complete(), $"{subject} ({config.Mode})");
+                IReadOnlyList<XmakeDiagnostic> diagnostics = output.Complete();
+                List<Problem> problems = NativeProblems(diagnostics, $"{subject} ({config.Mode})");
+                for (int index = 0; index < diagnostics.Count; index++)
+                {
+                    parts.Views.Build.AssociateProblem(problems[index], output.OriginalHeader(diagnostics[index]));
+                }
                 if (code != 0 && !problems.Any(problem => problem.Severity == ProblemSeverity.Error))
                 {
                     problems.Add(new(ProblemSeverity.Error, $"Xmake ended with {ExitCodes.Said(code)}. See the Build output for details.", null, null, default, subject));
@@ -205,6 +214,44 @@ public sealed partial class BuildRunController
                 };
             }
         }
+    }
+
+    private string? ShowXmakeFailure(BuildOutcome outcome, string subject, XmakeWorkspace? workspace)
+    {
+        if (outcome.Status != BuildStatus.Failed || workspace is null || workspace != xmakeProblems)
+        {
+            return null;
+        }
+        Problem? first = outcome.Problems.FirstOrDefault(problem => problem.Severity == ProblemSeverity.Error && problem.Path is not null)
+            ?? outcome.Problems.FirstOrDefault(problem => problem.Severity == ProblemSeverity.Error);
+        if (first is null)
+        {
+            return null;
+        }
+        string error = first.Message.Split('\n', 2)[0];
+        string scope = $"Build failed · {subject} · {workspace.Configuration.Mode}";
+        string? location = null;
+        Action? navigate = null;
+        if (first.Path is { } path)
+        {
+            string file = PathNames.Within(path, workspace.Root) ? Path.GetRelativePath(workspace.Root, path) : Path.GetFileName(path);
+            location = $"{file}:{first.Position.Line + 1}:{first.Position.Column + 1}";
+            string[] owners = [.. workspace.Targets.Where(target => target.SourceFiles.Any(source => PathNames.Same(source, path)))
+                .Select(target => target.Name)];
+            if (owners.Length != 0)
+            {
+                scope += $" · {Plural.Noun(owners.Length, "Source target")} {string.Join(", ", owners)}";
+            }
+            navigate = () => parts.Navigate?.Invoke(path, first.Position);
+        }
+        parts.Views.Build.ShowBuildFailure(scope, error, location, navigate, () =>
+        {
+            Problem selected = parts.Views.Build.SelectedProblem ?? first;
+            parts.Views.Problems.Reveal(ProblemsTab.Build, problem => ReferenceEquals(problem, selected));
+            parts.Views.Build.RevealProblem(selected);
+            parts.Dock.Show(ToolWindowIds.Problems);
+        });
+        return location is null ? $"Build failed · {error}" : $"{location} · {error}";
     }
 
     private static List<Problem> NativeProblems(IReadOnlyList<XmakeDiagnostic> diagnostics, string project)
@@ -256,7 +303,7 @@ public sealed partial class BuildRunController
             ProcessStartInfo start = XmakeOperations.Run(snapshot, chosen.XmakeTarget, CommandLine.Split(arguments ?? chosen.Arguments), chosen.WorkingDirectory);
             if (chosen.BuildBeforeLaunch && await BuildXmakeAsync(BuildKind.Build, [chosen.XmakeTarget], BuildCause.BeforeLaunch, work.Stopping, operation) is { Succeeded: false } failed)
             {
-                return Said(failed.Message);
+                return failed.Status == BuildStatus.Failed ? failed.Message : Said(failed.Message);
             }
             if (!operation.IsCurrent || work.IsStopped || session.IsEnded)
             {

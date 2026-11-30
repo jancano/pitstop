@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using Pitstop.Core;
 using Pitstop.Editor;
 using Pitstop.Text;
+using Pitstop.Xmake;
 
 namespace Pitstop.App.ToolWindows;
 
@@ -65,6 +66,8 @@ public sealed partial class ConsoleLinks : IHighlighter
 
     /// <summary>Lines whose links wait on a path being asked, read again once its answer lands.</summary>
     private readonly HashSet<string> waiting = new(StringComparer.Ordinal);
+
+    internal bool IsResolving(string line) => waiting.Contains(line);
 
     /// <summary>Whether the line being read waits on a path being asked.</summary>
     private bool waited;
@@ -130,6 +133,8 @@ public sealed partial class ConsoleLinks : IHighlighter
     /// <summary>Whether any path to a file is a link (hidden); a console links only frames and compiler messages.</summary>
     public bool FilePaths { get; init; }
 
+    internal string? NativeBuildRoot { get; set; }
+
     /// <summary>For output of programs in containers, where an address one names as its own (where it says it listens, <see
     /// cref="WebAddress.OnItsOwnMachine"/>) is reached from here, given the container its line's log prefix names (Compose's
     /// <c>web-1</c>) or null: null where it is published nowhere, then no link. Asked off the window's thread once for each
@@ -159,6 +164,7 @@ public sealed partial class ConsoleLinks : IHighlighter
         {
             reachedBy = null;
             mappedBy = null;
+            NativeBuildRoot = null;
         }
         ForgetFound();
     }
@@ -354,6 +360,11 @@ public sealed partial class ConsoleLinks : IHighlighter
             Group path = godot.Groups["path"];
             Claim(found, new FoundLink(path.Index, godot.Groups["line"].Index + godot.Groups["line"].Length - path.Index,
                 new FileLink(raised, Position(godot.Groups["line"], null)) { CompiledLines = CSharp.ServerPlaces.CountedApart(raised) }));
+        }
+        else if (NativeBuildRoot is { } root && XmakeBuildOutput.ReadHeader(line)?.Source is { } location
+            && XmakeBuildOutput.FullSourcePath(root, location.Path) is { } nativePath && Resolve(nativePath) is { } nativeSource)
+        {
+            Claim(found, new FoundLink(location.Start, location.Length, new FileLink(nativeSource, new(location.Line - 1, location.Column - 1))));
         }
         else if (Compiler().Match(line, skip, line.Length - skip) is { Success: true } message && Resolve(message.Groups["path"].Value, project: ProjectOf(line)) is { } source)
         {

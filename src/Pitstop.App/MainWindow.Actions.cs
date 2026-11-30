@@ -145,7 +145,7 @@ public partial class MainWindow
     private void GiveToolbarButtons()
     {
         ToolButtons.Give(MenuButton, IconKeys.Menu, "Main menu", keys: true);
-        ToolButtons.Give(BuildButton, IconKeys.Build, "Build solution", keys: true);
+        ToolButtons.Give(BuildButton, IconKeys.Build, ManagedDevelopment ? "Build solution" : "Build workspace", keys: true);
         ToolButtons.Give(RunButton, IconKeys.Run, "Run", keys: true, mark: StyleClasses.ToolbarRun);
         ToolButtons.Give(DebugButton, IconKeys.Debug, "Debug", keys: true, mark: StyleClasses.ToolbarDebug);
         ToolButtons.Give(ProfileButton, IconKeys.Profile, "Profile", keys: true);
@@ -527,10 +527,12 @@ public partial class MainWindow
     }
 
     private bool PreferXmakeBuild => session.Xmake is { IsXmake: true } && (!Explorer.HasSolutionView
-        || Explorer.ViewShown == ExplorerViewKind.Xmake || Explorer.ViewShown == ExplorerViewKind.Files && Configuration?.IsXmake == true);
+        || Explorer.ViewShown is ExplorerViewKind.Xmake or ExplorerViewKind.Modules
+        || Explorer.ViewShown == ExplorerViewKind.Files && Configuration?.IsXmake == true);
 
     private bool UsesXmake(ActionContext context) => context.ExplorerRow is { } row
-        ? row.Kind is NodeKind.XmakeWorkspace or NodeKind.XmakeTarget : PreferXmakeBuild;
+        ? row.Kind is NodeKind.XmakeWorkspace or NodeKind.XmakeTarget || Explorer.ViewShown is ExplorerViewKind.Xmake or ExplorerViewKind.Modules
+        : PreferXmakeBuild;
 
     private IReadOnlyList<string> SelectedXmakeTargets(ActionContext context)
     {

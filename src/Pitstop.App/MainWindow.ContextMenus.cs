@@ -62,6 +62,10 @@ public partial class MainWindow
         {
             Add(separator, Item(A.OpenInBrowser));
         }
+        if (active.Language.Service == Languages.LanguageService.Clangd && ModuleAtCaret() is not null)
+        {
+            Add(separator, Item(A.InspectModuleApi), Item(A.RevealModule));
+        }
         if (TestAt(active, editor.CaretPosition.Line) is { } test)
         {
             string name = test.Method ?? TypeNames.Short(test.Type);

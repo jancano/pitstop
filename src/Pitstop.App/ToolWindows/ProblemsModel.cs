@@ -142,6 +142,8 @@ public sealed class ProblemsModel
     /// <summary>Another row chosen (none when null), or the one chosen to be scrolled to (true).</summary>
     internal event EventHandler<bool>? ChosenRowChanged;
 
+    internal event EventHandler<Problem>? BuildDiagnosticChosen;
+
     /// <summary>The last build's problems.</summary>
     public ObservableCollection<Problem> Problems { get; } = [];
 
@@ -194,6 +196,23 @@ public sealed class ProblemsModel
 
     /// <summary>The problem row chosen, if one is.</summary>
     public Problem? Selected => chosen?.Problem;
+
+    internal void ChooseRow(ProblemRow? row)
+    {
+        ChosenRow = row;
+        if (Shown == ProblemsTab.Build && row?.Problem is { } problem)
+        {
+            BuildDiagnosticChosen?.Invoke(this, problem);
+        }
+    }
+
+    internal void RevealBuildDiagnostic(Problem diagnostic)
+    {
+        if (Problems.Any(problem => ReferenceEquals(problem, diagnostic)))
+        {
+            Reveal(ProblemsTab.Build, problem => ReferenceEquals(problem, diagnostic));
+        }
+    }
 
     /// <summary>What every tab shows of its problems: the severities left on and the text they hold; its rows, the counts
     /// on the tabs and the empty list's words follow it.</summary>
@@ -331,7 +350,14 @@ public sealed class ProblemsModel
         : null;
 
     /// <summary>A problem gone to, as a double-click, Enter or Go to does.</summary>
-    internal void GoTo(Problem problem) => Chosen?.Invoke(this, problem);
+    internal void GoTo(Problem problem)
+    {
+        if (Shown == ProblemsTab.Build && ReferenceEquals(Selected, problem))
+        {
+            BuildDiagnosticChosen?.Invoke(this, problem);
+        }
+        Chosen?.Invoke(this, problem);
+    }
 
     /// <summary>A problem's fixes asked for, from its row's menu.</summary>
     internal void Fix(Problem problem) => FixRequested?.Invoke(this, problem);
@@ -343,7 +369,10 @@ public sealed class ProblemsModel
     /// bar's link to it goes there; a filter that hides it is taken away.</summary>
     public void Reveal(ProblemsTab tab, Func<Problem, bool>? which = null)
     {
-        Shown = tab;
+        if (Shown != tab)
+        {
+            Shown = tab;
+        }
         if (which is not null && !rows.Any(r => r.Problem is { } shown && which(shown)) && ProblemsOf(tab).Any(p => which(p)))
         {
             Filter = ProblemFilter.Default with { Messages = Filter.Messages || ProblemsOf(tab).Any(p => which(p) && p.Severity == ProblemSeverity.Message) };

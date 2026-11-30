@@ -1,4 +1,7 @@
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless.XUnit;
+using Avalonia.VisualTree;
 using Pitstop.App.Containers;
 using Pitstop.App.ToolWindows;
 using Pitstop.Editor;
@@ -16,6 +19,36 @@ namespace Pitstop.Tests;
 public sealed class ConsoleSinkTests
 {
     private const string Prefix = "web | ";
+
+    [AvaloniaFact]
+    public void Build_filters_follow_streamed_diagnostics_and_buffer_eviction()
+    {
+        OutputView console = new(buildDiagnostics: true);
+        Window window = new() { Content = console, Width = 700, Height = 300 };
+        window.Show();
+        try
+        {
+            console.SetRunning(true);
+            Ui.Click(Assert.Single(console.GetVisualDescendants().OfType<ToggleButton>(), b => b.Name == "BuildFilterErrors"));
+            console.Append("building\n");
+            console.Append("some.cpp(3,2): error T001: first diagnostic\n");
+            Assert.Equal("some.cpp(3,2): error T001: first diagnostic\n", console.Editor.Document.Snapshot.ToString());
+            console.Append("another.cpp(2,1): warning T002: ignored by filter\n");
+            console.Append("some.cpp(4,1): error T003: last diagnostic");
+            console.SetRunning(false);
+            Assert.Contains("last diagnostic", console.Editor.Document.Snapshot.ToString(), StringComparison.Ordinal);
+            console.Limit = 48;
+            Assert.DoesNotContain("first diagnostic", console.Editor.Document.Snapshot.ToString(), StringComparison.Ordinal);
+            Assert.Contains("last diagnostic", console.Editor.Document.Snapshot.ToString(), StringComparison.Ordinal);
+            console.Clear();
+            Assert.Equal(string.Empty, console.Editor.Document.Snapshot.ToString());
+            Assert.False(Assert.Single(console.GetVisualDescendants().OfType<Button>(), b => b.Name == "BuildNextDiagnostic").IsEnabled);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
 
     /// <summary>A console shows a program's output whole and in order however it comes, a line with no break, one of
     /// ten megabytes, a flood past what it keeps, its colours and styles and nothing of other control sequences, as one

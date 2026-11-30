@@ -873,6 +873,10 @@ public sealed partial class CodeEditor : Control
     private void OnDocumentChanged(object? sender, DocumentChangedEventArgs e)
     {
         FollowLineShape(e);
+        if (e.Reason == ChangeReason.Undo && snippet?.Insertion is { } insertion && ReferenceEquals(document.NextRedo, insertion))
+        {
+            EndSnippet();
+        }
         // What was offered to choose among is the text left behind.
         CancelChoices();
         FollowUsages();

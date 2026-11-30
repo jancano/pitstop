@@ -1,4 +1,5 @@
 using Avalonia.Input;
+using Pitstop.App.Settings;
 using Pitstop.Editor;
 
 namespace Pitstop.App;
@@ -41,7 +42,14 @@ public partial class MainWindow
         ToolWindows.TerminalPanel panel = terminal = new ToolWindows.TerminalPanel(() => FolderHeld ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile))
         {
             ManagedDevelopment = ManagedDevelopment,
-            NativeTools = () => settings.EffectiveNativeTools,
+            NativeTools = () =>
+            {
+                AppSettings active = settings;
+                string? id = active.ActiveNativeToolchain;
+                string? name = active.NativeToolchains.FirstOrDefault(profile => profile.Id == id)?.Name
+                    ?? ManagedNativeToolchain.Installed(id)?.Definition.Name;
+                return (active.EffectiveNativeTools, name ?? (ManagedDevelopment ? null : "Automatic"));
+            },
         };
         panel.ActionRequested += (_, action) => Request(action);
         panel.CommandFailed += (_, _) => Cue(SoundCue.TerminalCommandFailed);

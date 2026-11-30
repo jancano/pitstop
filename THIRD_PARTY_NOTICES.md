@@ -944,11 +944,11 @@ DEALINGS IN THE SOFTWARE.
 
 ## cppreference standard library documentation
 
-`src/Pitstop.App/CSharp/CppReference.tsv.gz` contains names, article links and shortened introductions adapted from
+`src/Pitstop.App/CSharp/CppReference.tsv.gz` contains names, article links, shortened introductions and numbered overload descriptions adapted from
 the [cppreference.com contributors](https://en.cppreference.com/). The [offline HTML book release](https://github.com/PeterFeicht/cppreference-doc/releases)
 and its digest are recorded beside the index in `CppReference.source.json`.
-`tools/import-cppreference.py` links Doxygen tags to the source articles, removes HTML formatting and condenses the
-introductions. The derived documentation data is distributed under [CC BY-SA 3.0 Unported](https://creativecommons.org/licenses/by-sa/3.0/).
+`tools/import-cppreference.py` links Doxygen tags to source articles, removes HTML formatting, condenses prose and pairs numbered descriptions with declarations.
+The derived documentation data is distributed under [CC BY-SA 3.0 Unported](https://creativecommons.org/licenses/by-sa/3.0/).
 The license text is in `tools/Pitstop.Notices/Licenses/CC-BY-SA-3.0.txt`. Each hover links to the original article and its history.
 
 ## MSBuild's schemas

@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
@@ -466,7 +465,7 @@ public sealed class NativeDebuggerIdeTests
             string llvm = Environment.GetEnvironmentVariable("PITSTOP_TEST_LLVM_MINGW")!;
             string adapter = Environment.GetEnvironmentVariable(LldbDiscovery.AdapterVariable) ?? Path.Combine(llvm, "bin", "lldb-dap.exe");
             Inspect(adapter, "LLDB 23.1.6", "native-debug-settings");
-            Inspect(Path.Combine(root, "missing-lldb-dap.exe"), "Set PITSTOP_LLDB_DAP", "native-debug-missing-adapter");
+            Inspect(Path.Combine(root, "missing-lldb-dap.exe"), "Not found at the configured path", "native-debug-missing-adapter");
         }
         finally
         {
@@ -479,12 +478,11 @@ public sealed class NativeDebuggerIdeTests
             SettingsDialog dialog = window.ShowSettings();
             dialog.Page = SettingsDialog.NativeToolchainsPage;
             Ui.Settle();
-            Ui.ClickButton(dialog, "Detect Toolchains");
-            TextBlock report = dialog.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Name == "NativeToolchainReport");
+            Ui.ClickButton(dialog, "Check Paths");
+            TextBlock report = dialog.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Name == "NativeToolchainStatusLldbDap");
             Ui.WaitFor(() => report.Text?.Contains(expected, StringComparison.OrdinalIgnoreCase) == true,
                 () => report.Text ?? "native toolchain report", Limit);
-            ScrollViewer scroll = report.GetVisualAncestors().OfType<ScrollViewer>().First();
-            scroll.Offset = new Vector(0, Math.Max(0, scroll.Extent.Height - scroll.Viewport.Height));
+            report.BringIntoView();
             Capture(dialog, screenshot);
             dialog.Close();
         }

@@ -131,24 +131,79 @@ internal static partial class CppCompletionPresentation
             ? detail + " " + Name(item) : Name(item);
     }
 
-    internal static bool HasProse(string documentation) => !string.IsNullOrWhiteSpace(documentation) && !StandardSection().IsMatch(documentation.Trim());
+    internal static bool HasProse(string documentation) =>
+        !string.IsNullOrWhiteSpace(documentation) && !CppCommentDocumentation.IsStandardSection(documentation);
 
-    internal static CompletionRow[] Group(CompletionRow[] rows)
+    internal static string OverloadLabel(CompletionItem item)
+    {
+        string arguments = item.LabelDetails?.Detail ?? Name(item);
+        return item.Detail is { Length: > 0 } type ? $"{arguments} -> {type}" : arguments;
+    }
+
+    internal static bool StandardScopeAt(TextSnapshot text, int start)
+    {
+        const string qualifier = "std::";
+        int before = start - qualifier.Length;
+        if (before < 0 || start > text.Length || text.GetText(before, qualifier.Length) != qualifier)
+        {
+            return false;
+        }
+        if (before >= 2 && text.GetText(before - 2, 2) == "::")
+        {
+            before -= 2;
+        }
+        return before == 0 || !AssistContext.IsIdentifierChar(text[before - 1]) && text[before - 1] is not (':' or '.' or '>');
+    }
+
+    internal sealed record HeaderReference(string Header, CompletionItem Item);
+
+    /// <summary>The standard header can arrive on a separate reference row for the function's using declaration.</summary>
+    internal static CompletionRow[] JoinHeaderReferences(CompletionRow[] rows)
+    {
+        HashSet<int> joined = [];
+        for (int i = 0; i < rows.Length; i++)
+        {
+            CompletionItem reference = rows[i].Item;
+            if (reference.Kind != CompletionItemKind.Reference || reference.Command is not null || reference.Data is not null
+                || reference.InsertTextFormat == InsertTextFormat.Snippet || reference.TextEdit is not { } plain
+                || Name(reference) != plain.NewText || StandardHeader().Match(Shapes.Text(reference.Documentation).Trim()) is not { Success: true } header)
+            {
+                continue;
+            }
+            int[] matches = [.. Enumerable.Range(0, rows.Length).Where(index => IsCallableReference(rows[index].Item, reference, plain)).Take(2)];
+            if (matches is [int callable] && rows[callable].HeaderReference is null)
+            {
+                rows[callable] = rows[callable] with { HeaderReference = new HeaderReference(header.Groups[1].Value, reference) };
+                joined.Add(i);
+            }
+        }
+        return joined.Count == 0 ? rows : [.. rows.Where((_, index) => !joined.Contains(index))];
+    }
+
+    private static bool IsCallableReference(CompletionItem item, CompletionItem reference, LspTextEdit plain) =>
+        item.Kind == CompletionItemKind.Function && item.Command is null && item.Data is null
+        && Name(item) == plain.NewText && item.FilterText == reference.FilterText
+        && item.LabelDetails?.Description == reference.LabelDetails?.Description && item.TextEdit is { } edit && edit.Range == plain.Range
+        && (edit.NewText == plain.NewText || item.InsertTextFormat == InsertTextFormat.Snippet && edit.NewText.StartsWith(plain.NewText + "(", StringComparison.Ordinal))
+        && SameExtraEdits(item, reference);
+
+    internal static CompletionRow[] Group(CompletionRow[] rows, bool standardScope = false)
     {
         List<CompletionRow> grouped = [];
-        Dictionary<(string Label, string Filter, string? Scope, LspRange Range, string Edit, InsertTextFormat? Format), List<int>> seen = [];
+        Dictionary<(CompletionItemKind Kind, string Label, string Filter, string? Scope, LspRange Range, string Edit, InsertTextFormat? Format), List<int>> seen = [];
         foreach (CompletionRow row in rows)
         {
             CompletionItem item = row.Item;
-            if (item.Kind != CompletionItemKind.Method || item.Command is not null || item.Data is not null
+            if (item.Kind is not { } kind || (kind != CompletionItemKind.Method && (!standardScope || kind != CompletionItemKind.Function))
+                || row.HeaderReference is not null || item.Command is not null || item.Data is not null
                 || item.TextEdit is not { } edit || item.LabelDetails?.Detail is not { Length: > 0 })
             {
                 grouped.Add(row);
                 continue;
             }
 
-            (string Label, string Filter, string? Scope, LspRange Range, string Edit, InsertTextFormat? Format) key =
-                (Name(item), item.FilterText ?? Name(item), item.LabelDetails.Description, edit.Range, CallShape(item, edit.NewText), item.InsertTextFormat);
+            (CompletionItemKind Kind, string Label, string Filter, string? Scope, LspRange Range, string Edit, InsertTextFormat? Format) key =
+                (kind, Name(item), item.FilterText ?? Name(item), item.LabelDetails.Description, edit.Range, CallShape(item, edit.NewText), item.InsertTextFormat);
             if (!seen.TryGetValue(key, out List<int>? candidates))
             {
                 seen[key] = candidates = [];
@@ -174,18 +229,19 @@ internal static partial class CppCompletionPresentation
         (first.AdditionalTextEdits ?? []).SequenceEqual(second.AdditionalTextEdits ?? [])
         && (first.CommitCharacters ?? []).SequenceEqual(second.CommitCharacters ?? []);
 
-    // Clangd uses parameter labels as editable snippet placeholders. Compare the same call and traversal while retaining
-    // the selected variant's literal snippet. A meaningful default or a different number of arguments stays separate.
+    // Clangd completes calls with editable parameter labels. Recognize that pattern across arities while retaining
+    // the selected variant's literal snippet. Meaningful defaults or other edits still need to match exactly.
     private static string CallShape(CompletionItem item, string edit)
     {
         if (item.InsertTextFormat != InsertTextFormat.Snippet || edit.Length > 2048)
         {
             return edit;
         }
-        string signature = Name(item) + item.LabelDetails?.Detail;
+        string name = Name(item);
+        string signature = name + item.LabelDetails?.Detail;
         IReadOnlyList<(int Start, int Length)> parameters = Languages.SignatureLines.Parameters(signature);
         Snippet snippet = Snippet.FromProtocol(edit);
-        if (parameters.Count == 0 || snippet.Fields.Count != parameters.Count || snippet.End != new TextRange(snippet.Text.Length, 0))
+        if (snippet.Fields.Count != parameters.Count || snippet.End != new TextRange(snippet.Text.Length, 0))
         {
             return edit;
         }
@@ -202,7 +258,9 @@ internal static partial class CppCompletionPresentation
             shape.Append(snippet.Text.AsSpan(after, field.Start - after)).Append('$').Append(i + 1);
             after = field.End;
         }
-        return shape.Append(snippet.Text.AsSpan(after)).ToString();
+        string call = shape.Append(snippet.Text.AsSpan(after)).ToString();
+        string arguments = string.Join(", ", Enumerable.Range(1, parameters.Count).Select(at => $"${at}"));
+        return call == $"{name}({arguments})" ? name + "()" : call;
     }
 
     [GeneratedRegex(@"\AType: `?(std::[\w:]+(?:<[^`\r\n]{1,400}>)?)(?:\s*\*)?`?\s*\z", RegexOptions.CultureInvariant)]
@@ -211,6 +269,6 @@ internal static partial class CppCompletionPresentation
     [GeneratedRegex("""\A(?:#\s*include\s*(?:<[^>\r\n]+>|"[^"\r\n]+")|import\s+[:\w.]+;)\z""", RegexOptions.CultureInvariant)]
     private static partial Regex ImportDirective();
 
-    [GeneratedRegex(@"\A\[[a-z][a-z0-9_.]*\.[a-z0-9_.]+\](?:, [a-z][a-z ]*)?\z", RegexOptions.CultureInvariant)]
-    private static partial Regex StandardSection();
+    [GeneratedRegex(@"\AFrom `(<[a-zA-Z0-9_.]{1,60}>)`\z", RegexOptions.CultureInvariant)]
+    private static partial Regex StandardHeader();
 }

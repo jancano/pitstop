@@ -77,8 +77,35 @@ public sealed class CppLanguageService : IAsyncDisposable
         {
             return null;
         }
+        string? state = State ?? StatusLabel(document);
+        string? target = state == "clangd" ? compilation?.Context(document.Path) : null;
+        return string.IsNullOrEmpty(target) ? state : $"{state} · {target}";
+    }
+
+    internal string? StatusLabel(OpenDocument document)
+    {
+        if (!xmake.IsXmake)
+        {
+            return null;
+        }
         if (State is { } state)
         {
+            if (state == xmake.Problem && state != XmakeWorkspaceSession.TrustRequired)
+            {
+                return "Xmake unavailable";
+            }
+            if (state == xmake.Snapshot?.CompilationDatabaseProblem)
+            {
+                return "Compile commands unavailable";
+            }
+            if (state.StartsWith("clangd could not start", StringComparison.Ordinal) || state.StartsWith("clangd stopped", StringComparison.Ordinal))
+            {
+                return "clangd unavailable";
+            }
+            if (state.StartsWith("Switching C++ analysis", StringComparison.Ordinal))
+            {
+                return "Switching analysis…";
+            }
             return state;
         }
         if (compilation is { } active && session is not null)
@@ -89,7 +116,7 @@ public sealed class CppLanguageService : IAsyncDisposable
             {
                 return "clangd · no Xmake command for this file";
             }
-            return context.Length == 0 ? "clangd" : $"clangd · {context}";
+            return "clangd";
         }
         return null;
     }

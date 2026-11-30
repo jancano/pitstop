@@ -130,7 +130,6 @@ public sealed class XrepoPackageTests
             OpenDocument document = window.EditorArea.Active!;
             Assert.True(window.Perform(AppActions.NativePackages));
             Window dialog = Assert.Single(window.OwnedWindows, owned => owned.Title == "Xrepo Package Manager");
-            Ui.Click(Button("Refresh Catalog"));
             ListBox catalog = List("Xrepo packages");
             Ui.WaitFor(() => catalog.Items.OfType<NativeCatalogPackage>().Any(package => package.Name == "pitstop-probe"), "offline catalog fixture", Limit);
             CaptureView(dialog, "browse");
@@ -280,7 +279,6 @@ public sealed class XrepoPackageTests
             snapshot = window.Session.Xmake.Snapshot!;
             Assert.True(window.Perform(AppActions.NativePackages));
             dialog = Assert.Single(window.OwnedWindows, owned => owned.Title == "Xrepo Package Manager");
-            Ui.Click(Button("Refresh Catalog"));
             catalog = List("Xrepo packages");
             Ui.WaitFor(() => catalog.Items.OfType<NativeCatalogPackage>().Any(package => package.Name == "pitstop-probe"), "catalog after version change", Limit);
             catalog.SelectedItem = catalog.Items.OfType<NativeCatalogPackage>().Single(package => package.Name == "pitstop-probe");
@@ -405,7 +403,7 @@ public sealed class XrepoPackageTests
             snapshot.DeclaredPackages.Any(package => package.Name == "pitstop-failure"), "the disposable failed restore fixture", Limit);
         Assert.True(window.Perform(AppActions.NativePackages));
         Window dialog = Assert.Single(window.OwnedWindows, owned => owned.Title == "Xrepo Package Manager");
-        Ui.ClickButton(dialog, "Restore Project Packages");
+        RestoreFromDialog(dialog);
         Ui.WaitFor(() => dialog.GetVisualDescendants().OfType<TextBlock>().Any(status =>
             AutomationProperties.GetName(status) == "Package manager status" &&
             status.Text?.Contains("Xmake package resolution exited with code", StringComparison.Ordinal) == true),
@@ -453,7 +451,7 @@ public sealed class XrepoPackageTests
         Ui.WaitFor(() => window.Session.Xmake is { Snapshot: not null, IsEvaluating: false }, "evaluated module consumer", Limit);
         Assert.True(window.Perform(AppActions.NativePackages));
         Window dialog = Assert.Single(window.OwnedWindows, owned => owned.Title == "Xrepo Package Manager");
-        Ui.ClickButton(dialog, "Restore Project Packages");
+        RestoreFromDialog(dialog);
         Ui.WaitFor(() => window.Session.Xmake?.Snapshot?.InstalledPackages.Any(package => package.Name == "pitstop-probe-module") == true,
             "the named module installed by Xmake", Limit);
         dialog.Close();
@@ -517,6 +515,13 @@ public sealed class XrepoPackageTests
     }
 
     private static void Capture(Window window) => CaptureView(window, "preview");
+
+    private static void RestoreFromDialog(Window dialog)
+    {
+        Button restore = Assert.Single(dialog.GetVisualDescendants().OfType<Button>(), button => Equals(button.Content, "Restore Project Packages"));
+        Ui.WaitFor(() => restore.IsEnabled, "the local catalog read to finish", Limit);
+        Ui.Click(restore);
+    }
 
     private static void CaptureView(Window window, string view, Control? focus = null, bool whileBusy = false)
     {

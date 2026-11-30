@@ -30,6 +30,7 @@ public static class LspMethods
     public const string References = "textDocument/references";
     public const string DocumentHighlight = "textDocument/documentHighlight";
     public const string DocumentSymbol = "textDocument/documentSymbol";
+    public const string ClangAst = "textDocument/ast";
     public const string CodeAction = "textDocument/codeAction";
     public const string CodeActionResolve = "codeAction/resolve";
     public const string Formatting = "textDocument/formatting";

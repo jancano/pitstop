@@ -19,10 +19,17 @@ public sealed class TerminalTab(TerminalSession session, string name, Run.Termin
 {
     private bool isActive;
     private bool hasEnded;
+    private string? toolchainProfile;
 
     public TerminalSession Session { get; } = session;
 
     public string Name { get; } = name;
+
+    internal string? ToolchainProfile
+    {
+        get => toolchainProfile;
+        set => Set(ref toolchainProfile, value);
+    }
 
     /// <summary>The program the tab runs in place of a shell, or null for a shell's.</summary>
     public Run.TerminalRun? Run { get; } = run;
@@ -54,7 +61,7 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
     private int opened;
     private bool firstComing;
     internal bool ManagedDevelopment { get; init; } = true;
-    internal Func<NativeToolPaths> NativeTools { get; init; } = () => new();
+    internal Func<(NativeToolPaths Tools, string? Name)> NativeTools { get; init; } = () => (new(), null);
 
     /// <param name="folder">Where a new shell starts: the folder the window holds or is opening, else the home folder.</param>
     public TerminalPanel(Func<string> folder)
@@ -220,6 +227,11 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
         {
             throw new InvalidOperationException($"the Shell path in {SettingsDialog.PlaceOfPage(SettingsDialog.TerminalPage)} names no program to start");
         }
+        (NativeToolPaths tools, string? profile) = NativeTools();
+        if (tabs.FirstOrDefault(tab => tab.Session == session) is { } tab)
+        {
+            tab.ToolchainProfile = profile;
+        }
         (FirstOnPath? first, string zsh) = await BackgroundWork.Run(() =>
         {
             string zsh = FirstOnPath.ZshFolder(Path.Combine(State.StateStore.DefaultRoot, "cache", "terminal"));
@@ -227,7 +239,7 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
                 ? new FirstOnPath(Dotnet.PathFolder(root, State.StateStore.DefaultRoot), RuntimeVariables.Root, root, zsh) : null, zsh);
         });
         await session.StartAsync(at, shell?.App, shell?.Arguments,
-            NativeTools().TerminalVariables(Environment.GetEnvironmentVariable), first: first, marks: zsh);
+            tools.TerminalVariables(Environment.GetEnvironmentVariable), first: first, marks: zsh);
     }
 
     /// <summary>The name of the tab agents' commands run in.</summary>
@@ -420,7 +432,8 @@ public sealed class TerminalPanel : DockPanel, ToolTabs.ITabbed
         };
         return button.Showing<TerminalTab>(tab =>
         {
-            name.Text = tab.Name;
+            name.Text = tab.ToolchainProfile is { } profile ? $"{tab.Name} · {profile}" : tab.Name;
+            ToolTip.SetTip(button, tab.ToolchainProfile is { } nameOfProfile ? $"Opened with toolchain profile {nameOfProfile}" : null);
             name.Classes.Set(StyleClasses.Muted, tab.HasEnded);
             button.IsChecked = tab.IsActive;
         });
