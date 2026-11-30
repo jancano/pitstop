@@ -34,22 +34,29 @@ public sealed class CppInspectionTests : McpRig
             || !File.Exists(Path.Combine(llvm, "bin", "clang-tidy.exe")), "Requires Xmake 3.1.2 and LLVM-MinGW 23.1.6 with clang-tidy.");
         string root = PathNames.Canonical(TestFolders.Create($"code-inspection-{standard}-"));
         DeleteAtEnd(root);
-        TestFolders.Write(root, "xmake.lua", $"""
+        string project = $"""
             set_project("inspection-fixture")
             set_languages("cxx{standard}")
             set_policy("network.mode", "private")
             target("fixture")
                 set_kind("binary")
                 add_files("fixture.cpp", "extra.cpp")
-            """);
+            """;
+        const int moduleCount = 12;
         string original = "#include <vector>\n// Unicode: 🛠\nint* nothing() {\n    return 0;\n}\n\nint main() {\n    std::vector<int> data;\n    return data.empty() && nothing() == nullptr ? 0 : 1;\n}\n";
         if (standard == 23)
         {
+            project += "\ntarget(\"modules\")\n    set_kind(\"static\")\n    set_policy(\"build.c++.modules\", true)\n    add_files(\"module*.cppm\")\n";
+            for (int index = 0; index < moduleCount; index++)
+            {
+                TestFolders.Write(root, $"module{index}.cppm", $"export module scope.m{index};\nexport int* nothing() {{ return 0; }}\n");
+            }
             original = "#include <utility>\n" + original + "\nint moved(int value) {\n    return std::move(value);\n}\n";
             TestFolders.Write(root, ".pitstop/inspections.json", """
                 {"schemaVersion":1,"rules":{"performance-move-const-arg":{"enabled":true}}}
                 """);
         }
+        TestFolders.Write(root, "xmake.lua", project);
         string file = TestFolders.Write(root, "fixture.cpp", original);
         string extra = TestFolders.Write(root, "extra.cpp", "int* extra() { return 0; }\n");
         TestFolders.Write(root, ".clang-tidy", "Checks: '-*'\nExtraArgs: ['-this-option-is-intentionally-invalid']\n");
@@ -185,6 +192,35 @@ public sealed class CppInspectionTests : McpRig
                 Assert.False(settings.Working.CppInspections.Rules["performance-move-const-arg"].Options!["CheckTriviallyCopyableMove"]);
                 Capture(settings, "inspection-settings");
                 settings.Close();
+
+                Control explorer = window.DockHost[ToolWindowIds.CodeAnalysis].Content;
+                Button analyze = Assert.Single(explorer.GetVisualDescendants().OfType<Button>(), button => button.Name == "AnalyzeCppScope");
+                Button cancel = Assert.Single(explorer.GetVisualDescendants().OfType<Button>(), button => Equals(button.Content, "Cancel"));
+                scope.SelectedIndex = (int)InspectionScope.Workspace;
+                Ui.Click(analyze, settle: false);
+                Ui.PumpUntil(() => !cancel.IsVisible || service.Snapshots.Any(item => item.Context.Module is not null), "progressive inspection results");
+                Assert.True(cancel.IsVisible, $"Expected a module result before workspace analysis ended. {service.Status}");
+                Ui.Click(cancel, settle: false);
+                Ui.PumpUntil(() => !cancel.IsVisible, "workspace inspection cancellation");
+                Assert.Contains(explorer.GetVisualDescendants().OfType<TextBlock>(), block => block.Text?.StartsWith("Canceled · ", StringComparison.Ordinal) == true
+                    && block.Text.Contains("pending", StringComparison.Ordinal));
+                Assert.InRange(service.Snapshots.Count(item => item.Context.Module is not null), 1, moduleCount - 1);
+                Capture(window, "inspection-canceled");
+
+                scope.SelectedIndex = (int)InspectionScope.Module;
+                ComboBox subjects = Assert.Single(explorer.GetVisualDescendants().OfType<ComboBox>(), picker => AutomationProperties.GetName(picker) == "Target or module");
+                subjects.SelectedItem = "scope.m11";
+                Ui.Click(analyze);
+                InspectionSnapshot named = Assert.Single(service.Snapshots, item => item.Context.Module == "scope.m11");
+                Assert.Equal(InspectionStatus.Ready, named.Status);
+                Assert.Contains(named.Findings, item => item.RuleId == "modernize-use-nullptr");
+                Capture(window, "inspection-module-scope");
+
+                scope.SelectedIndex = (int)InspectionScope.Workspace;
+                Ui.Click(analyze);
+                Assert.Equal(moduleCount, service.Snapshots.Count(item => item is { Context.Module: not null, Status: InspectionStatus.Ready }));
+                int total = moduleCount + 2;
+                Assert.Contains(explorer.GetVisualDescendants().OfType<TextBlock>(), block => block.Text?.StartsWith($"{total} of {total} analyzed", StringComparison.Ordinal) == true);
             }
 
             bool InlinePreview(string code) => window.GetVisualDescendants().OfType<Border>()

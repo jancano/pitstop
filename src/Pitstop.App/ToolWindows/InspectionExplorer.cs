@@ -181,6 +181,10 @@ internal sealed class InspectionExplorer : DockPanel
                 coverage = $"Analyzing {Path.GetFileName(file)} · {Counts()}";
                 Draw();
                 InspectionSnapshot? result = await current.AnalyzeAsync(file, target, output, stop.Token);
+                if (result is null && stop.IsCancellationRequested)
+                {
+                    break;
+                }
                 switch (result?.Status)
                 {
                     case InspectionStatus.Ready: ready++; break;
