@@ -32,6 +32,7 @@ To add a native dependency, open a trusted Xmake project and choose **Tools → 
 ## What Pitstop supports
 
 - Xmake and CMake targets, source membership, dependencies, and active build configuration in the Explorer. CMake uses single-configuration Ninja in the verified profile. [CMake workspaces](docs/architecture/cmake-integration.md)
+- Reviewed CMake project changes and standard-library module API inspection for the Windows LLVM-MinGW reference profile. [CMake standard-library example](examples/cmake-std)
 - clangd completion, diagnostics, hover, navigation, reference search, and formatting. Saved interface changes trigger semantic recovery with open buffers preserved.
 - A Module Explorer and dependency graph built from compiler evidence. Follow providers, navigate partitions, inspect direct consumers and potential transitive impact, and create module source files with an editable Xmake membership suggestion when needed.
 - Inspect compiler-confirmed module declarations, implementations and re-exports. Complete symbols with verified module imports, select the analysis target for shared files, and preview module and partition renames. [Advanced module workflows](docs/architecture/advanced-module-intelligence.md#workflows)
