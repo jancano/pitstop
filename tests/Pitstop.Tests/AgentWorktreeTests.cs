@@ -22,6 +22,9 @@ public sealed class AgentWorktreeTests : IDisposable
 
     public void Dispose() => TestFolders.Delete(scratch);
 
+    private static Button CommitMessageButton(MainWindow window, string name) =>
+        Assert.Single(window.GetVisualDescendants().OfType<Button>(), button => button.Name == name && button.IsEffectivelyVisible);
+
     [Fact]
     public async Task Discovers_external_worktrees_and_keeps_the_primary_index_and_branch_intact()
     {
@@ -225,12 +228,16 @@ public sealed class AgentWorktreeTests : IDisposable
             ModuleSemanticIntegrationTests.Capture(settings, "commit-message-settings");
             settings.Close();
             window.ShowToolWindow(ToolWindowIds.Commit);
+            Ui.WaitFor(() => window.GetVisualDescendants().OfType<Button>().Any(button =>
+                button.Name == "GenerateCommitMessage" && button.IsEffectivelyVisible), "the commit message toolbar");
+            Assert.True(CommitMessageButton(window, "GenerateCommitMessage").Focusable);
+            Assert.True(CommitMessageButton(window, "RandomCommitMessage").Focusable);
             ModuleSemanticIntegrationTests.Capture(window, "commit-message-actions");
             if (Environment.GetEnvironmentVariable("PITSTOP_VERIFY_WHATTHECOMMIT") == "1")
             {
                 CommitView commit = Assert.IsType<CommitView>(window.DockHost[ToolWindowIds.Commit].Content);
                 commit.Message = "Previous editable message";
-                ChooseAction(window, "Commit message actions", "Random Commit Message");
+                Ui.Click(CommitMessageButton(window, "RandomCommitMessage"));
                 Ui.WaitFor(() => commit.Message != "Previous editable message", "a message from the real plain-text service", TimeSpan.FromSeconds(18));
                 ModuleSemanticIntegrationTests.Capture(window, "commit-message-random-live");
                 Ui.ClickButton(window, "Restore Previous");
@@ -429,7 +436,7 @@ public sealed class AgentWorktreeTests : IDisposable
             preview = OpenGenerationPreview();
             SendWithoutWaiting(preview);
             Ui.PumpUntil(() => HasStatus("Waiting for Codex…"), "generation to be cancelable", TimeSpan.FromSeconds(15));
-            Ui.ClickButton(window, "Cancel");
+            Ui.ClickButton(window, "Cancel generation");
             Assert.Equal("User edits during generation", commit.Message);
             Assert.True(HasStatus("Generation canceled."));
             ModuleSemanticIntegrationTests.Capture(window, "commit-message-canceled-fixture");
@@ -440,6 +447,27 @@ public sealed class AgentWorktreeTests : IDisposable
             Ui.WaitFor(() => HasStatus("Codex did not return the requested structured commit message."), "a rejected malformed message", TimeSpan.FromSeconds(20));
             Assert.Equal("User edits during generation", commit.Message);
             ModuleSemanticIntegrationTests.Capture(window, "commit-message-failed-fixture");
+
+            window.ApplySettings(window.Settings with
+            {
+                Agents = window.Settings.Agents with
+                {
+                    DefaultProvider = "claude",
+                    ClaudeExecutable = AgentProtocolTests.FixtureExecutable(scratch, claude: true),
+                },
+                CommitMessages = window.Settings.CommitMessages with { Model = "haiku", Instructions = null },
+            });
+            commit.Message = "";
+            commit.Amend = true;
+            Ui.WaitFor(() => commit.Message == "First", "the previous commit message in Amend");
+            preview = OpenGenerationPreview("Claude Code");
+            context = Assert.Single(preview.GetVisualDescendants().OfType<TextBox>());
+            Assert.Contains("+    return 1;", context.Text, StringComparison.Ordinal);
+            Assert.DoesNotContain("-    return 0;", context.Text, StringComparison.Ordinal);
+            ModuleSemanticIntegrationTests.Capture(preview, "commit-message-amend-preview");
+            Ui.ClickButton(preview, "Send Context");
+            Ui.WaitFor(() => commit.Message == "Describe the selected change with haiku", "a message from the selected Claude provider");
+            commit.Amend = false;
 
             ChooseAction(window, "Session actions", "Disconnect");
             window.ApplySettings(window.Settings with { Agents = window.Settings.Agents with { CodexExecutable = Path.Combine(scratch, "absent-provider.exe") } });
@@ -453,11 +481,12 @@ public sealed class AgentWorktreeTests : IDisposable
             static void SendWithoutWaiting(Window preview) =>
                 Ui.Click(Assert.Single(preview.GetVisualDescendants().OfType<Button>(), button => button.Content is "Send Context"), settle: false);
 
-            Window OpenGenerationPreview()
+            Window OpenGenerationPreview(string provider = "Codex")
             {
-                ChooseAction(window, "Commit message actions", "Generate with AI…");
-                Ui.WaitFor(() => window.OwnedWindows.Any(child => child.Title == "Generate Commit Message with Codex"), "the exact outgoing commit context");
-                return Assert.Single(window.OwnedWindows, child => child.Title == "Generate Commit Message with Codex");
+                string title = $"Generate Commit Message with {provider}";
+                Ui.Click(CommitMessageButton(window, "GenerateCommitMessage"));
+                Ui.WaitFor(() => window.OwnedWindows.Any(child => child.Title == title), "the exact outgoing commit context");
+                return Assert.Single(window.OwnedWindows, child => child.Title == title);
             }
         }
         finally

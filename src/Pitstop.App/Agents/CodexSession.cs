@@ -148,16 +148,10 @@ internal sealed class CodexSession : IAgentSession
         budget.CancelAfter(TimeSpan.FromSeconds(80));
         try
         {
-            await SendCoreAsync(prompt, new { type = "object", properties = new { message = new { type = "string" } },
-                required = new[] { "message" }, additionalProperties = false }, budget.Token).ConfigureAwait(false);
+            await SendCoreAsync(prompt, CommitMessages.OutputSchema, budget.Token).ConfigureAwait(false);
             string output = await generated.Task.WaitAsync(budget.Token).ConfigureAwait(false);
             using JsonDocument parsed = JsonDocument.Parse(output);
-            string? message = JsonMembers.Text(parsed.RootElement, "message")?.Trim();
-            if (message is not { Length: > 0 and <= 4096 })
-            {
-                throw new IOException("Codex returned an invalid commit message.");
-            }
-            return message;
+            return CommitMessages.ReadGenerated(parsed.RootElement, "Codex");
         }
         catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
         {

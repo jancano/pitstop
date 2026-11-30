@@ -97,6 +97,7 @@ ICONS = [
     # The merge window's Apply All Non-Conflicting Changes (arrows meeting in the result) and Resolve Simple Conflicts.
     ("ApplyNonConflicts", "Arrow Minimize Vertical", "20_regular"),
     ("Wand", "Wand", "20_regular"),
+    ("Shuffle", "Arrow Shuffle", "20_regular"),
     # Local History's tool window and its labels.
     ("History", "History", "20_regular"),
     ("Label", "Tag", "16_regular"),

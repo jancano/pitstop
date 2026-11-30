@@ -13,8 +13,12 @@ internal static class AgentOptions
         && char.IsAsciiLetterOrDigit(model[0]) && model.All(character => char.IsAsciiLetterOrDigit(character) || ".-_:/@[]".Contains(character));
 }
 
-internal sealed class ClaudeProvider : IAgentProvider
+internal sealed class ClaudeProvider : IAgentProvider, ICommitMessageGenerator
 {
+    private static readonly string[] AttachedContextOnly = ["--print", "--output-format", "json", "--safe-mode", "--setting-sources", "",
+        "--strict-mcp-config", "--mcp-config", """{"mcpServers":{}}""", "--tools", "", "--disallowedTools", "*",
+        "--no-chrome", "--disable-slash-commands", "--permission-mode", "dontAsk", "--settings", """{"disableAllHooks":true}"""];
+
     public string Id => AgentProfile.Claude.Id;
 
     public async Task<AgentAvailability> DiscoverAsync(string? configured, CancellationToken cancel)
@@ -62,6 +66,52 @@ internal sealed class ClaudeProvider : IAgentProvider
     {
         string? path = string.IsNullOrWhiteSpace(configured) ? Programs.Command("claude") : configured;
         return path is not null && Path.IsPathFullyQualified(path) && File.Exists(path) ? PathNames.Canonical(path) : null;
+    }
+
+    public async Task<string> GenerateCommitMessageAsync(string? executable, string? model, string prompt, CancellationToken cancel)
+    {
+        if (!AgentOptions.ValidModel(model) || prompt.Length is 0 or > 65_536)
+        {
+            throw new ArgumentException("Enter a valid Claude model and commit message prompt.");
+        }
+        string program = Executable(executable) ?? throw new IOException("Claude Code could not be found. Set its executable in AI Agents settings.");
+        string directory = Directory.CreateTempSubdirectory("pitstop-commit-").FullName;
+        try
+        {
+            string[] args = [.. AttachedContextOnly, "--no-session-persistence", "--json-schema", CommitMessages.OutputSchema.GetRawText(),
+                .. model is null ? [] : new[] { "--model", model }];
+            ChildResult result = await ChildProcesses.RunAsync(
+                ChildProcesses.WithoutLoggedArguments(ChildProcesses.Command(program, args, directory), "Claude Code commit message"),
+                prompt, TimeSpan.FromSeconds(80), cancel, answers: [1, 2], mostOutput: 32_768).ConfigureAwait(false);
+            if (!result.Succeeded)
+            {
+                throw new IOException("Claude Code could not generate a commit message. Check the CLI, sign-in and selected model.");
+            }
+            using JsonDocument document = JsonDocument.Parse(result.Output);
+            JsonElement response = document.RootElement;
+            if (JsonMembers.Bool(response, "is_error") == true)
+            {
+                throw new IOException("Claude Code reported a generation error. Check sign-in and the selected model.");
+            }
+            return CommitMessages.ReadGenerated(JsonMembers.Object(response, "structured_output"), "Claude Code");
+        }
+        catch (JsonException)
+        {
+            throw new IOException("Claude Code did not return the requested structured commit message.");
+        }
+        catch (TimeoutException)
+        {
+            throw new IOException("Claude Code commit message generation timed out.");
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(directory);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
     }
 
     private sealed class ClaudeSession(string program, string directory, AgentLaunch launch) : IAgentSession
@@ -116,9 +166,7 @@ internal sealed class ClaudeProvider : IAgentProvider
             string outcome = "Turn failed";
             try
             {
-                List<string> args = ["--print", "--output-format", "json", "--safe-mode", "--setting-sources", "",
-                    "--strict-mcp-config", "--mcp-config", """{"mcpServers":{}}""", "--tools", "", "--disallowedTools", "*",
-                    "--no-chrome", "--disable-slash-commands", "--permission-mode", "dontAsk", "--settings", """{"disableAllHooks":true}"""];
+                List<string> args = [.. AttachedContextOnly];
                 if (thread is { } known && Guid.TryParse(known, out Guid key))
                 {
                     args.Add($"--resume={key:D}");

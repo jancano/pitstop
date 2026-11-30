@@ -17,13 +17,9 @@ public sealed partial class Git
         WorkspaceTrust.Check(Root);
         GitResult result = await RunAsync(Root, ["rev-parse", "--verify", "HEAD"], answers: [NotThere], cancel: cancel);
         string head = result.Succeeded ? result.Output.Trim() : "";
-        StringBuilder text = new();
-        int excluded = 0;
-        bool truncated = changes.Count > 64;
-        int budget = Math.Clamp(maxCharacters, 1000, 48_000);
-        using IncrementalHash digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        Mark(head);
-        Mark(staged ? "index" : "working tree");
+        using ProjectionContext context = new(maxCharacters) { Truncated = changes.Count > 64 };
+        context.Mark(head);
+        context.Mark(staged ? "index" : "working tree");
         foreach (FileChange change in changes.OrderBy(file => file.Path, PathNames.Comparer).Take(64))
         {
             cancel.ThrowIfCancellationRequested();
@@ -32,34 +28,30 @@ public sealed partial class Git
             string previous = change.From ?? path;
             if (!IsInside(path) || !IsInside(previous) || !PathNames.Same(PathNames.Canonical(path), path))
             {
-                excluded++;
+                context.Excluded++;
                 continue;
             }
             string name = Relative(path);
             string from = Relative(previous);
-            Mark(name);
-            Mark(from);
+            context.Mark(name);
+            context.Mark(from);
             if (exclude(name) || exclude(from))
             {
-                excluded++;
+                context.Excluded++;
                 continue;
             }
             string label = $"\n{change.Kind} {name}{(change.From is null ? "" : $" (from {from})")}\n";
-            Mark(label);
-            Append(label);
+            context.Mark(label);
+            context.Append(label);
             if (change.Submodule != SubmoduleChange.None || change.Mode is { Before: "120000" } or { After: "120000" })
             {
-                Append("[Submodule or link change]\n");
+                context.Append("[Submodule or link change]\n");
                 continue;
-            }
-            if (text.Length >= budget)
-            {
-                truncated = true;
             }
             (string? before, string beforeIdentity) = await BlobAsync(head.Length == 0 ? null : $"{head}:{from}", cancel);
             (string? after, string afterIdentity) = staged ? await BlobAsync(":" + name, cancel) : await CommitDiskAsync(path, cancel);
-            Mark(beforeIdentity);
-            Mark(afterIdentity);
+            context.Mark(beforeIdentity);
+            context.Mark(afterIdentity);
             if (partial.TryGetValue(path, out PartialCommit? selected))
             {
                 if (before is null || after is null || NormalizeLines(before) != NormalizeLines(selected.Diff.Head)
@@ -68,21 +60,53 @@ public sealed partial class Git
                     throw new IOException($"{Path.GetFileName(path)} changed since its hunks were selected. Review the diff again.");
                 }
                 after = selected.Content();
-                Mark(after);
+                context.Mark(after);
             }
-            if (text.Length >= budget)
+            if (context.Full)
             {
-                continue;
-            }
-            if (before is null || after is null)
-            {
-                Append("[Binary, large or unavailable content]\n");
-                truncated = true;
+                context.Truncated = true;
                 continue;
             }
             if (change.Mode is { } mode)
             {
-                Append($"Mode {mode.Before} → {mode.After}\n");
+                context.Append($"Mode {mode.Before} → {mode.After}\n");
+            }
+            context.Diff(before, after);
+        }
+        return context.Finish(head);
+    }
+
+    private sealed class ProjectionContext(int maxCharacters) : IDisposable
+    {
+        private readonly StringBuilder text = new();
+        private readonly IncrementalHash digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        private readonly int budget = Math.Clamp(maxCharacters, 1000, 48_000);
+        internal int Excluded { get; set; }
+        internal bool Truncated { get; set; }
+        internal bool Full => text.Length >= budget;
+
+        internal void Mark(string value)
+        {
+            digest.AppendData(Encoding.UTF8.GetBytes(value));
+            digest.AppendData([0]);
+        }
+
+        internal void Append(string value)
+        {
+            if (value.Length > budget - text.Length)
+            {
+                Truncated = true;
+            }
+            text.Append(value.AsSpan(0, Math.Min(value.Length, budget - text.Length)));
+        }
+
+        internal void Diff(string? before, string? after)
+        {
+            if (before is null || after is null)
+            {
+                Append("[Binary, large or unavailable content]\n");
+                Truncated = true;
+                return;
             }
             string[] oldLines = NormalizeLines(before).Split('\n');
             string[] newLines = NormalizeLines(after).Split('\n');
@@ -91,37 +115,25 @@ public sealed partial class Git
                 Append($"@@ -{hunk.OldStart + 1},{hunk.OldCount} +{hunk.NewStart + 1},{hunk.NewCount} @@\n");
                 AppendLines(oldLines, hunk.OldStart, hunk.OldCount, '-');
                 AppendLines(newLines, hunk.NewStart, hunk.NewCount, '+');
-                if (text.Length >= budget)
+                if (Full)
                 {
                     break;
                 }
             }
         }
-        return new(head, Convert.ToHexString(digest.GetHashAndReset()), text.ToString(), excluded, truncated);
 
-        void Mark(string value)
-        {
-            digest.AppendData(Encoding.UTF8.GetBytes(value));
-            digest.AppendData([0]);
-        }
-
-        void Append(string value)
-        {
-            if (value.Length > budget - text.Length)
-            {
-                truncated = true;
-            }
-            text.Append(value.AsSpan(0, Math.Min(value.Length, budget - text.Length)));
-        }
-
-        void AppendLines(string[] lines, int start, int count, char prefix)
+        private void AppendLines(string[] lines, int start, int count, char prefix)
         {
             for (int line = start; line < start + count && text.Length < budget; line++)
             {
                 Append(prefix + lines[line] + "\n");
             }
-            truncated |= text.Length == budget;
+            Truncated |= Full;
         }
+
+        internal CommitProjection Finish(string head) => new(head, Convert.ToHexString(digest.GetHashAndReset()), text.ToString(), Excluded, Truncated);
+
+        public void Dispose() => digest.Dispose();
     }
 
     private async Task<(string? Text, string Identity)> BlobAsync(string? spec, CancellationToken cancel)
@@ -136,14 +148,19 @@ public sealed partial class Git
         {
             return ("", "absent");
         }
+        return (await BlobTextAsync(objectId, cancel), objectId);
+    }
+
+    private async Task<string?> BlobTextAsync(string objectId, CancellationToken cancel)
+    {
         GitResult measure = await RunAsync(Root, ["cat-file", "-s", objectId], cancel: cancel);
         if (!measure.Succeeded || !long.TryParse(measure.Output.Trim(), System.Globalization.CultureInfo.InvariantCulture, out long length) || length > MostCommitFile)
         {
-            return (null, objectId);
+            return null;
         }
         (GitResult read, byte[]? bytes) = await RunAsync(Root, ["cat-file", "blob", objectId],
             stream => Streams.BoundedAsync(stream, MostCommitFile, cancel), cancel: cancel);
-        return (read.Succeeded && bytes is not null ? FileText.FromBytes(bytes)?.Text : null, objectId);
+        return read.Succeeded && bytes is not null ? FileText.FromBytes(bytes)?.Text : null;
     }
 
     private static async Task<(string? Text, string Identity)> CommitDiskAsync(string path, CancellationToken cancel)

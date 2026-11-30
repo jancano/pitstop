@@ -1,6 +1,7 @@
 using System.IO.Enumeration;
 using System.Net.Http.Headers;
 using System.Text;
+using System.Text.Json;
 using Pitstop.Core;
 using Pitstop.Vcs;
 
@@ -39,6 +40,21 @@ internal static class CommitMessages
         "credentials*", "*secret*.json", "auth.json", "id_rsa*", "id_ed25519*", ".npmrc", ".netrc", "*.kdbx"];
     private static readonly HttpClient Http = OutboundHttp.Client(Timeout.InfiniteTimeSpan, 4096, followsRedirects: false);
     internal static readonly Uri RandomEndpoint = new("https://whatthecommit.com/index.txt");
+    internal static readonly JsonElement OutputSchema = JsonSerializer.SerializeToElement(new
+    {
+        type = "object",
+        properties = new { message = new { type = "string" } },
+        required = new[] { "message" },
+        additionalProperties = false,
+    });
+
+    internal static string ReadGenerated(JsonElement? response, string provider)
+    {
+        string? message = JsonMembers.Text(response, "message")?.Trim();
+        return message is { Length: > 0 and <= 4096 }
+            && !message.Any(character => char.IsControl(character) && character is not ('\t' or '\n' or '\r'))
+            ? message : throw new IOException($"{provider} returned an invalid commit message.");
+    }
 
     internal static bool Excludes(string path, CommitMessagePreferences preferences)
     {
@@ -66,7 +82,7 @@ internal static class CommitMessages
             CommitMessageStyle.MatchHistory => "follow the supplied repository subject examples",
             _ => "descriptive imperative subject",
         };
-        return $"Write a Git commit message for the selected changes. Use {Bound(preferences.Language, 80)} and this style: {style}. "
+        return $"Write a Git commit message for the change data below. Use {Bound(preferences.Language, 80)} and this style: {style}. "
             + $"Aim for a subject of about {Math.Clamp(preferences.SubjectLength, 30, 120)} characters. "
             + (preferences.Body ? "Include a useful explanatory body after a blank line. " : "Return a subject only. ")
             + "Use only the supplied evidence. Do not invent issue numbers, test results or breaking changes. Do not use tools. "

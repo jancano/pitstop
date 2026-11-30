@@ -110,6 +110,10 @@ public sealed class AgentProtocolTests : IDisposable
             AgentView second = await StateAsync(resumed, view => !view.Running && view.State == "Ready for review", cancel);
             Assert.Equal(thread, second.Thread);
             Assert.Contains(second.Entries, entry => entry.Text == "opus/low: second turn");
+            ICommitMessageGenerator generator = provider;
+            Assert.Equal("Describe the selected change with haiku",
+                await generator.GenerateCommitMessageAsync(executable, "haiku", "Review the supplied diff", cancel));
+            await Assert.ThrowsAsync<IOException>(() => generator.GenerateCommitMessageAsync(executable, "haiku", "fixture invalid result", cancel));
             Assert.Empty(Directory.EnumerateFileSystemEntries(workspace));
         }
         finally

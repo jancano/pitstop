@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Pitstop.App.Agents;
 using Pitstop.App.Vcs;
@@ -15,20 +16,20 @@ public sealed partial class CommitView
     private int messageRevision;
     private string? previousGeneratedMessage;
     private readonly TextBlock generationStatus = new() { TextWrapping = TextWrapping.Wrap, Classes = { StyleClasses.Muted, StyleClasses.Caption } };
-    private readonly Button stopGeneration = new() { Content = "Cancel", IsVisible = false };
+    private readonly Button stopGeneration = new() { Content = "Cancel generation", IsVisible = false };
     private readonly Button restoreMessage = new() { Content = "Restore Previous", IsVisible = false };
     internal Func<(AgentPreferences Agent, CommitMessagePreferences Message)> MessagePreferences { get; set; } = () => (new(), new());
 
-    private (Button Menu, Control Feedback) MessageTools()
+    private (Control Header, Control Feedback) MessageTools()
     {
-        Button menu = ToolButtons.Small(IconKeys.More, "Commit message actions");
-        MenuItem generate = new() { Header = "Generate with AI…" };
-        MenuItem random = new() { Header = "Random Commit Message" };
-        menu.Flyout = new MenuFlyout { Items = { generate, random } };
-        ToolTip.SetTip(generate, "Review the selected changes and generate a commit message with Codex");
-        ToolTip.SetTip(random, "Generate random commit message (What The Commit)");
+        Button generate = ToolButtons.Give(new Button { Name = "GenerateCommitMessage" }, IconKeys.Wand, "Generate commit message with AI", keys: true);
         generate.Click += (_, _) => IdeErrors.Observe(GenerateMessageAsync(random: false));
+        Button random = ToolButtons.Give(new Button { Name = "RandomCommitMessage" }, IconKeys.Shuffle, "Random commit message", keys: true);
         random.Click += (_, _) => IdeErrors.Observe(GenerateMessageAsync(random: true));
+        StackPanel actions = new() { Orientation = Orientation.Horizontal, Spacing = Gaps.Hair, Children = { generate, random } };
+        TextBlock title = new() { Text = "Commit message", Classes = { StyleClasses.Strong }, VerticalAlignment = VerticalAlignment.Center };
+        DockPanel header = new() { Margin = new Thickness(ListRow.TextStart, Gaps.Small, ListRow.TextStart, 0), Children = { actions, title } };
+        DockPanel.SetDock(actions, Dock.Right);
         stopGeneration.Click += (_, _) =>
         {
             StopMessageGeneration();
@@ -72,7 +73,7 @@ public sealed partial class CommitView
             };
         }
         ShowFeedback();
-        return (menu, feedback);
+        return (header, feedback);
     }
 
     private void StopMessageGeneration()
@@ -110,12 +111,18 @@ public sealed partial class CommitView
             {
                 WorkspaceTrust.Check(repository.Root);
                 (AgentPreferences agent, CommitMessagePreferences options) = MessagePreferences();
+                AgentProfile profile = AgentProfile.Find(agent.DefaultProvider) ?? AgentProfile.Codex;
+                if (profile.Create() is not ICommitMessageGenerator generator)
+                {
+                    generationStatus.Text = $"{profile.Name} does not support commit message generation.";
+                    return;
+                }
                 FileChange[] selected = [.. (staging ? owner.Changes.Where(change => change.HoldsStaged) : Chosen)];
                 Dictionary<string, PartialCommit> hunks = Partial();
                 bool takenFromIndex = staging;
                 bool amendAtStart = Amend;
                 bool movingFirst = OffersMovesFirst && MovesFirst;
-                if (selected.Length == 0)
+                if (selected.Length == 0 && !amendAtStart)
                 {
                     generationStatus.Text = "Select changes for the pending commit first.";
                     return;
@@ -128,7 +135,9 @@ public sealed partial class CommitView
                 }
                 if (preview.Context.Length == 0)
                 {
-                    generationStatus.Text = "The selected changes have no shareable context. Review sensitive-file exclusions in settings.";
+                    generationStatus.Text = preview.Excluded > 0
+                        ? "The pending commit has no shareable context. Review sensitive-file exclusions in settings."
+                        : "The pending commit has no file changes to describe.";
                     return;
                 }
                 string prompt = await BackgroundWork.Run(() => CommitMessages.PromptAsync(repository, preview, options, cancel), cancel);
@@ -137,10 +146,11 @@ public sealed partial class CommitView
                     ChangedWhileWaiting();
                     return;
                 }
-                TextBox evidence = new() { IsReadOnly = true, AcceptsReturn = true, Height = 190, Text = prompt, Classes = { StyleClasses.Code } };
-                ConfirmDialog approve = new("Generate Commit Message with Codex",
-                    $"Codex will receive the context shown below. {preview.Excluded} selected files were excluded."
-                    + (preview.Truncated ? " Some changes were summarized to fit the context limit." : ""), "Send Context", detail: evidence);
+                TextBox evidence = new() { IsReadOnly = true, AcceptsReturn = true, Height = 230, TextWrapping = TextWrapping.Wrap, Text = prompt, Classes = { StyleClasses.Code } };
+                string scope = amendAtStart ? "This context describes the amended commit against its first parent (or the empty tree for an initial commit). " : "";
+                ConfirmDialog approve = new($"Generate Commit Message with {profile.Name}",
+                    scope + $"{profile.Name} will receive the context shown below. {preview.Excluded} files were excluded."
+                    + (preview.Truncated ? " Some changes were summarized or omitted." : ""), "Send Context", detail: evidence);
                 if (!await approve.ShowDialog<bool>(parent) || !Current() || !SelectionStillMatches())
                 {
                     ChangedWhileWaiting("Generation was canceled or the selection changed.");
@@ -151,9 +161,10 @@ public sealed partial class CommitView
                     ChangedWhileWaiting();
                     return;
                 }
-                generationStatus.Text = "Waiting for Codex…";
-                CodexProvider provider = new();
-                value = await BackgroundWork.Run(() => provider.GenerateCommitMessageAsync(agent.CodexExecutable, options.Model ?? agent.Model, prompt, cancel), cancel);
+                WorkspaceTrust.Check(repository.Root);
+                generationStatus.Text = $"Waiting for {profile.Name}…";
+                string? model = options.Model ?? (profile == AgentProfile.Codex ? agent.Model : null);
+                value = await BackgroundWork.Run(() => generator.GenerateCommitMessageAsync(profile.Executable(agent), model, prompt, cancel), cancel);
                 if (!Current() || !SelectionStillMatches() || (await CaptureAsync()).Digest != preview.Digest)
                 {
                     ChangedWhileWaiting();
@@ -165,8 +176,9 @@ public sealed partial class CommitView
                     return;
                 }
 
-                Task<CommitProjection> CaptureAsync() => BackgroundWork.Run(() => repository.ProjectCommitAsync(selected, takenFromIndex, hunks,
-                    path => CommitMessages.Excludes(path, options), options.ContextLimit, cancel), cancel);
+                Task<CommitProjection> CaptureAsync() => BackgroundWork.Run(() => amendAtStart
+                    ? repository.ProjectAmendAsync(selected, takenFromIndex, hunks, path => CommitMessages.Excludes(path, options), options.ContextLimit, cancel)
+                    : repository.ProjectCommitAsync(selected, takenFromIndex, hunks, path => CommitMessages.Excludes(path, options), options.ContextLimit, cancel), cancel);
 
                 bool SelectionStillMatches() => staging == takenFromIndex && Amend == amendAtStart && (OffersMovesFirst && MovesFirst) == movingFirst
                     && selected.SequenceEqual(staging ? owner.Changes.Where(change => change.HoldsStaged) : Chosen)

@@ -70,7 +70,7 @@ public sealed partial class SettingsDialog
         exclusions.AcceptsReturn = true;
         StackPanel generation = new() { Spacing = Gaps.Small, Children =
         {
-            FormRows.Note("The Commit panel previews selected context before sending it to Codex. The resulting message is editable."),
+            FormRows.Note("The Commit panel previews context before sending it to the default provider in AI Agents. The resulting message is editable."),
             FormRows.Of("Style", style),
             FormRows.Of("Language", Field(message.Language, "English", value => Change(all => all with { CommitMessages = all.CommitMessages with { Language = Optional(value) ?? "English" } }))),
             FormRows.Of("Model override", Field(message.Model, "Use the agent default", value => Change(all => all with { CommitMessages = all.CommitMessages with { Model = Optional(value) } }))),

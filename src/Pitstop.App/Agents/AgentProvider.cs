@@ -53,7 +53,12 @@ internal interface IAgentSession : IAsyncDisposable
     Task DecideAsync(JsonElement id, bool allow, CancellationToken cancel);
 }
 
-internal sealed class CodexProvider : IAgentProvider
+internal interface ICommitMessageGenerator
+{
+    Task<string> GenerateCommitMessageAsync(string? executable, string? model, string prompt, CancellationToken cancel);
+}
+
+internal sealed class CodexProvider : IAgentProvider, ICommitMessageGenerator
 {
     private static readonly string[] Minimal = ["-c", "features.apps=false", "-c", "features.plugins=false", "-c", "mcp_servers={}"];
     private static readonly string[] Sandbox = OperatingSystem.IsWindows() ? ["-c", "windows.sandbox=\"unelevated\""] : [];

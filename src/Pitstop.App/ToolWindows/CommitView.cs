@@ -374,7 +374,7 @@ public sealed partial class CommitView : DockPanel, IOwnKeys
         {
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
-            PlaceholderText = "Commit Message",
+            PlaceholderText = "Enter commit message…",
             [Avalonia.Automation.AutomationProperties.NameProperty] = "Commit message",
             MinHeight = 90,
             MaxHeight = 220,
@@ -398,21 +398,21 @@ public sealed partial class CommitView : DockPanel, IOwnKeys
         commit.Click += (_, _) => IdeErrors.Observe(CommitAsync(push: false));
         commitAndPush = new Button { Content = "Commit and Push…" };
         commitAndPush.Click += (_, _) => IdeErrors.Observe(CommitAsync(push: true));
-        (Button messageMenu, Control messageFeedback) = MessageTools();
+        (Control messageHeader, Control messageFeedback) = MessageTools();
         // Narrower than both, Commit and Push… goes under Commit rather than being cut at the window's edge.
         WrapPanel buttons = new()
         {
             ItemSpacing = Gaps.Normal,
             LineSpacing = Gaps.Normal,
             Margin = new Thickness(ListRow.TextStart, 0, ListRow.TextStart, ListRow.TextStart),
-            Children = { commit, commitAndPush, messageMenu },
+            Children = { commit, commitAndPush },
         };
         // A window shorter than the form scrolls it, so Commit is still reached sharing a column with another window.
         form = new Border
         {
             [DockProperty] = Dock.Bottom,
             BorderThickness = Hairlines.Above,
-            Child = new ScrollViewer { Content = new StackPanel { Children = { underWay, options, unsigned, movesOffer, message, messageFeedback, commitHint, buttons } } },
+            Child = new ScrollViewer { Content = new StackPanel { Children = { underWay, options, unsigned, movesOffer, messageHeader, message, messageFeedback, commitHint, buttons } } },
         };
         form.Bind(Border.BorderBrushProperty, form.GetResourceObservable(TokenKeys.Divider));
 

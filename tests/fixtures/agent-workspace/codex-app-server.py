@@ -20,6 +20,13 @@ if "--fixture-claude" in sys.argv:
         time.sleep(30)
     model = sys.argv[sys.argv.index("--model") + 1] if "--model" in sys.argv else "default"
     effort = sys.argv[sys.argv.index("--effort") + 1] if "--effort" in sys.argv else "default"
+    if "--json-schema" in sys.argv:
+        assert "--no-session-persistence" in sys.argv and resume is None
+        assert json.loads(sys.argv[sys.argv.index("--json-schema") + 1])["required"] == ["message"]
+        assert not os.listdir(os.getcwd())
+        payload = {} if "fixture invalid result" in prompt else {"message": f"Describe the selected change with {model}"}
+        print(json.dumps(dict(structured_output=payload, is_error=False)))
+        raise SystemExit(0)
     print(json.dumps(dict(result=f"{model}/{effort}: {prompt}", is_error=False, session_id=session)))
     raise SystemExit(0)
 
