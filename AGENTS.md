@@ -4,6 +4,8 @@ Pitstop is an open-source, modules-first C++ IDE. Trusted Xmake and CMake worksp
 
 ## Working in this repository
 
+- Keep worktree discovery and mutation in `Pitstop.Vcs`. Bind an agent session and its MCP endpoint to the exact trusted workspace generation. Build commit-message context from the selected diff and keep generation separate from Git writes. [Git worktrees](docs/architecture/git-worktrees.md) · [Agent Workspace](docs/architecture/agent-workspace.md)
+
 - Build `Pitstop.slnx`. Keep project and namespace migrations separate from functional changes. Use Pitstop for product UI, application metadata, help, registration and distribution.
 - Keep product data under the Pitstop state root and use `PITSTOP_*` for product-owned environment overrides. Keep Pitstop's caches, logs, temporary files, sockets and registrations isolated from Passenger's.
 - Keep application updates and release publishing disabled. CI can build, test and upload workflow artifacts. Deployment needs a separate Pitstop release design.

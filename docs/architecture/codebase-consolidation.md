@@ -40,6 +40,8 @@ The first-party dependency graph remains in the solution and project references.
 
 ## Build, CI and MCP
 
+The user-facing `--mcp-attach` transport remains independent from the task bridge. A managed task gets a private endpoint tied to the exact trusted project session. Codex is discovered from the user's machine and stays outside the distribution payload. [Task MCP](agent-workspace.md#protocol-and-lifecycle)
+
 Use `dotnet restore Pitstop.slnx --locked-mode` and `just build`. Unit tests are in `tests/Pitstop.UnitTests` and headless integration tests in `tests/Pitstop.Tests`. `just test --gate` runs the Windows-relevant gate, and `just test --report` runs the rest of the supported cases for the current system. Running the test runner without a lane filter exercises both. The workflows can upload CI artifacts and do not publish releases.
 
 The native MCP entry points use `pitstop-ide` or `Pitstop --mcp` and the same native workspace, trust checks and module snapshots as the desktop. `module_workspace` can query the current providers, dependencies and potential impact. The managed MCP verification switch is available in source builds for repository tests. The Windows package disables that profile.

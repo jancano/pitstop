@@ -31,6 +31,8 @@ To add a native dependency, open a trusted Xmake project and choose **Tools → 
 
 ## What Pitstop supports
 
+- Independent Git worktrees and a dockable Agent Workspace for the installed Codex App Server. Run tasks in separate trusted checkouts, review their actual Git changes, and use the existing Git actions to integrate them. [Git worktrees](docs/architecture/git-worktrees.md) · [Agent Workspace and commit messages](docs/architecture/agent-workspace.md)
+
 - Xmake and CMake targets, source membership, dependencies, and active build configuration in the Explorer. CMake uses single-configuration Ninja in the verified profile. [CMake workspaces](docs/architecture/cmake-integration.md)
 - Reviewed CMake project changes and standard-library module API inspection for the Windows LLVM-MinGW reference profile. [CMake standard-library example](examples/cmake-std)
 - clangd completion, diagnostics, hover, navigation, reference search, and formatting. Saved interface changes trigger semantic recovery with open buffers preserved.
@@ -50,6 +52,8 @@ To add a native dependency, open a trusted Xmake project and choose **Tools → 
 The editor, Git, terminal and shared debugger infrastructure come from Passenger. See the [Passenger repository](https://github.com/Zaneris/passenger) and the architecture guides for [Xmake](docs/architecture/xmake-workspaces.md), [clangd](docs/architecture/cpp-language-intelligence.md), [Build and Run](docs/architecture/native-build-run.md), and [module intelligence](docs/architecture/module-intelligence.md).
 
 ## Known limitations and roadmap
+
+The Agent Workspace starts with Codex App Server. See the Phase 12.25 report for verification results and remaining work on provider coverage and task review. [Phase 12.25 verification](docs/architecture/phase12.25-verification.md)
 
 Performance Insights covers the verified Windows Clang profile. Library effects depend on resolved declarations, and availability for imported SDK declarations is limited by Clang's AST projection. Native runtime profiling is a later milestone. [Performance capability and verification report](docs/architecture/cpp-performance-insights.md#verification)
 

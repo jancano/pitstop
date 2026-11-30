@@ -10,6 +10,8 @@ The solution is `Pitstop.slnx`. Migrate inherited project and namespace names in
 
 The desktop and MCP share evaluated CMake and Xmake sessions. CMake uses explicit Ninja configuration, a client-owned File API query, and a validated private semantic compilation database. Keep generator-specific metadata and module map interpretation in the CMake provider. [CMake workspaces](docs/architecture/cmake-integration.md)
 
+Git worktrees use Git's porcelain discovery and preserve each checkout's index. Agent tasks use the installed Codex App Server and bind their MCP capability to the owning window and project generation. Commit messages use a bounded, reviewable projection of the selected changes. [Worktrees](docs/architecture/git-worktrees.md) · [Agent Workspace](docs/architecture/agent-workspace.md)
+
 `Pitstop.ProjectSystem` defines the evaluated compilation workspace used by clangd and the module index. `Pitstop.Templates` discovers declarative manifests and plans output bytes independently of the IDE. The native project wizard consumes this plan and opens the resulting folder through workspace trust. [Migration plan](docs/architecture/native-first-ide.md) · [Template engine](docs/architecture/template-engine.md)
 
 The advanced module index ties active Clang directives and AST evidence to the dependency snapshot. The desktop and MCP share that generation. Module edits use the existing workspace history and check source versions before applying a plan. [Advanced module intelligence](docs/architecture/advanced-module-intelligence.md)

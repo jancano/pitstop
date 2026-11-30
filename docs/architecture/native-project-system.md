@@ -8,6 +8,8 @@ The workspace also exposes installed package bindings. A binding includes its ev
 
 ## Verification
 
+Opening linked Git worktrees creates separate project sessions. Use a distinct CMake binary directory for each worktree and keep custom Xmake output locations separate. Task MCP reads and runs through the assigned project's existing provider and trust boundary. [Git worktree isolation](git-worktrees.md#keep-native-builds-separate) · [Task MCP binding](agent-workspace.md#protocol-and-lifecycle)
+
 Locked restore and the complete solution build passed with zero warnings and errors. The focused module suite recorded five passes and skipped its opt-in scale benchmark. A synthetic provider resolved target ownership from its own output layout. Four focused headless checks passed, covering deterministic command selection, module navigation and saved-interface refresh with clangd, and real module scanning across Xmake configurations. These are focused checks for this boundary change.
 
 ## CMake provider
