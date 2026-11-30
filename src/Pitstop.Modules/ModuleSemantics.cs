@@ -17,12 +17,18 @@ public sealed record ModuleDirective(ModuleDirectiveKind Kind, string? Name, Mod
 
 /// <summary>A source declaration observed in a successful Clang AST dump. A linkage identity is available only when Clang provides one.</summary>
 public sealed record ModuleSymbol(string Name, string QualifiedName, string Kind, string? Signature, string? LinkageIdentity,
-    ModuleSymbolVisibility Visibility, ModuleSourceRange Declaration, ModuleSourceRange? Definition);
+    ModuleSymbolVisibility Visibility, ModuleSourceRange Declaration, ModuleSourceRange? Definition)
+{
+    public (string File, string Digest)? ExternalDeclaration { get; init; }
+}
 
 public sealed record ModuleUnitSemantics(TranslationUnit Unit, ModuleUnitKind Kind, string? ModuleName, string SourceDigest,
     ImmutableArray<ModuleDirective> Directives, bool DirectivesComplete, ImmutableArray<ModuleSymbol> Symbols, string? Problem);
 
-public sealed record ModuleApiSymbol(ModuleProvider Owner, ModuleUnitSemantics Source, ModuleSymbol Symbol, bool Reexported);
+public sealed record ModuleApiSymbol(ModuleProvider Owner, ModuleUnitSemantics Source, ModuleSymbol Symbol, bool Reexported)
+{
+    public string DeclarationFile => Symbol.ExternalDeclaration?.File ?? Source.Unit.Source;
+}
 
 public sealed class ModuleSemantics
 {

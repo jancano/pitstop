@@ -357,7 +357,7 @@ public partial class MainWindow
             if (session.Native is { IsCMake: true })
             {
                 return Made([Item(A.ConfigureCMake), Item(A.Build), Item(A.RebuildSolution), Item(A.CleanSolution),
-                    new MenuEntry(null), Item(A.ShowModules), Item(A.ModuleGraph), Item(A.SelectNativeProvider)]);
+                    new MenuEntry(null), Item(A.CMakeProjectChanges), Item(A.ShowModules), Item(A.ModuleGraph), Item(A.SelectNativeProvider)]);
             }
             if (session.Native is { HasBoth: true, Provider: null })
             {
@@ -370,7 +370,8 @@ public partial class MainWindow
         {
             if (native is Pitstop.CMake.CMakeTarget)
             {
-                return Made([Item(A.BuildSelected), Item(A.RebuildSelected), Item(A.RunHere), Item(A.CMakeSourceMembership)]);
+                return Made([Item(A.BuildSelected), Item(A.RebuildSelected), Item(A.RunHere), new MenuEntry(null),
+                    Item(A.CMakeProjectChanges), Item(A.CMakeSourceMembership)]);
             }
             List<MenuEntry> items = [Item(A.BuildSelected), Item(A.RebuildSelected), Item(A.CleanSelected)];
             if (native.Kind == "binary")

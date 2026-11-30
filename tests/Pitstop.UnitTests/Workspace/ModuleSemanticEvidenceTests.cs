@@ -7,6 +7,32 @@ namespace Pitstop.UnitTests.Workspace;
 public sealed class ModuleSemanticEvidenceTests
 {
     [Fact]
+    public async Task Libcxx_alias_AST_projects_resolved_shadows_without_claiming_optional_missing_symbols()
+    {
+        const string json = """
+            {"kind":"NamespaceDecl","name":"other","inner":[]}
+            {"kind":"NamespaceDecl","name":"probe","inner":[
+              {"kind":"NamespaceDecl","name":"alias0","inner":[
+                {"kind":"UsingDecl","name":"::puts"},
+                {"kind":"UsingShadowDecl","target":{"name":"puts","kind":"FunctionDecl","type":{"qualType":"int (const char *)"}}}
+              ]},
+              {"kind":"NamespaceDecl","name":"alias1","inner":[
+                {"kind":"UsingShadowDecl","target":{"kind":"UnresolvedUsingIfExistsDecl","name":"missing"}}
+              ]},
+              {"kind":"NamespaceDecl","name":"alias2","inner":[
+                {"kind":"UsingShadowDecl","target":{"kind":"FunctionDecl","name":"overloaded","type":{"qualType":"int (int)"}}},
+                {"kind":"UsingShadowDecl","target":{"kind":"FunctionDecl","name":"overloaded","type":{"qualType":"long (long)"}}}
+              ]}
+            ]}
+            """;
+        using MemoryStream bytes = new(System.Text.Encoding.UTF8.GetBytes(json));
+        LibcxxAliasAst.AliasEvidence[] output = await new LibcxxAliasAst("probe", 3).ReadAsync(bytes, TestContext.Current.CancellationToken);
+        Assert.Equal(new(true, "FunctionDecl", "int (const char *)"), output[0]);
+        Assert.False(output[1].Resolved);
+        Assert.Equal(new(true, "FunctionDecl", null), output[2]);
+    }
+
+    [Fact]
     public void Reads_only_source_spelled_active_imports_and_does_not_conflate_implementation_with_import()
     {
         const string source = """

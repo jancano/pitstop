@@ -136,11 +136,14 @@ internal static class CMakeFileApi
             return new CMakeSource(path, group, fileSet, JsonMembers.Bool(item, "isGenerated") == true, language,
                 JsonMembers.Number(At(backtraces, item, "backtrace"), "line"));
         })];
-        return new(Required(target, "id"), Required(target, "name"), Required(target, "type"),
+        return new CMakeTarget(Required(target, "id"), Required(target, "name"), Required(target, "type"),
             Path.GetFullPath(Required(paths, "source"), root), Within(Path.GetFullPath(Required(paths, "build"), build), build),
             sources, [.. JsonMembers.Items(target, "artifacts").Select(item => Path.GetFullPath(Required(item, "path"), build))],
             [.. JsonMembers.Items(target, "dependencies").Select(item => Required(item, "id"))],
-            [.. groups.Select(group => JsonMembers.Text(JsonMembers.Object(group, "languageStandard"), "standard")).OfType<string>().Distinct()]);
+            [.. groups.Select(group => JsonMembers.Text(JsonMembers.Object(group, "languageStandard"), "standard")).OfType<string>().Distinct()])
+        {
+            CompileDependencyIds = [.. JsonMembers.Items(target, "compileDependencies").Select(item => Required(item, "id"))],
+        };
     }
 
     private static string? Cache(JsonElement cache, string name) =>

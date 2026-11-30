@@ -34,6 +34,7 @@ public sealed record CMakeTarget(
     ImmutableArray<string> LanguageStandards) : INativeTarget
 {
     public string? Output => Artifacts.IsEmpty ? null : Artifacts[0];
+    public ImmutableArray<string> CompileDependencyIds { get; init; } = [];
     public ImmutableArray<string> SourceFiles { get; } = [.. Sources.Where(source => source.FileSet != "HEADERS"
         && (source.Language != NativeLanguage.Unknown || source.FileSet == "CXX_MODULES")).Select(source => source.Path)];
     public ImmutableArray<string> HeaderFiles { get; } = [.. Sources.Where(source => source.FileSet == "HEADERS"
@@ -67,6 +68,14 @@ public sealed record CMakeWorkspace(
     {
         CMakeTarget? found = Targets.FirstOrDefault(candidate => candidate.Name == target);
         return found is null ? [] : [.. Targets.Where(candidate => found.DependencyIds.Contains(candidate.Id)).Select(candidate => candidate.Name)];
+    }
+
+    public bool SupportsStandardLibraryModules(string target, string compilerStandard)
+    {
+        string? standard = compilerStandard.EndsWith("++23", StringComparison.Ordinal) ? "23"
+            : compilerStandard.EndsWith("++26", StringComparison.Ordinal) ? "26" : null;
+        return standard is not null && Targets.Any(item => item.Name == target && item.CompileDependencyIds.Any(id =>
+            id.StartsWith($"__cmake_cxx_std_{standard}::@", StringComparison.Ordinal)));
     }
 
     public string? MatchOutputTarget(string? output, IReadOnlyCollection<string> candidates)

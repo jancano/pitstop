@@ -60,6 +60,8 @@ internal static class P1689
             .GroupBy(provider => (provider.Identity, provider.Unit.Source, provider.Kind))
             .Select(group => group.OrderBy(provider => provider.Unit.Id).First())];
         ILookup<string, ModuleProvider> names = providers.ToLookup(provider => provider.Name, StringComparer.Ordinal);
+        Dictionary<int, string> bmiOutputs = commands.Where(command => command.ModuleOutput is not null)
+            .ToDictionary(command => command.Unit.Id, command => command.ModuleOutput!);
         Dictionary<string, ImmutableHashSet<string>> visibility = commands.Select(command => command.Unit.Context.Target).OfType<string>()
             .Distinct(StringComparer.Ordinal).ToDictionary(target => target, target => ModuleWorkspace.VisibleTargets(workspace, target), StringComparer.Ordinal);
         List<ModuleDependency> edges = [];
@@ -74,8 +76,9 @@ internal static class P1689
                 ImmutableArray<ModuleProvider> candidates;
                 if (command.BuildModules.TryGetValue(requirement.Name, out string? bmi))
                 {
-                    candidates = [.. names[requirement.Name].Where(provider => PathNames.Same(provider.Unit.Output, bmi))];
-                    evidence = ModuleResolutionEvidence.XmakeCommand;
+                    candidates = [.. names[requirement.Name].Where(provider => PathNames.Same(provider.Unit.Output, bmi)
+                        || bmiOutputs.TryGetValue(provider.Unit.Id, out string? output) && PathNames.Same(output, bmi))];
+                    evidence = workspace.ProviderId == "xmake" ? ModuleResolutionEvidence.XmakeCommand : ModuleResolutionEvidence.EvaluatedCommand;
                 }
                 else
                 {
@@ -83,7 +86,9 @@ internal static class P1689
                         (source is null || PathNames.Same(provider.Unit.Source, source)) &&
                         (unit.Context.Target is not null && provider.Unit.Context.Target == unit.Context.Target || unit.Context.Target is { } target &&
                             provider.Unit.Context.Target is { } owner && visibility[target].Contains(owner) ||
-                            source is not null && (unit.Context.Target is null || provider.Origin != ModuleOrigin.Workspace)))];
+                            source is not null && (unit.Context.Target is null || provider.Origin != ModuleOrigin.Workspace)
+                            || provider.Origin == ModuleOrigin.StandardLibrary && provider.Unit.Context.Standard == unit.Context.Standard
+                                && unit.Context.Target is { } ownerTarget && workspace.SupportsStandardLibraryModules(ownerTarget, unit.Context.Standard)))];
                     evidence = source is not null ? ModuleResolutionEvidence.ScannerSource : ModuleResolutionEvidence.TargetDependencies;
                 }
                 if (source is not null && candidates.Length > 1 && candidates.All(provider => provider.Origin != ModuleOrigin.Workspace))

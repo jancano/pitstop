@@ -18,6 +18,7 @@ internal sealed class CMakeWorkspaceSession
     private Task configure = Task.CompletedTask;
     private Task building = Task.CompletedTask;
     private string? currentSemanticFolder;
+    private (string Path, FileStamp Stamp)? reviewedInput;
     private bool closed;
     private int generation;
 
@@ -67,6 +68,18 @@ internal sealed class CMakeWorkspaceSession
         }
         Profile = profile;
         return configure = ConfigureCoreAsync(profile, output);
+    }
+
+    public Task ConfigureAfterEditAsync(CMakeProfile profile, CMakeProjectChange edit, Action<string> output)
+    {
+        if (edit.Proposed is not { } expected || !PathNames.Same(edit.Script, PathNames.Canonical(edit.Script))
+            || FileStamp.Of(edit.Script) is not { } stamp || File.ReadAllText(edit.Script) != expected || FileStamp.Of(edit.Script) != stamp)
+        {
+            throw new IOException("The CMake script changed before reevaluation. Configure it explicitly to use the new contents.");
+        }
+        // The watcher may deliver the notification for our reviewed write while CMake is already reading it.
+        reviewedInput = (edit.Script, stamp);
+        return ConfigureAsync(profile, output);
     }
 
     private async Task ConfigureCoreAsync(CMakeProfile profile, Action<string> output)
@@ -181,6 +194,7 @@ internal sealed class CMakeWorkspaceSession
     {
         generation++;
         cancellation?.Cancel();
+        reviewedInput = null;
         Snapshot = null;
         CMakeGeneratedFiles.Follow(this, null);
         Problem = null;
@@ -202,13 +216,16 @@ internal sealed class CMakeWorkspaceSession
             Path.Combine(root, "CMakePresets.json"),
             Path.Combine(root, "CMakeUserPresets.json"),
         };
-        if (changes.Lost || changes.Paths.Any(inputs.Contains))
+        if (changes.Lost || changes.Paths.Any(path => inputs.Contains(path) && !IsReviewedWrite(path)))
         {
             generation++;
             cancellation?.Cancel();
             Problem = "CMake inputs changed. Configure the project again.";
             Notify();
         }
+
+        bool IsReviewedWrite(string path) => reviewedInput is { } reviewed && PathNames.Same(path, reviewed.Path)
+            && FileStamp.Of(path) == reviewed.Stamp;
     }
 
     private async Task CloseAsync()

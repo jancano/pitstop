@@ -37,7 +37,7 @@ public sealed class WorkspaceTrustDialog : IdeWindow
                 : $"You opened {NameOf(Trusting)}/{Pitstop.Core.PathNames.Relative(folder, Trusting)}. Trust applies to the entire Git repository."));
         }
         said.Add(DialogFooter.Paragraph(managedDevelopment ? Refusals.TrustLets
-            : "Trusting this workspace lets Pitstop evaluate its Xmake scripts, run builds and executables, and use its compiler, language tools and configured Git programs."));
+            : "Trusting this workspace lets Pitstop evaluate its native project scripts, run builds and executables, and use its compiler, language tools and configured Git programs."));
         said.Add(DialogFooter.Paragraph(Above is not null
             ? $"Untrusted, you read and edit its files, and none of its code runs until you trust it. {TrustParent} trusts every folder in {Path.GetFileName(Above)} too."
             : "Untrusted, you read and edit its files, and none of its code runs until you trust it."));

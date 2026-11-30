@@ -1,10 +1,12 @@
 using Avalonia.Platform.Storage;
+using System.Text;
 using Pitstop.App.CSharp;
 using Pitstop.App.Editors;
 using Pitstop.App.ToolWindows;
 using Pitstop.App.Workspace;
 using Pitstop.CMake;
 using Pitstop.Core;
+using Pitstop.Text;
 
 namespace Pitstop.App;
 
@@ -39,6 +41,91 @@ public partial class MainWindow
                 ?? (RowOf(context)?.NativeTarget is CMakeTarget && session.CMake?.WhyNotBuild is null
                     ? null : "Choose a configured CMake target."),
         });
+        actions.Add(new IdeAction(AppActions.CMakeProjectChanges, "Edit CMake Project…", "Explorer",
+            context => IdeErrors.Observe(ShowCMakeProjectChangesAsync(RowOf(context)?.NativeTarget as CMakeTarget,
+                RowOf(context)?.NativeTarget is CMakeTarget ? CMakeEditOperation.CppSource : CMakeEditOperation.Target)))
+        {
+            WhyNot = context => context.ByAgent ? Refusals.AsksThePerson : CMakeChangeRefusal(),
+            Menus = [new MenuPlace("Build", 2, 11)],
+        });
+    }
+
+    private string? CMakeChangeRefusal() => Untrusted() ?? (session.Native is { IsCMake: true } && session.CMake is { WhyNotBuild: null }
+        ? null : "Configure a CMake workspace before planning changes.");
+
+    private async Task ShowCMakeProjectChangesAsync(CMakeTarget? target, CMakeEditOperation operation)
+    {
+        ProjectSession owner = session;
+        if (CMakeChangeRefusal() is not null || owner.NativeWorkspace is not CMakeWorkspace snapshot || owner.CMake is not { } cmake)
+        {
+            return;
+        }
+        CMakeProjectEditDialog dialog = new(snapshot, owner.Modules?.Snapshot, target, operation, path => Editors.Find(path)?.Text.Version);
+        if (await dialog.ShowDialog<CMakeReviewedChange?>(this) is not { Plan: { } edit } reviewed || session != owner || owner.IsEnded
+            || !ReferenceEquals(owner.NativeWorkspace, snapshot) || CMakeChangeRefusal() is not null)
+        {
+            return;
+        }
+        if (HasUnsavedScriptChanges(edit.Script) || ReadOnlyFiles.Holds(edit.Script) || Editors.Find(edit.Script)?.Text.Version != reviewed.ScriptVersion)
+        {
+            status.Text = "Save the CMake script and review the change again.";
+            return;
+        }
+        try
+        {
+            using (CommandHistory.Recording changes = Editors.Commands.RecordWrites("Edit CMake Project"))
+            {
+                edit.CheckNewFile();
+                if (edit.NewFile is { } path)
+                {
+                    if (ReadOnlyFiles.Holds(path) || Editors.Find(path) is not null)
+                    {
+                        throw new IOException("The proposed file is open or read-only.");
+                    }
+                    using FileStream created = new(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+                    changes.Made(path);
+                    try
+                    {
+                        string content = edit.Content ?? "";
+                        created.Write(Encoding.UTF8.GetBytes(content));
+                        changes.Wrote(path, TextSnapshot.From(""), TextSnapshot.From(content));
+                    }
+                    catch (IOException)
+                    {
+                        created.Close();
+                        throw new WorkspaceEditFailed(await changes.TakenBackAsync("The new source file could not be written."));
+                    }
+                }
+                changes.Change(edit.Script, edit.ApplyTo);
+                await WorkspaceEdits.WrittenAsync(changes, await changes.WriteAsync());
+            }
+            if (session != owner || owner.IsEnded || !owner.Trusted)
+            {
+                return;
+            }
+            Dock.Show(ToolWindowIds.Build);
+            Bottom.Build.Append("Configuring updated CMake project…\n");
+            await cmake.ConfigureAfterEditAsync(snapshot.Profile, edit, output => UiThread.Post(() =>
+            {
+                if (session == owner && !owner.IsEnded)
+                {
+                    Bottom.Build.Append(output);
+                }
+            }));
+            if (session == owner && !owner.IsEnded)
+            {
+                status.Text = cmake.Problem ?? "CMake project updated.";
+                Bottom.Build.Append(cmake.Problem is { } issue ? $"\n{issue}\n" : "\nCMake configuration finished.\n", error: cmake.Problem is not null);
+                if (edit.NewFile is { } source)
+                {
+                    OpenFile(source);
+                }
+            }
+        }
+        catch (Exception issue) when (issue is CMakeException or IOException or ArgumentException or UnauthorizedAccessException or UntrustedFolderException or WorkspaceEditFailed)
+        {
+            status.Text = issue.Message;
+        }
     }
 
     private async Task AddCMakeSourceAsync(CMakeTarget target)

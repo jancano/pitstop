@@ -361,6 +361,13 @@ public partial class MainWindow
                     UpdateNativeReadiness();
                 }
             };
+            next.TrustChanged += (_, _) =>
+            {
+                if (session == next && next.Trusted && native.IsCMake)
+                {
+                    Explorer.FollowXmake();
+                }
+            };
         }
         // The tool windows follow what the folder holds, before anything of the session shows one.
         Dock.Serve();

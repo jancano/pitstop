@@ -59,6 +59,10 @@ public sealed partial class ModuleSemanticAnalyzer
             using JsonDocument database = JsonDocument.Parse(await File.ReadAllTextAsync(databases.EvaluatedBindings, cancel).ConfigureAwait(false));
             ILookup<string, CompilerRow> rows = ReadRows(graph.Workspace.Root, database.RootElement, cancel).ToLookup(row => row.Output, PathNames.Comparer);
             HashSet<int> providers = [.. graph.Providers.Select(provider => provider.Unit.Id)];
+            Dictionary<int, ModuleProvider> standardLibrary = graph.Workspace.ProviderId == "cmake" && graph.Workspace.AnalysisBuildDirectory is not null
+                ? graph.Providers.Where(provider => provider.Origin == ModuleOrigin.StandardLibrary)
+                    .GroupBy(provider => provider.Unit.Id).Where(group => group.Count() == 1)
+                    .ToDictionary(group => group.Key, group => group.Single()) : [];
             TranslationUnit[] candidates = [.. graph.Units.Where(unit => providers.Contains(unit.Id) || graph.Imports(unit).Any()
                 || Path.GetExtension(unit.Source).ToLowerInvariant() is ".cppm" or ".ixx" or ".mpp" or ".cxxm" or ".ccm")];
             ConcurrentDictionary<string, Lazy<Task<bool>>> versions = new(PathNames.Comparer);
@@ -82,8 +86,11 @@ public sealed partial class ModuleSemanticAnalyzer
                 await ClangSlots.WaitAsync(stop).ConfigureAwait(false);
                 try
                 {
-                    facts.Add(await AnalyzeAsync(unit, command, arguments, graph.Workspace.Root, cache,
-                        () => Interlocked.Increment(ref reused), stop).ConfigureAwait(false));
+                    facts.Add(standardLibrary.TryGetValue(unit.Id, out ModuleProvider? library)
+                        ? await AnalyzeStandardLibraryAsync(library, command, arguments, graph.Workspace, cache,
+                            () => Interlocked.Increment(ref reused), stop).ConfigureAwait(false)
+                        : await AnalyzeAsync(unit, command, arguments, graph.Workspace.Root, cache,
+                            () => Interlocked.Increment(ref reused), stop).ConfigureAwait(false));
                 }
                 finally
                 {

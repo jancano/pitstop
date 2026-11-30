@@ -50,13 +50,14 @@ public sealed partial class PitstopTools
         cancel.ThrowIfCancellationRequested();
         if (!Session.Trusted || Session.Folder is not { } folder || !WorkspaceTrust.Trusts(folder))
         {
-            return new { status = "Open a trusted Xmake workspace." };
+            return new { status = "Open a trusted native workspace." };
         }
         if (Session.Modules?.Semantics is not { } semantics)
         {
             return new { status = "Module source analysis is unavailable or still running." };
         }
-        ModuleProvider[] providers = [.. semantics.Dependencies.Named(name).Where(provider => target is null || provider.Unit.Context.Target == target).Take(201)];
+        ModuleProvider[] providers = [.. semantics.Dependencies.Named(name).Where(provider => target is null || provider.Unit.Context.Target == target
+            || provider.Origin == ModuleOrigin.StandardLibrary && semantics.Dependencies.Workspace.SupportsStandardLibraryModules(target, provider.Unit.Context.Standard)).Take(201)];
         int count = Math.Clamp(limit, 1, 200);
         if (providers is not [ModuleProvider selected])
         {
@@ -82,11 +83,13 @@ public sealed partial class PitstopTools
                 semantics.Generation, semantics.CreatedAt, provider.Name, provider.Kind, target = provider.Unit.Context.Target,
                 configuration = semantics.Dependencies.Workspace.Configuration.Mode,
                 standard = provider.Unit.Context.Standard, package = provider.Package is { } package ? new { package.Name, package.Version } : null,
-                evidence = "Clang 23.1.6 active directives and JSON AST; provider bindings from the evaluated compilation context and P1689",
+                evidence = provider.Origin == ModuleOrigin.StandardLibrary && semantics.Dependencies.Workspace.ProviderId == "cmake"
+                    ? "Clang 23.1.6 active libc++ export declarations and consumer AST resolved against the evaluated BMI"
+                    : "Clang 23.1.6 active directives and JSON AST; provider bindings from the evaluated compilation context and P1689",
                 source?.DirectivesComplete,
                 truncated = symbols.Length > count || implementations.Length > count || reexports.Length > count,
                 symbols = symbols.Take(count).Select(entry => new { entry.Symbol.QualifiedName, entry.Symbol.Kind, entry.Symbol.Signature,
-                    entry.Symbol.Visibility, entry.Reexported, owner = entry.Owner.Name, source = PathOf(entry.Source.Unit.Source),
+                    entry.Symbol.Visibility, entry.Reexported, owner = entry.Owner.Name, source = PathOf(entry.DeclarationFile),
                     declaration = entry.Symbol.Declaration, definitions = semantics.Definitions(entry).Take(Math.Min(count, 8))
                         .Select(item => new { source = PathOf(item.Source.Unit.Source), item.Range }).ToArray() }).ToArray(),
                 implementations = implementations.Take(count).Select(unit => new { source = PathOf(unit.Unit.Source), target = unit.Unit.Context.Target }).ToArray(),

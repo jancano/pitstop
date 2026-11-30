@@ -1,7 +1,10 @@
 using System.Text.Json;
 using System.Collections.Immutable;
 using System.Diagnostics;
+using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.VisualTree;
 using ModelContextProtocol.Client;
@@ -9,18 +12,206 @@ using Pitstop.App;
 using Pitstop.App.Debugging;
 using Pitstop.App.Mcp;
 using Pitstop.App.Run;
+using Pitstop.App.Settings;
+using Pitstop.App.Workspace;
 using Pitstop.CMake;
 using Pitstop.Core;
 using Pitstop.Modules;
 using Pitstop.ProjectSystem;
 using Pitstop.Tests.Debugging.Helpers;
 using Pitstop.Templates;
+using Pitstop.Text;
 using Xunit;
 
 namespace Pitstop.Tests;
 
 public sealed class CMakeIntegrationTests : McpRig
 {
+    [AvaloniaFact]
+    public void Opens_the_project_written_by_the_CMake_wizard()
+    {
+        string? llvm = Environment.GetEnvironmentVariable("PITSTOP_TEST_LLVM_MINGW");
+        Assert.SkipWhen(llvm is null || !File.Exists(Path.Combine(llvm, "bin", "clang++.exe")),
+            "Set PITSTOP_TEST_LLVM_MINGW to the reference compiler for the CMake wizard workflow.");
+        string root = PathNames.Canonical(TestFolders.Create("cmake-wizard-"));
+        DeleteAtEnd(root);
+        string destination = Path.Combine(root, "CMakeGenerated");
+        using IDisposable ask = WorkspaceTrust.Ask(destination);
+        MainWindow window = new() { Width = 1200, Height = 800, StartsLanguageServer = false };
+        window.Show();
+        try
+        {
+            Window wizard = window.ShowNativeProject();
+            Ui.WaitFor(() => wizard.GetVisualDescendants().OfType<ComboBox>().Any(box => box.Items.Any(item => item?.ToString() == "CMake")),
+                "CMake in the real project catalog", AgentLimit);
+            ComboBox provider = Assert.Single(wizard.GetVisualDescendants().OfType<ComboBox>(), box => box.Items.Any(item => item?.ToString() == "CMake"));
+            provider.SelectedItem = provider.Items.Single(item => item?.ToString() == "CMake");
+            ListBox templates = Assert.Single(wizard.GetVisualDescendants().OfType<ListBox>(), view => view.Name == "NativeTemplates");
+            Ui.WaitFor(() => templates.Items.Count == 7, "the CMake templates", AgentLimit);
+            templates.SelectedItem = templates.Items.Single(item => item?.ToString() == "C++ Console Application");
+            Assert.Single(wizard.GetVisualDescendants().OfType<TextBox>(), box => box.Name == "ProjectLocation").Text = root;
+            Assert.Single(wizard.GetVisualDescendants().OfType<TextBox>(), box => box.Name == "projectName").Text = "CMakeGenerated";
+            ModuleSemanticIntegrationTests.Capture(wizard, "cmake-new-project");
+            ListBox generated = Assert.Single(wizard.GetVisualDescendants().OfType<ListBox>(), box => box.Name == "GeneratedFiles");
+            Ui.WaitFor(() => generated.Items.Contains("CMakeLists.txt"), "the CMake generation plan", AgentLimit);
+            generated.SelectedItem = "CMakeLists.txt";
+            string script = Assert.Single(wizard.GetVisualDescendants().OfType<TextBox>(), box => box.Name == "GeneratedContents").Text!;
+            ModuleSemanticIntegrationTests.Capture(wizard, "cmake-generated-preview");
+            Ui.ClickButton(wizard, "Create Project");
+            Ui.WaitFor(() => window.AskingTrust is not null, "trust prompt for the generated workspace", AgentLimit);
+            Assert.Equal(script, File.ReadAllText(Path.Combine(destination, "CMakeLists.txt")));
+            Ui.ClickButton(window.AskingTrust!, WorkspaceTrustDialog.Trust);
+            Ui.WaitFor(() => window.Session.Folder is { } opened && PathNames.Same(opened, destination) && window.Session.Trusted,
+                "the generated CMake workspace", AgentLimit);
+            Assert.Contains(window.ExplorerView.Tree.Rows, row => row.Name == "Configure the project to discover targets.");
+            Assert.Null(window.OpenFile(Path.Combine(destination, "CMakeLists.txt")));
+            ModuleSemanticIntegrationTests.Capture(window, "cmake-generated-project");
+
+            double freshDebugSeconds = Configure("Debug");
+            double firstReleaseSeconds = Configure("Release");
+            ModuleSemanticIntegrationTests.Capture(window, "cmake-release-targets");
+            double backToDebugSeconds = Configure("Debug");
+            if (Environment.GetEnvironmentVariable("PITSTOP_TEST_CMAKE_TIMINGS") is { Length: > 0 } timingFolder)
+            {
+                Directory.CreateDirectory(timingFolder);
+                File.WriteAllText(Path.Combine(timingFolder, "cmake-configurations.json"),
+                    JsonSerializer.Serialize(new { freshDebugSeconds, firstReleaseSeconds, backToDebugSeconds }));
+            }
+
+            double Configure(string mode)
+            {
+                Assert.True(window.Perform(AppActions.ConfigureCMake));
+                Window configure = Assert.Single(window.OwnedWindows, candidate => candidate.Title == "Configure CMake Project");
+                TextBox Field(string name) => Assert.Single(configure.GetVisualDescendants().OfType<TextBox>(), box => box.Name == name);
+                string build = Path.Combine(root, mode);
+                Field("CMakeBuildDirectory").Text = build;
+                Field("CMakeBuildType").Text = mode;
+                Field("CMakeCppCompiler").Text = Path.Combine(llvm!, "bin", "clang++.exe");
+                Stopwatch elapsed = Stopwatch.StartNew();
+                Ui.ClickButton(configure, "Configure");
+                Ui.WaitFor(() => window.Session.NativeWorkspace?.Configuration.Mode == mode || window.Session.NativeProjectProblem is not null,
+                    $"the generated project's {mode} targets", AgentLimit);
+                Assert.Null(window.Session.NativeProjectProblem);
+                Assert.Equal(build, Assert.IsType<CMakeWorkspace>(window.Session.NativeWorkspace).BuildDirectory);
+                Assert.Contains(window.ExplorerView.Tree.Rows, row => row.Name == "app");
+                return elapsed.Elapsed.TotalSeconds;
+            }
+        }
+        finally
+        {
+            window.Close();
+            WorkspaceTrust.TakeBack(destination);
+        }
+    }
+
+    [AvaloniaFact]
+    public void Standard_library_modules_use_verified_exports_and_target_visibility()
+    {
+        string? llvm = Environment.GetEnvironmentVariable("PITSTOP_TEST_LLVM_MINGW");
+        Assert.SkipWhen(!OperatingSystem.IsWindows() || llvm is null || !File.Exists(Path.Combine(llvm, "share", "libc++", "v1", "std.cppm")),
+            "Requires Windows x64 and LLVM-MinGW 23.1.6 with libc++ module sources.");
+        CMakeInstallation? installation = null;
+        try
+        {
+            installation = Ui.Await(new CMakeService().DiscoverAsync(OwnState, Cancel), "discover CMake for the standard-module test", AgentLimit);
+        }
+        catch (CMakeException error)
+        {
+            Assert.Skip(error.Message);
+        }
+        Assert.SkipWhen(!installation!.CMake.Version.StartsWith("4.3.1", StringComparison.Ordinal), "The fixture uses the CMake 4.3.1 experimental std-module gate.");
+        foreach (int standard in new[] { 23, 26 })
+        {
+            string root = PathNames.Canonical(TestFolders.Create("cmake-std-"));
+            DeleteAtEnd(root);
+            string buildDirectory = standard == 23 ? Path.Combine(root, "out") : PathNames.Canonical(TestFolders.Create("cmake-std-external-"));
+            if (standard == 26)
+            {
+                DeleteAtEnd(buildDirectory);
+            }
+            string fixture = Path.Combine(Debuggees.Root, "examples", "cmake-std");
+            foreach (string file in Directory.EnumerateFiles(fixture))
+            {
+                File.Copy(file, Path.Combine(root, Path.GetFileName(file)));
+            }
+            string script = Path.Combine(root, "CMakeLists.txt");
+            if (standard == 26)
+            {
+                File.WriteAllText(script, File.ReadAllText(script).Replace("STANDARD 23", "STANDARD 26", StringComparison.Ordinal));
+            }
+            using IDisposable ask = WorkspaceTrust.Ask(root);
+            WorkspaceTrust.Trust(root);
+            MainWindow window = AgentsWindow(root, languageServer: false);
+            McpClient client = Await(Waiting.Apart(() => Start(["--mcp-attach", ProcessId])), "attach standard-module MCP");
+            try
+            {
+                Assert.True(window.Perform(AppActions.ConfigureCMake));
+                Window configure = Assert.Single(window.OwnedWindows, owned => owned.Title == "Configure CMake Project");
+                Assert.Single(configure.GetVisualDescendants().OfType<TextBox>(), box => box.Name == "CMakeBuildDirectory").Text = buildDirectory;
+                Assert.Single(configure.GetVisualDescendants().OfType<TextBox>(), box => box.Name == "CMakeCppCompiler").Text = Path.Combine(llvm!, "bin", "clang++.exe");
+                Ui.ClickButton(configure, "Configure");
+                Ui.WaitFor(() => window.Session.NativeWorkspace is CMakeWorkspace || window.Session.NativeProjectProblem is not null,
+                    "configure CMake standard modules", AgentLimit);
+                Assert.Null(window.Session.NativeProjectProblem);
+                CMakeWorkspace workspace = Assert.IsType<CMakeWorkspace>(window.Session.NativeWorkspace);
+                Assert.True(workspace.SupportsStandardLibraryModules("library_demo", standard == 23 ? "c++23" : "c++26"));
+                Assert.False(workspace.SupportsStandardLibraryModules("traditional", standard == 23 ? "c++23" : "c++26"));
+                BuildOutcome build = Ui.Await(window.BuildAsync(), "build the CMake standard module example", AgentLimit);
+                Assert.True(build.Succeeded, string.Join('\n', build.Output));
+                Ui.WaitFor(() => window.Session.Modules?.Semantics is { } evidence && evidence.Dependencies == window.Session.Modules.Snapshot
+                    && evidence.Dependencies.Named("std").Any() && evidence.Dependencies.Named("std.compat").Any(), "libc++ export evidence", TimeSpan.FromSeconds(60));
+                ModuleWorkspaceSession modules = window.Session.Modules!;
+                ModuleSemantics semantics = modules.Semantics!;
+                ModuleProvider std = Assert.Single(semantics.Dependencies.Named("std"));
+                ModuleProvider compat = Assert.Single(semantics.Dependencies.Named("std.compat"));
+                Assert.True(semantics.Api(std).Any(item => item.Symbol.QualifiedName == "std::vector"), semantics.For(std.Unit)?.Problem);
+                Assert.Contains(semantics.Api(compat), item => item.Symbol.QualifiedName == "std::vector" && item.Reexported);
+                Assert.Contains(semantics.Api(compat), item => item.Symbol.QualifiedName == "puts" && item.Symbol.Signature?.Contains("const char", StringComparison.Ordinal) == true);
+                JsonElement api = Unasked(window, client, McpTools.ModuleSemantics, new() { ["name"] = "std", ["target"] = "library_demo", ["query"] = "std::vector" });
+                Assert.Contains(api.GetProperty("symbols").EnumerateArray(), item => item.GetProperty("qualifiedName").GetString() == "std::vector");
+
+                Assert.True(window.Session.Configurations.Select(window.Configurations.Single(item => item.CMakeTarget == "library_demo").Name));
+                Assert.Null(Ui.Await(window.RunAsync(), "run CMake std and std.compat", AgentLimit));
+                Assert.Equal(0, Ui.Await(window.RunEnd, "the standard-module demo exit code", AgentLimit));
+
+                Assert.Null(window.OpenFile(Path.Combine(root, "completion.cpp")));
+                OpenDocument consumer = window.EditorArea.Active!;
+                Ui.WaitFor(() => window.Session.Cpp?.For(consumer)?.Lsp is not null, "clangd in the standard-module target", AgentLimit);
+                string original = consumer.Text.Snapshot.ToString();
+                const string typed = "int main() { std::vec";
+                window.EditorArea.CodeEditor.ApplyEdits([new TextEdit(0, original.Length, typed)]);
+                window.EditorArea.CodeEditor.GoTo(consumer.Text.Snapshot.GetPosition(typed.Length));
+                Assert.True(window.Perform(AppActions.Complete));
+                Ui.WaitFor(() => window.Assist.CompletionLabels.FirstOrDefault() == "vector", "vector module autoimport", AgentLimit);
+                Ui.Press(window, "Enter");
+                Assert.StartsWith("import std;", consumer.Text.Snapshot.ToString());
+                window.EditorArea.CodeEditor.ApplyEdits([new TextEdit(0, consumer.Text.Snapshot.Length, original)]);
+
+                Assert.Null(window.OpenFile(std.Unit.Source));
+                Assert.True(window.Perform(AppActions.InspectModuleApi));
+                Window dialog = Assert.Single(window.OwnedWindows, candidate => candidate.Title?.StartsWith("Module API", StringComparison.Ordinal) == true);
+                TextBox search = Assert.Single(dialog.GetVisualDescendants().OfType<TextBox>(), box => AutomationProperties.GetName(box) == "Filter symbols or owning units");
+                search.Text = "std::vector";
+                ListBox list = Assert.Single(dialog.GetVisualDescendants().OfType<ListBox>(), box => box.Name == "ModuleApiSymbols");
+                Ui.WaitFor(() => list.Items.OfType<ModuleApiSymbol>().Any(entry => entry.Symbol.QualifiedName == "std::vector"), "filter the SDK API");
+                list.SelectedItem = list.Items.OfType<ModuleApiSymbol>().First(entry => entry.Symbol.QualifiedName == "std::vector");
+                if (standard == 23)
+                {
+                    ModuleSemanticIntegrationTests.Capture(dialog, "cmake-std-api");
+                }
+                Ui.Click(Assert.Single(dialog.GetVisualDescendants().OfType<Button>(), button => Equals(button.Content, "Go to Declaration")));
+                Assert.Equal("vector.inc", Path.GetFileName(window.EditorArea.Active?.Path));
+                Assert.True(window.EditorArea.Active!.IsReadOnly);
+            }
+            finally
+            {
+                Gone(client);
+                window.Close();
+                WorkspaceTrust.TakeBack(root);
+            }
+        }
+    }
+
     [Fact]
     public async Task Resolves_and_runs_local_CMake_dependencies_in_separate_configurations()
     {
@@ -123,32 +314,51 @@ public sealed class CMakeIntegrationTests : McpRig
         Assert.NotNull(tools);
         string root = PathNames.Canonical(TestFolders.Create("cmake-build-preset-"));
         DeleteAtEnd(root);
-        string bin = Path.Combine(root, "binary");
+        string bin = Path.Combine(root, "binary", "local");
         File.WriteAllText(Path.Combine(root, "CMakeLists.txt"), """
             cmake_minimum_required(VERSION 3.28)
             project(BuildPreset LANGUAGES CXX)
+            set(CMAKE_CXX_STANDARD 23)
             add_executable(one main.cpp)
             add_executable(two main.cpp)
 
             # Pitstop target membership
             """);
         File.WriteAllText(Path.Combine(root, "main.cpp"), "int main() { return 0; }");
-        File.WriteAllText(Path.Combine(root, "CMakePresets.json"), JsonSerializer.Serialize(new
+        string includes = Path.Combine(root, "presets");
+        Directory.CreateDirectory(includes);
+        string sharedPresets = Path.Combine(includes, "shared.json");
+        File.WriteAllText(Path.Combine(root, "CMakePresets.json"), """
+            { "version": 6, "include": ["presets/shared.json"] }
+            """);
+        File.WriteAllText(sharedPresets, JsonSerializer.Serialize(new
         {
             version = 6,
             configurePresets = new[]
             {
-                new { name = "local", generator = "Ninja", binaryDir = "${sourceDir}/binary",
+                new { name = "base", hidden = true, generator = "Ninja", binaryDir = "$env{PITSTOP_FIXTURE_OUTPUT}/${presetName}",
+                    environment = new { PITSTOP_FIXTURE_OUTPUT = "${fileDir}/binary" },
                     cacheVariables = new { CMAKE_CXX_COMPILER = Path.Combine(llvm!, "bin", "clang++.exe"), CMAKE_MAKE_PROGRAM = tools.Ninja.Path } },
             },
-            buildPresets = new[] { new { name = "one-only", configurePreset = "local", targets = new[] { "one" }, jobs = 1 } },
+            buildPresets = new[] { new { name = "default-jobs", hidden = true, targets = new[] { "one" }, jobs = 1 } },
         }));
+        File.WriteAllText(Path.Combine(root, "CMakeUserPresets.json"), """
+            { "version": 6,
+              "configurePresets": [ { "name": "local", "inherits": "base" } ],
+              "buildPresets": [
+                { "name": "for-local", "hidden": true, "inherits": "default-jobs", "configurePreset": "local" },
+                { "name": "one-only", "inherits": "for-local" }
+              ] }
+            """);
         using IDisposable ask = WorkspaceTrust.Ask(root);
         WorkspaceTrust.Trust(root);
         try
         {
             Assert.Contains(await service.ListPresetsAsync(root, tools, build: true, Cancel), preset => preset.Name == "one-only");
+            Assert.True(CMakePresetBindings.Matches(root, "local", "one-only", bin));
+            Assert.False(CMakePresetBindings.Matches(root, "local", "one-only", Path.Combine(root, "other")));
             CMakeWorkspace evaluated = await service.ConfigureAsync(root, new(bin, ConfigurePreset: "local", BuildPreset: "one-only"), OwnState, Cancel);
+            Assert.Contains(sharedPresets, evaluated.Inputs, PathNames.Comparer);
             ChildResult built = await ChildProcesses.RunAsync(CMakeService.Build(evaluated, CMakeBuildKind.Build, []), limit: AgentLimit, cancel: Cancel);
             Assert.True(built.Succeeded, built.Output + built.Error);
             Assert.True(File.Exists(Path.Combine(bin, "one.exe")));
@@ -170,10 +380,57 @@ public sealed class CMakeIntegrationTests : McpRig
             ChildResult withSource = await ChildProcesses.RunAsync(CMakeService.Build(refreshed, CMakeBuildKind.Build, []), limit: AgentLimit, cancel: Cancel);
             Assert.True(withSource.Succeeded, withSource.Output + withSource.Error);
             Assert.True(File.Exists(Path.Combine(bin, "one.exe")));
+
+            CMakeProjectChange newLibrary = CMakeProjectEdits.AddTarget(refreshed, "helper", "STATIC", "helper.cpp");
+            CreateAndApply(newLibrary);
+            CMakeWorkspace withLibrary = await service.ConfigureAsync(root, refreshed.Profile, OwnState, Cancel);
+            CMakeTarget consumer = withLibrary.Targets.Single(target => target.Name == "one");
+            CMakeTarget helper = withLibrary.Targets.Single(target => target.Name == "helper");
+            CMakeProjectChange dependency = CMakeProjectEdits.AddDependency(withLibrary, consumer, helper, "PRIVATE");
+            Assert.Throws<IOException>(() => dependency.ApplyTo(dependency.Original + "\n# edited while the preview was open"));
+            CreateAndApply(dependency);
+            CMakeProjectChange header = CMakeProjectEdits.AddSource(withLibrary, consumer, "details.hpp", CMakeSourceKind.Header, "#pragma once\n");
+            CreateAndApply(header);
+            CMakeWorkspace revised = await service.ConfigureAsync(root, refreshed.Profile, OwnState, Cancel);
+            Assert.Contains("helper", revised.DependenciesOf("one"));
+            Assert.Contains(header.NewFile!, revised.Targets.Single(target => target.Name == "one").HeaderFiles, PathNames.Comparer);
+            Assert.True((await ChildProcesses.RunAsync(CMakeService.Build(revised, CMakeBuildKind.Build, []), limit: AgentLimit, cancel: Cancel)).Succeeded);
+
+            CMakeTarget moduleTarget = revised.Targets.Single(target => target.Name == "helper");
+            CreateAndApply(CMakeProjectEdits.AddSource(revised, moduleTarget, "math.cppm", CMakeSourceKind.ModuleInterface,
+                "export module demo.math;\nexport int answer();\n"));
+            CreateAndApply(CMakeProjectEdits.AddSource(revised, moduleTarget, "detail.cppm", CMakeSourceKind.InternalPartition,
+                "module demo.math:detail;\nint value() { return 42; }\n"));
+            CreateAndApply(CMakeProjectEdits.AddSource(revised, moduleTarget, "api.cppm", CMakeSourceKind.InterfacePartition,
+                "export module demo.math:api;\nexport int constant() { return 42; }\n"));
+            CreateAndApply(CMakeProjectEdits.AddSource(revised, moduleTarget, "implementation.cpp", CMakeSourceKind.Implementation,
+                "module demo.math;\nimport :detail;\nint answer() { return value(); }\n"));
+            string interfaceFile = Path.Combine(root, "math.cppm");
+            File.WriteAllText(interfaceFile, File.ReadAllText(interfaceFile).Replace("export int answer", "export import :api;\nexport int answer", StringComparison.Ordinal));
+            CMakeWorkspace withModule = await service.ConfigureAsync(root, revised.Profile, OwnState, Cancel);
+            ChildResult moduleBuild = await ChildProcesses.RunAsync(CMakeService.Build(withModule, CMakeBuildKind.Build, ["helper"]), limit: AgentLimit, cancel: Cancel);
+            Assert.True(moduleBuild.Succeeded, moduleBuild.Output + moduleBuild.Error);
+            CreateAndApply(CMakeProjectEdits.RemoveManagedDependency(withModule, withModule.Targets.Single(target => target.Name == "one"),
+                withModule.Targets.Single(target => target.Name == "helper")));
+            CMakeWorkspace removedLink = await service.ConfigureAsync(root, withModule.Profile, OwnState, Cancel);
+            Assert.DoesNotContain("helper", removedLink.DependenciesOf("one"));
+
+            File.WriteAllText(sharedPresets, File.ReadAllText(sharedPresets).Replace("/binary", "/moved", StringComparison.Ordinal));
+            Assert.Throws<CMakeException>(() => CMakeService.Build(revised, CMakeBuildKind.Build, []));
         }
         finally
         {
             WorkspaceTrust.TakeBack(root);
+        }
+
+        static void CreateAndApply(CMakeProjectChange edit)
+        {
+            edit.CheckNewFile();
+            if (edit.NewFile is { } file)
+            {
+                File.WriteAllText(file, edit.Content);
+            }
+            File.WriteAllText(edit.Script, edit.ApplyTo(File.ReadAllText(edit.Script)));
         }
     }
 
@@ -285,6 +542,7 @@ public sealed class CMakeIntegrationTests : McpRig
         MainWindow window = AgentsWindow(root, languageServer: false);
         McpClient client = Await(Waiting.Apart(() => Start(["--mcp-attach", ProcessId])), "attach the CMake MCP client");
         string? analysisDirectory = null;
+        bool screenshots = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PITSTOP_TEST_MODULE_SEMANTIC_SHOTS"));
         try
         {
             Assert.Null(window.Session.NativeWorkspace);
@@ -298,6 +556,21 @@ public sealed class CMakeIntegrationTests : McpRig
             JsonElement before = Unasked(window, client, McpTools.NativeProject);
             Assert.Equal(CMakeWorkspace.Id, before.GetProperty("provider").GetString());
             Assert.Equal("configuration required", before.GetProperty("status").GetString());
+            if (screenshots)
+            {
+                Assert.Null(window.OpenFile(Path.Combine(root, "CMakeLists.txt")));
+                ModuleSemanticIntegrationTests.Capture(window, "cmake-editor");
+                AppSettings saved = window.Settings;
+                window.ApplySettings(saved with { NativeTools = saved.NativeTools with { CMake = installed.CMake.Path, Ninja = installed.Ninja.Path,
+                    Compiler = Path.Combine(sdk, "clang++.exe"), Clang = Path.Combine(sdk, "clang.exe") } });
+                SettingsDialog toolchains = window.ShowSettings();
+                toolchains.Page = SettingsDialog.NativeToolchainsPage;
+                Ui.Settle();
+                Ui.Click(Assert.Single(toolchains.GetVisualDescendants().OfType<Control>(), item => item.Name == "NativeToolchainAdvanced"));
+                ModuleSemanticIntegrationTests.Capture(toolchains, "cmake-toolchains");
+                toolchains.Close();
+                window.ApplySettings(saved);
+            }
 
             Assert.True(window.Perform(AppActions.ConfigureCMake));
             Window dialog = Assert.Single(window.OwnedWindows, item => item.Title == "Configure CMake Project");
@@ -312,6 +585,13 @@ public sealed class CMakeIntegrationTests : McpRig
             ModuleSemanticIntegrationTests.Capture(dialog, "cmake-presets");
             presets.IsDropDownOpen = false;
             ModuleSemanticIntegrationTests.Capture(dialog, "cmake-configure");
+            if (screenshots)
+            {
+                TextBox mode = Field("CMakeBuildType");
+                mode.Text = "Release";
+                ModuleSemanticIntegrationTests.Capture(dialog, "cmake-release-selection");
+                mode.Text = "Debug";
+            }
             Ui.Click(Assert.Single(dialog.GetVisualDescendants().OfType<Button>(), button => Equals(button.Content, "Configure")));
 
             Ui.WaitFor(() => window.Session.NativeWorkspace is not null || window.Session.NativeProjectProblem is not null,
@@ -331,6 +611,25 @@ public sealed class CMakeIntegrationTests : McpRig
             Assert.NotEqual(configured.CompilationDatabases.Authoritative, configured.CompilationDatabases.Semantic);
 
             ModuleSemanticIntegrationTests.Capture(window, "cmake-targets");
+            if (screenshots)
+            {
+                Assert.True(window.Perform(AppActions.CMakeProjectChanges));
+                Window editing = Assert.Single(window.OwnedWindows, item => item.Title == "CMake Project Changes");
+                Assert.Single(editing.GetVisualDescendants().OfType<ComboBox>(), box => box.Name == "CMakeEditOperation").SelectedItem = "Add Header";
+                Assert.Single(editing.GetVisualDescendants().OfType<ComboBox>(), box => box.Name == "CMakeEditTarget").SelectedItem = "arithmetic";
+                Assert.Single(editing.GetVisualDescendants().OfType<TextBox>(), box => box.Name == "CMakeEditFile").Text = "support.hpp";
+                Ui.ClickButton(editing, "Preview Changes");
+                Assert.False(File.Exists(Path.Combine(root, "lib", "support.hpp")));
+                ModuleSemanticIntegrationTests.Capture(editing, "cmake-edit-preview");
+                Ui.ClickButton(editing, "Apply and Configure");
+                Ui.WaitFor(() => window.Session.NativeWorkspace is CMakeWorkspace changed && !ReferenceEquals(changed, configured),
+                    "the reviewed membership in the refreshed CMake model", AgentLimit);
+                Assert.Contains(Path.Combine(root, "lib", "support.hpp"), window.Session.NativeWorkspace!.Targets.Single(target => target.Name == "arithmetic").HeaderFiles,
+                    PathNames.Comparer);
+                configured = Assert.IsType<CMakeWorkspace>(window.Session.NativeWorkspace);
+                generation = Path.GetDirectoryName(configured.CompilationDatabases!.Semantic)!;
+                authoritative = File.ReadAllText(configured.CompilationDatabases.Authoritative);
+            }
             BuildOutcome built = Ui.Await(window.BuildAsync(), "build the actual CMake project", AgentLimit);
             Assert.True(built.Succeeded, built.Message + "\n" + string.Join('\n', built.Output));
             CMakeWorkspace current = Assert.IsType<CMakeWorkspace>(window.Session.NativeWorkspace);
@@ -352,7 +651,19 @@ public sealed class CMakeIntegrationTests : McpRig
             Assert.True(window.Perform(AppActions.CppAnalysisContext));
             Window selector = Assert.Single(window.OwnedWindows, item => item.Title == "C++ Analysis Context");
             ModuleSemanticIntegrationTests.Capture(selector, "cmake-analysis-context");
-            selector.Close();
+            ListBox contexts = Assert.Single(selector.GetVisualDescendants().OfType<ListBox>());
+            if (contexts.SelectedIndex != 1)
+            {
+                contexts.SelectedIndex = 1;
+                Ui.ClickButton(selector, "Use Context");
+                OpenDocument selected = window.EditorArea.Active!;
+                Ui.WaitFor(() => window.Session.Cpp?.Label(selected) is { } label && label.StartsWith("clangd", StringComparison.Ordinal)
+                    && label.Contains("cmake_demo", StringComparison.Ordinal), "the editor's selected CMake analysis context", AgentLimit);
+            }
+            else
+            {
+                selector.Close();
+            }
 
             JsonElement evaluated = Unasked(window, client, McpTools.NativeProject, new() { ["target"] = "cmake_demo" });
             Assert.Equal(CMakeWorkspace.Id, evaluated.GetProperty("provider").GetString());
@@ -376,26 +687,56 @@ public sealed class CMakeIntegrationTests : McpRig
             JsonElement api = Unasked(window, client, McpTools.ModuleSemantics, new() { ["name"] = "demo.arithmetic" });
             Assert.Contains(api.GetProperty("symbols").EnumerateArray(), symbol => symbol.GetProperty("qualifiedName").GetString() == "answer");
             Assert.Null(window.OpenFile(provider.Unit.Source));
+            window.ShowModules(provider.Unit.Source);
+            ModuleSemanticIntegrationTests.Capture(window, "cmake-module-explorer");
             Assert.True(window.Perform(AppActions.InspectModuleApi));
             Window moduleApi = Assert.Single(window.OwnedWindows, item => item.Title?.StartsWith("Module API", StringComparison.Ordinal) == true);
             Assert.Single(moduleApi.GetVisualDescendants().OfType<ListBox>(), list => list.Name == "ModuleApiSymbols").SelectedIndex = 0;
             ModuleSemanticIntegrationTests.Capture(moduleApi, "cmake-module-api");
             moduleApi.Close();
+            Stopwatch toolClock = Stopwatch.StartNew();
             JsonElement performance = Unasked(window, client, McpTools.CppPerformance,
                 new() { ["file"] = "shared.cpp", ["target"] = "cmake_demo", ["analyze"] = true });
+            double performanceSeconds = toolClock.Elapsed.TotalSeconds;
             Assert.True(performance.TryGetProperty("findings", out JsonElement findings) && findings.GetArrayLength() > 0, performance.ToString());
+            toolClock.Restart();
             JsonElement inspections = Unasked(window, client, "cpp_inspections", new()
             {
                 ["file"] = "shared.cpp", ["target"] = "cmake_demo", ["analyze"] = true,
                 ["rule"] = "modernize-use-nullptr", ["includeFixes"] = true,
             });
+            double tidySeconds = toolClock.Elapsed.TotalSeconds;
             Assert.True(inspections.TryGetProperty("findings", out JsonElement reported) && reported.GetArrayLength() == 1, inspections.ToString());
             Assert.True(reported[0].GetProperty("hasFix").GetBoolean());
+            if (Environment.GetEnvironmentVariable("PITSTOP_TEST_CMAKE_TIMINGS") is { Length: > 0 } timingFolder)
+            {
+                Directory.CreateDirectory(timingFolder);
+                File.WriteAllText(Path.Combine(timingFolder, "cmake-analysis-tools.json"), JsonSerializer.Serialize(new { performanceSeconds, tidySeconds }));
+            }
             Assert.Null(window.OpenFile(shared));
             Assert.True(window.Perform(AppActions.AnalyzeCppCode));
             ListBox analysis = Assert.Single(window.GetVisualDescendants().OfType<ListBox>(), list => list.Name == "CodeAnalysisFindings");
             analysis.SelectedIndex = Math.Max(analysis.ItemCount - 1, 0);
             ModuleSemanticIntegrationTests.Capture(window, "cmake-code-analysis");
+            if (screenshots)
+            {
+                Assert.True(window.Perform(AppActions.PerformanceExplorer));
+                ModuleSemanticIntegrationTests.Capture(window, "cmake-performance");
+                OpenDocument document = window.EditorArea.Active!;
+                int offset = document.Text.Snapshot.ToString().IndexOf("return 0", StringComparison.Ordinal) + "return ".Length;
+                window.EditorArea.CodeEditor.GoTo(document.Text.Snapshot.GetPosition(offset));
+                Point marked = window.EditorArea.CodeEditor.TranslatePoint(window.EditorArea.CodeEditor.PointOf(offset)
+                    + new Point(2, window.EditorArea.CodeEditor.LineHeight / 2), window)!.Value;
+                window.MouseMove(marked);
+                Ui.WaitFor(() => window.Assist.HoverText?.Contains("dedicated null pointer constant", StringComparison.Ordinal) == true,
+                    "the actual clang-tidy explanation on hover", AgentLimit);
+                ModuleSemanticIntegrationTests.Capture(window, "cmake-inspection");
+                window.MouseMove(new Point(900, 230));
+                Assert.True(window.Perform(AppActions.QuickFix));
+                Ui.WaitFor(() => window.Assist.Offered.Any(item => item.Contains("nullptr", StringComparison.Ordinal)), "CMake clang-tidy context actions", AgentLimit);
+                ModuleSemanticIntegrationTests.Capture(window, "cmake-context-actions");
+                Ui.Press(window, "ESCAPE");
+            }
 
             string main = Path.Combine(root, "main.cpp");
             window.Session.Debug.Breakpoints.Set(main, 8);
@@ -415,7 +756,44 @@ public sealed class CMakeIntegrationTests : McpRig
             Assert.Contains(failed.Problems, problem => problem.Path == main && problem.Message.Contains("deliberate_cmake_build_failure", StringComparison.Ordinal));
             ModuleSemanticIntegrationTests.Capture(window, "cmake-build-diagnostics");
 
+            if (screenshots)
+            {
+                string script = Path.Combine(root, "CMakeLists.txt");
+                string valid = File.ReadAllText(script);
+                Assert.Null(window.OpenFile(script));
+                ChangeScript(valid + "\nmessage(FATAL_ERROR \"Deliberate example configuration failure\")\n");
+                CaptureConfigurationProblem("cmake-configure-failure", build, "Deliberate example configuration failure");
+                ChangeScript(valid.Replace("STANDARD 23", "STANDARD 17", StringComparison.Ordinal));
+                CaptureConfigurationProblem("cmake-module-unsupported", Path.Combine(build, "unsupported"), "cxx_std_20");
+                ChangeScript(valid);
+                AppSettings saved = window.Settings;
+                window.ApplySettings(saved with { NativeTools = saved.NativeTools with { CMake = Path.Combine(root, "missing-cmake.exe") } });
+                CaptureConfigurationProblem("cmake-missing-cmake", build, "cmake was not found");
+                window.ApplySettings(saved with { NativeTools = saved.NativeTools with { Ninja = Path.Combine(root, "missing-ninja.exe") } });
+                CaptureConfigurationProblem("cmake-missing-ninja", build, "ninja was not found");
+                window.ApplySettings(saved);
+
+                void ChangeScript(string contents)
+                {
+                    File.WriteAllText(script, contents);
+                    Ui.WaitFor(() => window.Session.NativeProjectProblem == "CMake inputs changed. Configure the project again.",
+                        "the CMake script watcher to invalidate the previous evaluation", AgentLimit);
+                }
+            }
+
             TextBox Field(string name) => Assert.Single(dialog.GetVisualDescendants().OfType<TextBox>(), box => box.Name == name);
+
+            void CaptureConfigurationProblem(string screenshot, string directory, string expected)
+            {
+                window.BottomPanel.Build.Clear();
+                Assert.True(window.Perform(AppActions.ConfigureCMake));
+                Window error = Assert.Single(window.OwnedWindows, candidate => candidate.Title == "Configure CMake Project");
+                Assert.Single(error.GetVisualDescendants().OfType<TextBox>(), box => box.Name == "CMakeBuildDirectory").Text = directory;
+                Ui.ClickButton(error, "Configure");
+                Ui.WaitFor(() => window.Session.NativeProjectProblem is not null, "the actual CMake configuration refusal", AgentLimit);
+                Assert.Contains(expected, window.Session.NativeProjectProblem!, StringComparison.OrdinalIgnoreCase);
+                ModuleSemanticIntegrationTests.Capture(window, screenshot);
+            }
         }
         finally
         {

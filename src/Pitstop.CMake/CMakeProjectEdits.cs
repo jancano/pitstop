@@ -3,7 +3,7 @@ using Pitstop.Core;
 
 namespace Pitstop.CMake;
 
-public static class CMakeProjectEdits
+public static partial class CMakeProjectEdits
 {
     private const string Marker = "# Pitstop target membership";
     private const int MaxScript = 512 * 1024;

@@ -33,7 +33,7 @@ public sealed partial class SettingsDialog
         Button find = new() { Name = "FindNativeCompilers", Content = "Find Installed" };
         Button get = new() { Name = "DownloadNativeToolchains", Content = "Download…", HorizontalAlignment = HorizontalAlignment.Left };
         TextBlock notices = FormRows.Note();
-        TextBlock context = FormRows.Note("The active profile supplies Pitstop tools and new terminal tabs. Xmake selects the project compiler and SDK.");
+        TextBlock context = FormRows.Note("The active profile supplies Pitstop tools and new terminal tabs. The project configuration selects its compiler and SDK.");
         StackPanel profileList = new()
         {
             Margin = new Thickness(0, 0, Gaps.Wide, 0),

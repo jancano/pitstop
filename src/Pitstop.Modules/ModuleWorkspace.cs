@@ -7,7 +7,7 @@ namespace Pitstop.Modules;
 public enum ModuleUnitKind { Unknown, PrimaryInterface, InterfacePartition, InternalPartition, Implementation, Ordinary }
 public enum ModuleOrigin { Workspace, External, StandardLibrary }
 public enum ModuleResolution { Resolved, Unresolved, Ambiguous }
-public enum ModuleResolutionEvidence { Unavailable, XmakeCommand, ScannerSource, TargetDependencies }
+public enum ModuleResolutionEvidence { Unavailable, XmakeCommand, ScannerSource, TargetDependencies, EvaluatedCommand }
 public enum ModuleTargetEvidence { Unavailable, SourceMembership, XmakeOutputPath, EvaluatedOutputPath }
 
 public sealed record ModuleContext(string? Target, string Compiler, string Standard, string CommandKey)

@@ -103,8 +103,22 @@ public partial class MainWindow
         { WhyNot = _ => NeedsModuleWorkspace() ?? MissingProvider() });
         actions.Add(new IdeAction(AppActions.ModuleConsumers, "Find Module Consumers", "C++ Modules", _ => ShowModuleGraph(ModuleAtCaret()))
         { WhyNot = _ => NeedsModuleWorkspace() ?? MissingProvider(), Menus = [new MenuPlace("Navigate", 2, 9)] });
-        actions.Add(new IdeAction(AppActions.NewModule, "Add C++ Module…", "C++ Modules", c => ShowNativeModule(ModuleUnitKind.PrimaryInterface, RowOf(c)?.NativeTarget as Pitstop.Xmake.XmakeTarget))
-        { WhyNot = c => NativeEditRefusal(c, needsTarget: true), Menus = [new MenuPlace("File", 0, 5)] });
+        actions.Add(new IdeAction(AppActions.NewModule, "Add C++ Module…", "C++ Modules", c =>
+        {
+            if (session.Native is { IsCMake: true })
+            {
+                IdeErrors.Observe(ShowCMakeProjectChangesAsync(RowOf(c)?.NativeTarget as Pitstop.CMake.CMakeTarget, CMakeEditOperation.Module));
+            }
+            else
+            {
+                ShowNativeModule(ModuleUnitKind.PrimaryInterface, RowOf(c)?.NativeTarget as Pitstop.Xmake.XmakeTarget);
+            }
+        })
+        {
+            WhyNot = c => c.ByAgent ? Refusals.AsksThePerson : session.Native is { IsCMake: true } ? CMakeChangeRefusal()
+                : NativeEditRefusal(c, needsTarget: true),
+            Menus = [new MenuPlace("File", 0, 5)],
+        });
 
         string? MissingProvider() => ModuleAtCaret() is null ? "Place the caret on a module with a confirmed provider." : null;
     }
@@ -135,7 +149,10 @@ public partial class MainWindow
         ProjectSession owner = session;
         ModuleApiDialog dialog = new(modules, provider, semantics, NavigateModuleEvidence,
             source => owner != session || Editors.Find(source.Unit.Source) is { HoldsText: true } file
-                && ModuleSemanticAnalyzer.Digest(file.Text.Snapshot.ToString()) != source.SourceDigest);
+                && ModuleSemanticAnalyzer.Digest(file.Text.Snapshot.ToString()) != source.SourceDigest)
+        {
+            NavigateExportAlias = entry => owner == session && ReferenceEquals(modules.Semantics, semantics) && NavigateStandardLibraryExport(entry),
+        };
         dialog.PerformanceRequested += (_, _) => ShowPerformanceExplorer(provider);
         IdeErrors.Observe(dialog.ShowDialog(this));
     }
@@ -186,6 +203,19 @@ public partial class MainWindow
             return false;
         }
         NavigateTo(source.Unit.Source, text.GetPosition(range.Start));
+        return true;
+    }
+
+    private bool NavigateStandardLibraryExport(ModuleApiSymbol entry)
+    {
+        if (!session.Trusted || entry.Owner.Origin != ModuleOrigin.StandardLibrary
+            || entry.Symbol.ExternalDeclaration is not { } declaration || !ReadOnlyFiles.Holds(declaration.File)
+            || Editors.TextOf(declaration.File) is not { } text || entry.Symbol.Declaration.End > text.Length
+            || ModuleSemanticAnalyzer.Digest(text.ToString()) != declaration.Digest)
+        {
+            return false;
+        }
+        NavigateTo(declaration.File, text.GetPosition(entry.Symbol.Declaration.Start));
         return true;
     }
 

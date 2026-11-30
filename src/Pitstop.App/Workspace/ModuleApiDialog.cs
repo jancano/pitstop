@@ -96,6 +96,7 @@ internal sealed class ModuleApiDialog : IdeWindow
     private void Changed(object? sender, EventArgs e) => Filter();
 
     internal event EventHandler? PerformanceRequested;
+    internal Func<ModuleApiSymbol, bool>? NavigateExportAlias { get; init; }
 
     private bool Current => ReferenceEquals(session.Semantics, semantics) && WorkspaceTrust.Trusts(semantics.Dependencies.Workspace.Root);
 
@@ -111,7 +112,7 @@ internal sealed class ModuleApiDialog : IdeWindow
         string query = search.Text?.Trim() ?? "";
         ModuleApiSymbol[] matches = [.. semantics.Api(provider).Where(entry => (kind.SelectedIndex <= 0 || Equals(kind.SelectedItem, KindOf(entry.Symbol.Kind)))
             && MatchVisibility(entry) && (entry.Symbol.QualifiedName.Contains(query, StringComparison.OrdinalIgnoreCase)
-                || Path.GetFileName(entry.Source.Unit.Source).Contains(query, StringComparison.OrdinalIgnoreCase)
+                || Path.GetFileName(entry.DeclarationFile).Contains(query, StringComparison.OrdinalIgnoreCase)
                 || entry.Owner.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
                 || entry.Owner.Unit.Context.Target?.Contains(query, StringComparison.OrdinalIgnoreCase) == true
                 || entry.Owner.Package?.Name.Contains(query, StringComparison.OrdinalIgnoreCase) == true)).Take(MostRows + 1)];
@@ -148,7 +149,18 @@ internal sealed class ModuleApiDialog : IdeWindow
     {
         if (Current && list.SelectedItem is ModuleApiSymbol selected)
         {
-            GoTo(selected.Source, selected.Symbol.Declaration);
+            if (selected.Symbol.ExternalDeclaration is null)
+            {
+                GoTo(selected.Source, selected.Symbol.Declaration);
+            }
+            else if (NavigateExportAlias?.Invoke(selected) == true)
+            {
+                Close();
+            }
+            else
+            {
+                status.Text = "The libc++ source has changed. Refresh module analysis to locate its export.";
+            }
         }
     }
 
@@ -236,7 +248,7 @@ internal sealed class ModuleApiDialog : IdeWindow
             string from = entry.Reexported ? $"Re-exported from {entry.Owner.Name}" : symbol.Visibility.ToString();
             name.Text = symbol.QualifiedName;
             signature.Text = symbol.Signature;
-            origin.Text = $"{from} · {KindOf(symbol.Kind)} · {Path.GetFileName(entry.Source.Unit.Source)}";
+            origin.Text = $"{from} · {KindOf(symbol.Kind)} · {Path.GetFileName(entry.DeclarationFile)}";
             ToolTip.SetTip(row, symbol.Signature is { Length: > 0 } text ? $"{symbol.QualifiedName} · {text}" : symbol.QualifiedName);
         });
     }

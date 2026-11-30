@@ -115,8 +115,7 @@ internal static partial class CMakeCompilation
             return null;
         }
         directory = Path.GetFullPath(directory);
-        if (!PathNames.Within(directory, build) || !PathNames.Within(PathNames.Canonical(directory), build)
-            || !sources.TryGetValue(Path.GetFullPath(file, directory), out string? source))
+        if (!PathNames.Within(directory, build) || !PathNames.Within(PathNames.Canonical(directory), build))
         {
             return null;
         }
@@ -136,6 +135,15 @@ internal static partial class CMakeCompilation
             return null;
         }
         string? sdk = Path.GetDirectoryName(Path.GetDirectoryName(driver));
+        string inputFile = Path.GetFullPath(file, directory);
+        if (!sources.TryGetValue(inputFile, out string? source))
+        {
+            if (sdk is null || !IsStandardModule(inputFile, output, sdk, build, args))
+            {
+                return null;
+            }
+            source = PathNames.Canonical(inputFile);
+        }
         List<string> accepted = [args[0]];
         bool compile = false;
         bool matched = false;
@@ -195,6 +203,23 @@ internal static partial class CMakeCompilation
             }
         }
         return compile && matched && wroteOutput ? new(directory, source, output, [.. accepted]) : null;
+    }
+
+    private static bool IsStandardModule(string source, string output, string sdk, string build, string[] arguments)
+    {
+        string name = Path.GetFileName(source);
+        if (name is not ("std.cppm" or "std.compat.cppm"))
+        {
+            return false;
+        }
+        string installed = Path.Combine(sdk, "share", "libc++", "v1", name);
+        if (!PathNames.Same(source, installed) || !PathNames.Same(source, PathNames.Canonical(installed)) || !File.Exists(installed))
+        {
+            return false;
+        }
+        return new[] { "23", "26" }.Any(standard => (arguments.Contains("-std=c++" + standard, StringComparer.Ordinal)
+            || arguments.Contains("-std=gnu++" + standard, StringComparer.Ordinal))
+            && PathNames.IsUnder(output, Path.Combine(build, "CMakeFiles", "__cmake_cxx_std_" + standard + ".dir")));
     }
 
     private static bool ApprovedPath(string path, string directory, string root, string build, string? sdk)

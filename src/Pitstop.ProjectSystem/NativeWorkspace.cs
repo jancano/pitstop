@@ -34,6 +34,7 @@ public interface INativeWorkspace
     string? BuildDirectory => null;
     string? AnalysisBuildDirectory => null;
     IReadOnlyList<NativePackageInstallation> InstalledPackages => [];
+    bool SupportsStandardLibraryModules(string target, string compilerStandard) => false;
     ImmutableArray<string> DependenciesOf(string target);
     string? MatchOutputTarget(string? output, IReadOnlyCollection<string> candidates);
 }

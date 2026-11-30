@@ -15,6 +15,8 @@ internal sealed record ScanCommand([property: JsonIgnore] TranslationUnit Unit,
 {
     [JsonIgnore]
     public ImmutableDictionary<string, string> BuildModules { get; init; } = ImmutableDictionary<string, string>.Empty;
+    [JsonIgnore]
+    public string? ModuleOutput { get; init; }
 }
 
 public sealed class ModuleScanner
@@ -220,7 +222,12 @@ public sealed class ModuleScanner
                     continue;
                 }
                 TranslationUnit unit = new(commands.Count, source, Path.GetFullPath(output, directory), context);
-                commands.Add(new(unit, directory, file, args, output));
+                const string moduleOutput = "-fmodule-output=";
+                string? bmi = args.FirstOrDefault(arg => arg.StartsWith(moduleOutput, StringComparison.Ordinal))?[moduleOutput.Length..];
+                commands.Add(new(unit, directory, file, args, output)
+                {
+                    ModuleOutput = !string.IsNullOrEmpty(bmi) ? Path.GetFullPath(bmi, directory) : null,
+                });
             }
             else if (!Path.GetExtension(source).Equals(".c", StringComparison.OrdinalIgnoreCase))
             {

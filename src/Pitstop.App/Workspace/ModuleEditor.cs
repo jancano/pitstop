@@ -55,6 +55,7 @@ internal static partial class ModuleEditor
         }
         List<CompletionItem> suggestions = [];
         foreach (IGrouping<string, ModuleProvider> group in graph.Providers.Where(provider => provider.Kind == ModuleUnitKind.PrimaryInterface
+            && (provider.Origin != ModuleOrigin.StandardLibrary || provider.Name == "std")
             && provider.PrimaryName != owner?.Split(':', 2)[0] && Accessible(provider)).GroupBy(provider => provider.Name, StringComparer.Ordinal))
         {
             if (group.Take(2).Count() != 1 || placement.ExistingImports.Contains(group.Key) || imported.Contains(group.First().Identity))
@@ -107,6 +108,8 @@ internal static partial class ModuleEditor
         };
 
         bool Accessible(ModuleProvider provider) => provider.Unit.Context.Target == target || visible.Contains(provider.Identity)
+            || provider.Origin == ModuleOrigin.StandardLibrary && provider.Unit.Context.Standard == unit.Context.Standard
+                && graph.Workspace.SupportsStandardLibraryModules(target, unit.Context.Standard)
             || provider.Package is { } package && packageDirectories.Contains(package.Directory);
     }
 
@@ -115,7 +118,7 @@ internal static partial class ModuleEditor
         int line = text.GetPosition(caret).Line;
         int start = text.GetLineStart(line);
         Match input = ImportPrefix().Match(text.GetLineText(line)[..(caret - start)]);
-        if (!input.Success || snapshot is null || Units(snapshot, path, activeTarget).FirstOrDefault() is not { Context.Target: { } target })
+        if (!input.Success || snapshot is null || Units(snapshot, path, activeTarget).FirstOrDefault() is not { Context.Target: { } target } unit)
         {
             return null;
         }
@@ -133,6 +136,8 @@ internal static partial class ModuleEditor
                 && (provider.Kind == ModuleUnitKind.InterfacePartition || !reexport && provider.Kind == ModuleUnitKind.InternalPartition)
                 && !PathNames.Same(provider.Unit.Source, path)
             : provider.Kind == ModuleUnitKind.PrimaryInterface && (provider.Unit.Context.Target == target || imported.Contains(provider.Identity)
+                || provider.Origin == ModuleOrigin.StandardLibrary && provider.Unit.Context.Standard == unit.Context.Standard
+                    && snapshot.Workspace.SupportsStandardLibraryModules(target, unit.Context.Standard)
                 || (provider.Package is { } package && installed.Contains(package.Directory))))
             .GroupBy(provider => provider.Name, StringComparer.Ordinal))
         {
