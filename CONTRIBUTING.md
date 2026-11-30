@@ -23,6 +23,9 @@ issue says what Pitstop does now, what it should do and when it is done:
 - **The aim:** what it should do instead.
 - **Done when:** the checks that say it's finished.
 
+A feature proposal should name the window, menu or setting where it appears and the existing Pitstop features
+it builds on.
+
 A new feature is the best Pitstop can make it from what it already has, not a copy of another IDE's. Only its
 keyboard shortcuts follow Rider's keymaps.
 
@@ -86,7 +89,9 @@ work on Pitstop. Pitstop can't tell you how those terms apply to you, so if you'
 
 ## Pull requests
 
+- **A bug fix is welcome any time.** Include a test that fails without the fix.
 - **One change a pull request,** with no unrelated edits or reformatting.
+- **Use the template's checklist** to record the checks that apply to your change.
 - **Commit messages** say in plain words what a person now sees or gets ("Undo near the end of a file keeps its step"),
   with the issue they close: `(Closes #123)`.
 - **The description** says what changed and why, links the issue, and lists the tests you ran and on which systems.
