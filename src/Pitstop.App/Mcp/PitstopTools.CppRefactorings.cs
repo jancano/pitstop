@@ -49,11 +49,11 @@ public sealed partial class PitstopTools
                 }
                 if (operation is null)
                 {
-                    return new { operations = offers.Select(offer => offer.Operation) };
+                    return new { operations = offers.Select(offer => offer.Operation), status = planner.UnavailableReason };
                 }
                 if (offers.FirstOrDefault(offer => offer.Operation.Id == operation) is not { } offered)
                 {
-                    return new { status = "This operation is unavailable for the current selection and context.", operation };
+                    return new { status = planner.UnavailableReason ?? "This operation is unavailable for the current selection and context.", operation };
                 }
                 NativeRefactoringPlan plan = await planner.PlanAsync(offered with { Name = name }, selection, cancel);
                 if (Session != owner || !planner.IsCurrent(plan))
@@ -66,7 +66,8 @@ public sealed partial class PitstopTools
                 }
                 return new
                 {
-                    operation = plan.Operation.Id, plan.Provider, plan.Target, plan.Operation.Evidence, plan.Operation.ChangesInterface,
+                    operation = plan.Operation.Id, plan.Provider, plan.Target, plan.EquivalentTargets, plan.Operation.Evidence,
+                    plan.Operation.ChangesInterface,
                     files = plan.Files.Select(item => new
                     {
                         path = Path.GetRelativePath(root, item.Path), item.Version,

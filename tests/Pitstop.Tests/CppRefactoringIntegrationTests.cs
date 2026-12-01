@@ -10,6 +10,7 @@ using Pitstop.CMake;
 using Pitstop.Core;
 using Pitstop.Cpp.Refactorings;
 using Pitstop.Modules;
+using Pitstop.Modules.Performance;
 using Pitstop.Text;
 using Pitstop.Xmake;
 
@@ -17,6 +18,110 @@ namespace Pitstop.Tests;
 
 public sealed class CppRefactoringIntegrationTests : McpRig
 {
+    [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Refactors_shared_sources_only_under_equivalent_evaluated_commands(bool equivalent)
+    {
+        string? llvm = Environment.GetEnvironmentVariable("PITSTOP_TEST_LLVM_MINGW");
+        Assert.SkipWhen(!OperatingSystem.IsWindows() || llvm is null || !File.Exists(Path.Combine(llvm, "bin", "clangd.exe")),
+            "Set PITSTOP_TEST_LLVM_MINGW to the reference toolchain with clangd.");
+        try
+        {
+            Ui.Await(new CMakeService().DiscoverAsync(OwnState, Cancel), "discover CMake and Ninja", AgentLimit);
+        }
+        catch (CMakeException unavailable)
+        {
+            Assert.Skip(unavailable.Message);
+        }
+        string root = PathNames.Canonical(TestFolders.Create("cpp-shared-refactor-"));
+        DeleteAtEnd(root);
+        string project = """
+            cmake_minimum_required(VERSION 3.28)
+            project(SharedRewrite LANGUAGES CXX)
+            set(CMAKE_CXX_STANDARD 23)
+            add_executable(alpha shared.cpp)
+            add_executable(beta shared.cpp)
+            """;
+        if (!equivalent)
+        {
+            project += "\ntarget_compile_definitions(beta PRIVATE DIFFERENT_CONTEXT=1)\n";
+        }
+        TestFolders.Write(root, "CMakeLists.txt", project);
+        const string text = "int main() {\n    int code = 17;\n    return code == 17 ? 0 : 1;\n}\n";
+        string file = TestFolders.Write(root, "shared.cpp", text);
+        using IDisposable asking = WorkspaceTrust.Ask(root);
+        WorkspaceTrust.Trust(root);
+        MainWindow window = AgentsWindow(root, languageServer: false);
+        try
+        {
+            Assert.True(window.Perform(AppActions.ConfigureCMake));
+            Window configure = Assert.Single(window.OwnedWindows, child => child.Title == "Configure CMake Project");
+            TextBox Field(string name) => Assert.Single(configure.GetVisualDescendants().OfType<TextBox>(), field => field.Name == name);
+            Field("CMakeBuildDirectory").Text = Path.Combine(root, "build");
+            Field("CMakeCppCompiler").Text = Path.Combine(llvm!, "bin", "clang++.exe");
+            Ui.ClickButton(configure, "Configure");
+            Assert.Null(window.OpenFile(file));
+            OpenDocument document = window.EditorArea.Active!;
+            Ui.WaitFor(() => window.Session.Cpp is { } cpp && cpp.AnalysisContextsFor(file).Count() == 2
+                && cpp.For(document) is { HasDiagnostics: true, Lsp: not null }, "clangd and both evaluated compile contexts", AgentLimit);
+            TextRange where = new(text.IndexOf("17", StringComparison.Ordinal), 2);
+            CppRefactoringSession planner = new(window.Session.Cpp!, window.EditorArea, document);
+            Stopwatch discovery = Stopwatch.StartNew();
+            IReadOnlyList<NativeRefactoringOffer> offers = Ui.Await(planner.OfferAsync(where, null, Cancel), "discover shared-context refactorings", AgentLimit);
+            discovery.Stop();
+            if (!equivalent)
+            {
+                Assert.Empty(offers);
+                Assert.Equal(text, File.ReadAllText(file));
+                Assert.NotNull(planner.UnavailableReason);
+                window.EditorArea.CodeEditor.Selections = SelectionSet.Single(new Selection(where.Start, where.End));
+                Assert.True(window.Perform(AppActions.RefactorThis));
+                Ui.WaitFor(() => window.GetVisualDescendants().OfType<TextBlock>().Any(item => item.Text == planner.UnavailableReason),
+                    "the reason for withholding an incompatible target edit", AgentLimit);
+                ModuleSemanticIntegrationTests.Capture(window, "cpp-incompatible-context-refactoring");
+                return;
+            }
+            NativeRefactoringOffer offer = Assert.Single(offers, item => item.Operation.Id == "cpp.introduce-constant");
+            Stopwatch validation = Stopwatch.StartNew();
+            NativeRefactoringPlan plan = Ui.Await(planner.PlanAsync(offer with { Name = "success_check" }, where, Cancel),
+                "validate an edit against equivalent contexts", AgentLimit);
+            validation.Stop();
+            Assert.Equal(["alpha", "beta"], plan.EquivalentTargets);
+            Assert.Equal(text, File.ReadAllText(file));
+            Stopwatch review = Stopwatch.StartNew();
+            window.Assist.Actions.ReviewCppRefactoring!(planner, plan);
+            Ui.WaitFor(() => window.OwnedWindows.Any(dialog => dialog is CppRefactoringDialog), "the shared-source preview", AgentLimit);
+            Window preview = Assert.Single(window.OwnedWindows, item => item is CppRefactoringDialog);
+            review.Stop();
+            ModuleSemanticIntegrationTests.Capture(preview, "cmake-equivalent-context-refactoring");
+            Ui.ClickButton(preview, "Apply Refactoring");
+            Assert.True(window.EditorArea.SaveAll(asked: true));
+            Assert.Contains("constexpr int success_check", File.ReadAllText(file), StringComparison.Ordinal);
+            foreach (string target in plan.EquivalentTargets)
+            {
+                Assert.True(window.Session.Configurations.Select(window.Configurations.Single(item => item.CMakeTarget == target).Name));
+                Assert.Null(Ui.Await(window.RunAsync(), "run the refactored " + target, AgentLimit));
+                Assert.Equal(0, Ui.Await(window.RunEnd, "verify " + target, AgentLimit));
+            }
+            if (Environment.GetEnvironmentVariable("PITSTOP_TEST_REFACTORING_TIMINGS") is { } output)
+            {
+                Directory.CreateDirectory(output);
+                File.WriteAllText(Path.Combine(output, "equivalent-context.json"), JsonSerializer.Serialize(new
+                {
+                    discoveryMilliseconds = discovery.Elapsed.TotalMilliseconds,
+                    validationMilliseconds = validation.Elapsed.TotalMilliseconds,
+                    firstPreviewMilliseconds = review.Elapsed.TotalMilliseconds,
+                }));
+            }
+        }
+        finally
+        {
+            window.Close();
+            WorkspaceTrust.TakeBack(root);
+        }
+    }
+
     [AvaloniaFact]
     public void Moves_a_confirmed_export_definition_in_a_real_CMake_module()
     {
@@ -40,7 +145,8 @@ public sealed class CppRefactoringIntegrationTests : McpRig
             add_executable(fixture main.cpp implementation.cpp)
             target_sources(fixture PRIVATE FILE_SET CXX_MODULES FILES definition.cppm)
             """);
-        string text = "export module rewrite.demo;\n\nexport int double_it(int value) {\n    return value * 2;\n}\n";
+        string text = "export module rewrite.demo;\n\nexport int double_it(int value) {\n"
+            + "    auto result = new int(value * 2);\n    int answer = *result;\n    delete result;\n    return answer;\n}\n";
         string file = TestFolders.Write(root, "definition.cppm", text);
         string implementation = TestFolders.Write(root, "implementation.cpp", "module rewrite.demo;\n");
         TestFolders.Write(root, "main.cpp", "import rewrite.demo;\nint main() { return double_it(21) == 42 ? 0 : 1; }\n");
@@ -73,10 +179,18 @@ public sealed class CppRefactoringIntegrationTests : McpRig
             Assert.Equal(2, plan.Files.Length);
             Assert.Equal(text, File.ReadAllText(file));
             Assert.Equal("module rewrite.demo;\n", File.ReadAllText(implementation));
+            PerformanceWorkspaceSession performance = window.Session.Performance!;
+            PerformanceSnapshot? findings = Ui.Await(performance.AnalyzeAsync(new(file, "fixture"), force: true, Cancel),
+                "collect static performance evidence before moving the definition", AgentLimit);
+            Assert.NotNull(findings);
+            Assert.NotEmpty(findings.Findings);
             window.Assist.Actions.ReviewCppRefactoring!(planner, plan);
             Ui.WaitFor(() => window.OwnedWindows.Any(dialog => dialog is CppRefactoringDialog), "the two-file module preview", AgentLimit);
             Window preview = Assert.Single(window.OwnedWindows, item => item is CppRefactoringDialog);
             ModuleSemanticIntegrationTests.Capture(preview, "cmake-module-move-definition");
+            Assert.Contains(preview.GetVisualDescendants().OfType<TextBlock>(), item =>
+                item.Text?.Contains("Existing static Performance Insights", StringComparison.Ordinal) == true);
+            ModuleSemanticIntegrationTests.Capture(preview, "cmake-performance-refactoring-preview");
             Ui.ClickButton(preview, "Apply Refactoring");
             Assert.True(window.EditorArea.SaveAll(asked: true));
             Assert.Contains("export int double_it(int value);", File.ReadAllText(file), StringComparison.Ordinal);
@@ -150,6 +264,10 @@ public sealed class CppRefactoringIntegrationTests : McpRig
                 return 42;
             }
 
+            static int expected_scale() {
+                return 42;
+            }
+
             static int initial() {
                 int seed = 7;
                 return seed;
@@ -175,7 +293,7 @@ public sealed class CppRefactoringIntegrationTests : McpRig
             }
 
             int main() {
-                return compute(2, 1) == 9 && scale(21) == limit() && initial() == 7 && constant_expression() == 10 && !guard(0) ? 0 : 1;
+                return compute(2, 1) == 9 && scale(21) == expected_scale() && limit() == 42 && initial() == 7 && constant_expression() == 10 && !guard(0) ? 0 : 1;
             }
             """ + "\n";
         string file = TestFolders.Write(root, "fixture.cpp", source);
@@ -232,7 +350,14 @@ public sealed class CppRefactoringIntegrationTests : McpRig
             CppRefactoringSession signaturePlanner = new(cpp, window.EditorArea, document);
             NativeRefactoringPlan swapped = Ui.Await(signaturePlanner.PlanAsync(Offer(signaturePlanner, signature, "cpp.change-signature"), signature, Cancel),
                 "validate the updated declaration and callers", AgentLimit);
-            signaturePlanner.Apply(swapped);
+            if (cmake)
+            {
+                Review(signaturePlanner, swapped, "change-signature");
+            }
+            else
+            {
+                signaturePlanner.Apply(swapped);
+            }
             Assert.Contains("compute(1, 2)", document.Text.Snapshot.ToString(), StringComparison.Ordinal);
             Assert.Equal(source, File.ReadAllText(file));
             Assert.True(window.EditorArea.SaveAll(asked: true));
@@ -257,6 +382,10 @@ public sealed class CppRefactoringIntegrationTests : McpRig
             });
             Assert.Equal("cpp.extract-variable", remote.GetProperty("operation").GetString());
             Assert.Equal(plan.Files[0].Edits.Length, Assert.Single(remote.GetProperty("files").EnumerateArray()).GetProperty("edits").GetArrayLength());
+            if (cmake)
+            {
+                Review(planner, plan, "mcp-extraction-plan", apply: false);
+            }
 
             TextRange unused = new(source.IndexOf("unused", StringComparison.Ordinal), "unused".Length);
             NativeRefactoringOffer deletion = Offer(planner, unused, "cpp.safe-delete");
@@ -274,6 +403,10 @@ public sealed class CppRefactoringIntegrationTests : McpRig
             window.EditorArea.CodeEditor.Selections = SelectionSet.Single(new Selection(where.Start, where.End));
             Assert.True(window.Perform(AppActions.RefactorThis));
             Ui.WaitFor(() => window.Assist.Offered.Contains("Extract Variable"), "the native Refactor This menu", AgentLimit);
+            if (cmake)
+            {
+                ModuleSemanticIntegrationTests.Capture(window, "cpp-refactor-this");
+            }
             Ui.Press(window, "Enter", settle: false);
             Ui.WaitFor(() => window.GetVisualDescendants().OfType<Pitstop.App.Vcs.NamePopup>().Any(), "the proposed variable name", AgentLimit);
             Pitstop.App.Vcs.NamePopup naming = Assert.Single(window.GetVisualDescendants().OfType<Pitstop.App.Vcs.NamePopup>());
@@ -285,6 +418,16 @@ public sealed class CppRefactoringIntegrationTests : McpRig
             Ui.ClickButton(preview, "Apply Refactoring");
             Assert.False(planner.IsCurrent(stale));
             Assert.Throws<IOException>(() => planner.Apply(stale));
+            if (cmake)
+            {
+                window.Assist.Actions.ReviewCppRefactoring!(planner, stale);
+                Ui.WaitFor(() => window.OwnedWindows.Any(dialog => dialog is CppRefactoringDialog), "a preview that became stale", AgentLimit);
+                Window rejected = Assert.Single(window.OwnedWindows, dialog => dialog is CppRefactoringDialog);
+                Ui.ClickButton(rejected, "Apply Refactoring");
+                Assert.Contains(rejected.GetVisualDescendants().OfType<TextBlock>(), item => item.Text?.Contains("preview is stale", StringComparison.Ordinal) == true);
+                ModuleSemanticIntegrationTests.Capture(rejected, "cpp-stale-refactoring-preview");
+                Ui.ClickButton(rejected, "Cancel");
+            }
             Assert.NotEqual(source, document.Text.Snapshot.ToString());
             Assert.Contains("auto scaled_input = ", document.Text.Snapshot.ToString(), StringComparison.Ordinal);
             Assert.Equal(source, File.ReadAllText(file));
@@ -293,7 +436,14 @@ public sealed class CppRefactoringIntegrationTests : McpRig
             CppRefactoringSession extraction = new(cpp, window.EditorArea, document);
             NativeRefactoringPlan function = Ui.Await(extraction.PlanAsync(Offer(extraction, body, "cpp.extract-free-function")
                 with { Name = "double_input" }, body, Cancel), "validate the extracted internal function", AgentLimit);
-            extraction.Apply(function);
+            if (cmake)
+            {
+                Review(extraction, function, "extract-function");
+            }
+            else
+            {
+                extraction.Apply(function);
+            }
             Assert.Contains("static int double_input(int base)", document.Text.Snapshot.ToString(), StringComparison.Ordinal);
             Assert.True(window.EditorArea.SaveAll(asked: true));
             Assert.Null(Ui.Await(window.RunAsync(), "run the refactored native target", AgentLimit));
@@ -304,12 +454,37 @@ public sealed class CppRefactoringIntegrationTests : McpRig
             Apply("2 * 3", "cpp.extract-variable", "    auto product = 2 * 3;\n    int result = product + 4;", name: "product");
             Apply("seed", "cpp.inline-variable", "return 7;");
             Apply("value - bias", "cpp.extract-lambda", "auto compute_result", name: "compute_result");
+            if (cmake)
+            {
+                int record = document.Text.Snapshot.ToString().IndexOf("Point", StringComparison.Ordinal);
+                window.EditorArea.CodeEditor.Selections = SelectionSet.Single(new Selection(record, record + "Point".Length));
+                Assert.True(window.Perform(AppActions.Generate));
+                Ui.WaitFor(() => window.Assist.Offered.Contains("Generate Constructor"), "the native Generate menu", AgentLimit);
+                ModuleSemanticIntegrationTests.Capture(window, "cpp-generate-menu");
+                Ui.Press(window, "Escape");
+            }
             Apply("Point", "cpp.generate-constructor", "Point(");
             Apply("Copyable", "cpp.generate-special-members", "Copyable(const Copyable &) = default;");
             Apply("amount", "cpp.generate-accessor", "int get_amount() const");
             Apply("Value", "cpp.generate-equality", "operator==");
             Apply("Derived", "cpp.implement-virtual-methods", "read() const override;");
             Apply("prepare", "cpp.generate-definition", "// TODO: Implement prepare.");
+            Ui.WaitFor(() => cpp.For(document) is { HasDiagnostics: true, Lsp: { } latest }
+                && latest.Pushed.Version == document.Text.Version, "the current clangd version for inline function", AgentLimit);
+            string stagedCode = document.Text.Snapshot.ToString();
+            TextRange call = new(stagedCode.LastIndexOf("expected_scale", StringComparison.Ordinal), "expected_scale".Length);
+            CppRefactoringSession inline = new(cpp, window.EditorArea, document);
+            NativeRefactoringPlan inlined = Ui.Await(inline.PlanAsync(Offer(inline, call, "cpp.inline-function"), call, Cancel),
+                "inline the resolved constant-returning call", AgentLimit);
+            if (cmake)
+            {
+                Review(inline, inlined, "inline-function-call");
+            }
+            else
+            {
+                inline.Apply(inlined);
+            }
+            Assert.Contains("scale(21) == 42", document.Text.Snapshot.ToString(), StringComparison.Ordinal);
             Assert.True(window.EditorArea.SaveAll(asked: true));
             Assert.Null(Ui.Await(window.RunAsync(), "run after applying local transformations and generation", AgentLimit));
             Assert.Equal(0, Ui.Await(window.RunEnd, "verify the generated and refactored sources", AgentLimit));
@@ -328,8 +503,24 @@ public sealed class CppRefactoringIntegrationTests : McpRig
                 CppRefactoringSession session = new(cpp, window.EditorArea, document);
                 NativeRefactoringPlan planned = Ui.Await(session.PlanAsync(Offer(session, range, operation) with { Name = name }, range, Cancel),
                     $"validate {operation} with Clang", AgentLimit);
-                session.Apply(planned);
+                if (cmake)
+                {
+                    Review(session, planned, operation["cpp.".Length..]);
+                }
+                else
+                {
+                    session.Apply(planned);
+                }
                 Assert.Equal(expected, document.Text.Snapshot.ToString().Contains(required, StringComparison.Ordinal));
+            }
+
+            void Review(CppRefactoringSession session, NativeRefactoringPlan planned, string scene, bool apply = true)
+            {
+                window.Assist.Actions.ReviewCppRefactoring!(session, planned);
+                Ui.WaitFor(() => window.OwnedWindows.Any(dialog => dialog is CppRefactoringDialog), "the " + scene + " preview", AgentLimit);
+                Window dialog = Assert.Single(window.OwnedWindows, item => item is CppRefactoringDialog);
+                ModuleSemanticIntegrationTests.Capture(dialog, "cpp-" + scene);
+                Ui.ClickButton(dialog, apply ? "Apply Refactoring" : "Cancel");
             }
         }
         finally

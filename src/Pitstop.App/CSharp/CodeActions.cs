@@ -247,7 +247,7 @@ internal sealed partial class CodeActions(AssistContext context, PopupPlacement 
         }
         if (own.Count == 0 && listed.Count == 0 && actions.Count == 0 && linted.Count == 0 && nativeOffers.Count == 0)
         {
-            context.Say(only is null ? "No fixes or refactorings here" : "No refactorings here");
+            context.Say(nativeRefactoring?.UnavailableReason ?? (only is null ? "No fixes or refactorings here" : "No refactorings here"));
             return;
         }
         List<Choice> choices = [.. own.Select(f => new Choice(f.Title, f.Preview is null ? f.Detail : "", f)), .. listed.Select(r => new Choice(r.Title, r.Keys, r)),

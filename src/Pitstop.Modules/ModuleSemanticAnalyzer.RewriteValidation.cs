@@ -10,6 +10,41 @@ public sealed record ModuleRewritePair(string Name, string Interface, string Imp
 
 public sealed partial class ModuleSemanticAnalyzer
 {
+    /// <summary>Certificate for a shared ordinary source whose evaluated commands differ only in discarded output arguments.</summary>
+    public static async Task<bool> EquivalentRewriteContextsAsync(INativeWorkspace workspace, string source,
+        IReadOnlyList<string> targets, CancellationToken cancel)
+    {
+        WorkspaceTrust.Check(workspace.Root);
+        if (targets.Count is < 2 or > 4 || workspace.CompilationDatabases is not { } databases)
+        {
+            return false;
+        }
+        try
+        {
+            await using FileStream stream = File.OpenRead(databases.EvaluatedBindings);
+            if (stream.Length > 32 * 1024 * 1024)
+            {
+                return false;
+            }
+            using JsonDocument database = await JsonDocument.ParseAsync(stream, cancellationToken: cancel).ConfigureAwait(false);
+            CompilerRow[] rows = [.. ReadRows(workspace.Root, database.RootElement, cancel).Where(row => PathNames.Same(row.Source, source)).Take(5)];
+            if (rows.Length != targets.Count || !rows.Select(row => workspace.MatchOutputTarget(row.Output, targets))
+                    .ToHashSet(StringComparer.Ordinal).SetEquals(targets)
+                || !TryArguments(rows[0], out string[] first)
+                || first.Any(flag => flag.StartsWith("-fmodule-file=", StringComparison.Ordinal) || flag == "c++-module"))
+            {
+                return false;
+            }
+            return rows.Skip(1).All(row => PathNames.Same(row.Compiler, rows[0].Compiler)
+                && PathNames.Same(row.Directory, rows[0].Directory) && TryArguments(row, out string[] flags)
+                && first.SequenceEqual(flags, StringComparer.Ordinal));
+        }
+        catch (Exception issue) when (issue is IOException or UnauthorizedAccessException or JsonException or ArgumentException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>Check that an edit set remains valid in the evaluated contexts without updating native build artifacts.</summary>
     public static async Task<string?> ValidateRewriteAsync(INativeWorkspace workspace, string target,
         IReadOnlyDictionary<string, string> sources, string state, CancellationToken cancel, ModuleRewritePair? module = null)
@@ -90,7 +125,7 @@ public sealed partial class ModuleSemanticAnalyzer
             }
             return null;
         }
-        catch (Exception issue) when (issue is IOException or UnauthorizedAccessException or JsonException or ChildOutputException or Win32Exception)
+        catch (Exception issue) when (issue is IOException or UnauthorizedAccessException or JsonException or ChildOutputException or Win32Exception or TimeoutException)
         {
             return "The private compiler validation could not complete.";
         }

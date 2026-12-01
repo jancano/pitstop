@@ -18,11 +18,52 @@ public sealed class LocalNativeRewrites(TextSnapshot source, ClangAstNode subjec
             "cpp.extract-lambda" => ExtractLambda(selection, name ?? "extracted_function"),
             "cpp.extract-free-function" => ExtractFreeFunction(selection, name ?? "extracted_function"),
             "cpp.inline-variable" or "cpp.safe-delete" => await LocalVariableAsync(operation, selection, lsp, cancel),
+            "cpp.inline-function" => await InlineFunctionAsync(selection, lsp, cancel),
             "cpp.change-signature" => await SwapParametersAsync(selection, lsp, cancel),
             "cpp.generate-definition" => await DefineAsync(selection, lsp, cancel),
             "cpp.generate-equality" or "cpp.generate-accessor" => Record(operation, selection),
             _ => [],
         };
+    }
+
+    private async Task<ImmutableArray<TextEdit>> InlineFunctionAsync(TextRange selection, LspDocument lsp, CancellationToken cancel)
+    {
+        ClangAstNode? call = Nodes(subject).FirstOrDefault(node => node is { Kind: "Call", Children: [
+                { Kind: "ImplicitCast", Detail: "FunctionToPointerDecay", Children: [{ Kind: "DeclRef" } reference] }] }
+            && Range(reference) is { } name && Contains(name, selection));
+        if (call is not { Children: [{ Children: [{ Detail: { } functionName } called] }] }
+            || Range(called) is not { } callee || Range(call) is not { } invocation
+            || source.GetText(invocation) != functionName + "()")
+        {
+            return [];
+        }
+
+        IReadOnlyList<LspLocation> definitions = await lsp.DefinitionAsync(callee.Start, cancel);
+        if (definitions is not [var site] || !DocumentUris.Same(site.Uri, lsp.Uri)
+            || (await lsp.OutlineAsync(cancel)).FirstOrDefault(item =>
+                item.Kind == SymbolKind.Function && item.SelectionRange == site.Range) is not { } definition)
+        {
+            return [];
+        }
+        TextRange scope = At(definition.Range);
+        if (scope.Length > 4096 || await lsp.ClangAstAsync(scope, cancel) is not
+            { Kind: "Function", Children: [{ Kind: "FunctionProto", Children: [{ Kind: "Builtin", Detail: "int" }] },
+                { Kind: "Compound", Children: [{ Kind: "Return", Children: [{ Kind: "IntegerLiteral" } literal] }] }] } body
+            || Range(body) != scope || Number(literal) is not { } value || Range(literal) is not { } spelled)
+        {
+            return [];
+        }
+        // Check the spelling so an attribute, macro, or conditional cannot add behavior outside the literal AST.
+        string declaration = "static int " + functionName + "()";
+        string lead = source.GetText(scope.Start, spelled.Start - scope.Start);
+        string tail = source.GetText(spelled.End, scope.End - spelled.End).TrimStart();
+        if (!lead.StartsWith(declaration, StringComparison.Ordinal)
+            || !lead[declaration.Length..].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).SequenceEqual(["{", "return"])
+            || !tail.StartsWith(';') || tail[1..].Trim() != "}")
+        {
+            return [];
+        }
+        return [new(invocation.Start, invocation.Length, value)];
     }
 
     private async Task<ImmutableArray<TextEdit>> SwapParametersAsync(TextRange selection, LspDocument lsp, CancellationToken cancel)

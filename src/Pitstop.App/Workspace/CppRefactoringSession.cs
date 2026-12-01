@@ -23,6 +23,7 @@ internal sealed class CppRefactoringSession(CppLanguageService cpp, EditorArea e
     private readonly LspDocument? lsp = cpp.For(document)?.Lsp;
     private readonly string? target = cpp.TargetFor(document.Path);
     private LocalNativeRewrites? local;
+    internal string? UnavailableReason { get; private set; }
 
     internal bool Current => workspace is not null && ReferenceEquals(cpp.RefactoringWorkspace, workspace)
         && WorkspaceTrust.Trusts(workspace.Root) && ReferenceEquals(cpp.For(document)?.Lsp, lsp) && lsp is not null
@@ -62,8 +63,16 @@ internal sealed class CppRefactoringSession(CppLanguageService cpp, EditorArea e
     internal async Task<IReadOnlyList<NativeRefactoringOffer>> OfferAsync(TextRange selection, IReadOnlyList<CodeAction>? known,
         CancellationToken cancel)
     {
+        UnavailableReason = null;
         if (!Current || !Editable(document) || source.Length > SourceLimit || target is null || lsp is null || Context(document) is not { } context)
         {
+            return [];
+        }
+        string[] owners = Owners(document);
+        if (owners.Length > 1 && (workspace is null || !await BackgroundWork.Run(
+            () => ModuleSemanticAnalyzer.EquivalentRewriteContextsAsync(workspace, document.Path, owners, cancel), cancel)))
+        {
+            UnavailableReason = "The selected source has different or unverified compile commands across its targets.";
             return [];
         }
         selection = Trim(selection);
@@ -103,7 +112,8 @@ internal sealed class CppRefactoringSession(CppLanguageService cpp, EditorArea e
         {
             result.RemoveAll(offer => offer.Operation.Id == "cpp.extract-variable");
         }
-        return Current ? result.DistinctBy(item => item.Operation.Id).ToArray() : [];
+        return Current ? result.Where(item => owners.Length <= 1 || SelectionLocal(item.Operation))
+            .DistinctBy(item => item.Operation.Id).ToArray() : [];
     }
 
     internal async Task<NativeRefactoringPlan> PlanAsync(NativeRefactoringOffer offer, TextRange selection, CancellationToken cancel)
@@ -111,6 +121,13 @@ internal sealed class CppRefactoringSession(CppLanguageService cpp, EditorArea e
         if (!Current || workspace is null || lsp is null || target is null || Context(document) is not { } context)
         {
             throw new IOException("The source or active analysis context changed. Request the refactoring again.");
+        }
+        string[] owners = Owners(document);
+        FileStamp? databaseStamp = workspace.CompilationDatabases is { } databases ? FileStamp.Of(databases.EvaluatedBindings) : null;
+        if (owners.Length > 1 && (databaseStamp is null || !SelectionLocal(offer.Operation)
+            || !await BackgroundWork.Run(() => ModuleSemanticAnalyzer.EquivalentRewriteContextsAsync(workspace, document.Path, owners, cancel), cancel)))
+        {
+            throw new IOException("The targets do not share one verified compilation context for this action.");
         }
         selection = Trim(selection);
         string? suggestion = SuggestedName(offer);
@@ -155,7 +172,8 @@ internal sealed class CppRefactoringSession(CppLanguageService cpp, EditorArea e
             {
                 if (!captured.TryGetValue(changes.Key, out (OpenDocument Document, TextSnapshot Before, int Version) file)
                     || !Editable(file.Document) || !DocumentCurrent(file.Document, file.Before, file.Version)
-                    || Context(file.Document) is not { } other || other.Target != context.Target)
+                    || Context(file.Document) is not { } other || other.Target != context.Target
+                    || !ReferenceEquals(file.Document, document) && Owners(file.Document).Length != 1)
                 {
                     throw new IOException("Open each affected editable source in the same target context before previewing.");
                 }
@@ -192,7 +210,15 @@ internal sealed class CppRefactoringSession(CppLanguageService cpp, EditorArea e
         {
             files.Add(File(document, source, version, context, await local.PlanAsync(offer.Operation.Id, selection, lsp, cancel, name)));
         }
-        NativeRefactoringPlan plan = new(Guid.NewGuid(), offer.Operation, workspace.Root, workspace.ProviderName, target, selection, files.ToImmutable(), moduleGeneration);
+        NativeRefactoringPlan plan = new(Guid.NewGuid(), offer.Operation, workspace.Root, workspace.ProviderName, target, selection, files.ToImmutable(), moduleGeneration)
+        {
+            EquivalentTargets = owners.Length > 1 ? [.. owners] : [],
+            EvaluatedDatabaseStamp = owners.Length > 1 ? databaseStamp : null,
+        };
+        if (owners.Length > 1 && (plan.Files is not [var filePlan] || !PathNames.Same(filePlan.Path, document.Path)))
+        {
+            throw new IOException("A shared source supports only a selection-local edit.");
+        }
         if (plan.Files.IsEmpty || !IsCurrent(plan))
         {
             throw new IOException("The source or active analysis context changed. Request the refactoring again.");
@@ -234,6 +260,9 @@ internal sealed class CppRefactoringSession(CppLanguageService cpp, EditorArea e
 
     internal bool IsCurrent(NativeRefactoringPlan plan) => Current
         && (plan.ModuleGeneration is null || modules?.Semantics?.Generation == plan.ModuleGeneration)
+        && (plan.EquivalentTargets.IsEmpty || workspace?.CompilationDatabases is { } databases
+            && plan.EvaluatedDatabaseStamp == FileStamp.Of(databases.EvaluatedBindings)
+            && plan.EquivalentTargets.SequenceEqual(Owners(document), StringComparer.Ordinal))
         && plan.Files.All(file => editors.Find(file.Path) is { } open
         && Editable(open) && DocumentCurrent(open, file.Before, file.Version) && Context(open) is { } context && ContextKey(context) == file.Context);
 
@@ -258,8 +287,21 @@ internal sealed class CppRefactoringSession(CppLanguageService cpp, EditorArea e
         && (native.BuildDirectory is null || !PathNames.Within(open.Path, native.BuildDirectory))
         && !PathNames.Within(open.Path, Path.Combine(native.Root, ".xmake"));
 
-    private CppAnalysisContext? Context(OpenDocument open) => cpp.AnalysisContextsFor(open.Path)
-        .Take(2).ToArray() is [var only] && only.Target == cpp.TargetFor(open.Path) ? only : null;
+    private CppAnalysisContext? Context(OpenDocument open)
+    {
+        string[] owners = Owners(open);
+        CppAnalysisContext[] contexts = [.. cpp.AnalysisContextsFor(open.Path).Take(5)];
+        return owners.Length is > 0 and <= 4 && contexts.Length == owners.Length
+            && contexts.Select(item => item.Target).ToHashSet(StringComparer.Ordinal).SetEquals(owners)
+            ? contexts.FirstOrDefault(item => item.Target == cpp.TargetFor(open.Path)) : null;
+    }
+
+    private string[] Owners(OpenDocument open) => workspace is null ? [] : [.. workspace.Targets
+        .Where(item => item.SourceFiles.Contains(open.Path, PathNames.Comparer))
+        .Select(item => item.Name).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Take(5)];
+
+    private static bool SelectionLocal(NativeRefactoring operation) => operation.Id is "cpp.extract-variable" or "cpp.introduce-constant"
+        or "cpp.extract-lambda" or "cpp.inline-variable" or "cpp.safe-delete";
 
     private (string Name, TextRange Definition, TextRange Body, OpenDocument Destination)? ModulePlacement(TextRange selection)
     {
@@ -272,7 +314,7 @@ internal sealed class CppRefactoringSession(CppLanguageService cpp, EditorArea e
             || !validated.Symbols.Any(symbol => symbol.Name == found.Name && symbol.Visibility == ModuleSymbolVisibility.Exported
                 && symbol.Definition is { } at && at.Start >= found.Definition.Start && at.Start < found.Body.Start)
             || semantics.Implementations(owner).Where(unit => unit.Unit.Context.Target == target).Take(2).ToArray() is not [var implementation]
-            || editors.Find(implementation.Unit.Source) is not { } opened || !Editable(opened)
+            || editors.Find(implementation.Unit.Source) is not { } opened || !Editable(opened) || Owners(opened).Length != 1
             || Context(opened)?.Target != target || opened.Text.Snapshot.ToString().Trim() != $"module {owner.Name};"
             || implementation.SourceDigest != ModuleSemanticAnalyzer.Digest(opened.Text.Snapshot.ToString()))
         {

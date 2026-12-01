@@ -23,9 +23,11 @@ internal sealed class CppRefactoringDialog : IdeWindow
             .Where(item => plan.Files.Any(file => file.Path == performance.Context.File && file.Edits.Any(edit =>
                 edit.Start <= item.Range.End && item.Range.Start <= edit.Start + edit.Length)))
             .Select(item => item.Title).Distinct().Take(3)] : [];
-        TextBlock summary = MutedText.Wrapped($"{plan.Provider} · {plan.Target} · {plan.Files.Length} file(s) · "
+        string fileCount = plan.Files.Length == 1 ? "1 file" : $"{plan.Files.Length} files";
+        TextBlock summary = MutedText.Wrapped($"{plan.Provider} · {plan.Target} · {fileCount} · "
             + (plan.Operation.Evidence == NativeRewriteEvidence.ClangdAction ? "clangd transformation" : "Clang AST evidence")
-            + "\nClang accepted the proposed source in the active context."
+            + (plan.EquivalentTargets.IsEmpty ? "\nClang accepted the proposed source in the active context."
+                : $"\nClang accepted the edit under the equivalent commands for {string.Join(", ", plan.EquivalentTargets)}.")
             + (plan.Operation.ChangesInterface ? "\nThis changes the type's interface. Review callers and compatibility before applying." : "")
             + (existing.Length > 0 ? $"\nExisting static Performance Insights · {string.Join(" · ", existing)}" : ""));
         summary.Margin = new Thickness(Gaps.Normal, Gaps.Small);

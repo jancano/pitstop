@@ -20,7 +20,11 @@ public sealed record NativeRefactoringFile(string Path, TextSnapshot Before, int
     ImmutableArray<TextEdit> Edits);
 
 public sealed record NativeRefactoringPlan(Guid Id, NativeRefactoring Operation, string Root, string Provider,
-    string Target, TextRange Selection, ImmutableArray<NativeRefactoringFile> Files, Guid? ModuleGeneration = null);
+    string Target, TextRange Selection, ImmutableArray<NativeRefactoringFile> Files, Guid? ModuleGeneration = null)
+{
+    public ImmutableArray<string> EquivalentTargets { get; init; } = [];
+    public FileStamp? EvaluatedDatabaseStamp { get; init; }
+}
 
 /// <summary>Clangd emits stable tweak IDs inside its command argument. Local actions use bounded source AST evidence.</summary>
 public static class NativeRefactoringCatalog
@@ -33,6 +37,7 @@ public static class NativeRefactoringCatalog
         Local("extract-lambda", "Extract Local Function", "Extract a complete arithmetic return expression into a local lambda.", 11),
         Local("introduce-constant", "Introduce Constant", "Introduce a local constexpr int while preserving the original expression type.", 11),
         Local("inline-variable", "Inline Variable", "Inline an integer local in its single value use."),
+        Local("inline-function", "Inline Function Call", "Replace a resolved same-file static integer function call with its literal result."),
         Local("change-signature", "Swap Parameters", "Swap two int parameters and all verified calls with integer literals."),
         Local("safe-delete", "Safe Delete", "Remove an unused local with a side-effect-free initializer."),
         Tweak("generate-constructor", "Generate Constructor", "Generate member initialization from the class declaration.", "MemberwiseConstructor", changesInterface: true),
