@@ -156,6 +156,12 @@ public sealed class InspectionWorkspaceSession
         && !current.Targets.Any(target => target.IsGeneratedSource(file))
         && current.Targets.Any(target => target.SourceFiles.Contains(file, PathNames.Comparer));
 
+    internal bool MayEditFixDestination(string file, string? target) => MayEdit(file) || (workspace is { } current
+        && current.Targets is [var owner] && owner.Name == target && owner.HeaderFiles.Contains(file, PathNames.Comparer)
+        && !owner.IsGeneratedSource(file) && PathNames.Within(file, current.Root) && PathNames.Same(PathNames.Canonical(file), file)
+        && (current.BuildDirectory is null || !PathNames.Within(file, current.BuildDirectory))
+        && !PathNames.Within(file, Path.Combine(current.Root, ".xmake")) && !ReadOnlyFiles.Holds(file));
+
     internal InspectionSnapshot? For(OpenDocument document) => IsReady
         && snapshots.GetValueOrDefault((document.Path, TargetFor(document.Path))) is { } snapshot
         && snapshot.DocumentVersion == document.Text.Version ? snapshot : null;
@@ -201,6 +207,14 @@ public sealed class InspectionWorkspaceSession
                 return null;
             }
             InspectionRequest request = new(file, target, output, text?.ToString(), version, ConfiguredLlvm?.Invoke());
+            if (document is not null && current.Targets is [var owner] && owner.Name == target)
+            {
+                request = request with { HeaderBuffers = [.. owner.HeaderFiles.Distinct(PathNames.Comparer)
+                    .Where(header => !PathNames.Same(file, header) && MayEditFixDestination(header, target))
+                    .Select(editors.Find).OfType<OpenDocument>()
+                    .Where(header => header.HoldsText && !header.IsReadOnly && header.Text.Snapshot.Length <= SourceLimit)
+                    .Take(5).Select(header => new InspectionBuffer(header.Path, header.Text.Snapshot.ToString(), header.Text.Version))] };
+            }
             ImmutableArray<EffectiveInspection> rules = Effective;
             try
             {
@@ -210,7 +224,9 @@ public sealed class InspectionWorkspaceSession
                 {
                     return null;
                 }
-                result = WithModuleEvidence(result);
+                result = WithModuleEvidence(result with { Findings = [.. result.Findings.Where(finding =>
+                    finding.WorkspaceFix.All(item => editors.Find(item.Path) is { IsReadOnly: false, HoldsText: true } affected
+                        && affected.Text.Version == item.Version && ModuleSemanticAnalyzer.Digest(affected.Text.Snapshot.ToString()) == item.Digest))] });
                 if (snapshots.Count == StoredUnits && !snapshots.ContainsKey(key))
                 {
                     snapshots.Remove(snapshots.Keys.First());

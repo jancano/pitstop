@@ -88,6 +88,47 @@ public sealed class InspectionCatalogTests
     }
 
     [Fact]
+    public void Linked_report_requires_every_destination_and_valid_utf8_boundaries()
+    {
+        string source = Path.GetFullPath("test.cpp");
+        string folder = Path.GetDirectoryName(source)!;
+        string header = Path.Combine(folder, "test.hpp");
+        Dictionary<string, EffectiveInspection> rules = InspectionCatalog.Resolve(new()).ToDictionary(rule => rule.Rule.Id);
+        const string report = """
+            ---
+            Diagnostics:
+              - DiagnosticName: modernize-use-default-member-init
+                DiagnosticMessage:
+                  Message: use default member initializer
+                  FilePath: test.hpp
+                  FileOffset: 4
+                  Replacements:
+                    - FilePath: test.hpp
+                      Offset: 5
+                      Length: 0
+                      ReplacementText: '{8}'
+                    - FilePath: test.cpp
+                      Offset: 1
+                      Length: 3
+                      ReplacementText: ''
+            ...
+            """;
+        const string headerText = "🛠x;";
+        InspectionFinding found = Assert.Single(Read(report, [new(header, headerText, 41)]));
+        Assert.Empty(found.Fix);
+        Assert.Contains(found.WorkspaceFix, file => PathNames.Same(file.Path, header) && file.Version == 41
+            && file.Edits.SequenceEqual([new(new(3, 0), "{8}")]));
+        Assert.Contains(found.WorkspaceFix, file => PathNames.Same(file.Path, source) && file.Version == 42
+            && file.Edits.SequenceEqual([new(new(1, 3), "")]));
+        Assert.Empty(Read(report, []));
+        Assert.Empty(Read(report.Replace("Offset: 5", "Offset: 1", StringComparison.Ordinal), [new(header, headerText, 41)]));
+        Assert.Empty(Read(report.Replace("FilePath: test.cpp", "FilePath: other.cpp", StringComparison.Ordinal), [new(header, headerText, 41)]));
+
+        ImmutableArray<InspectionFinding> Read(string yaml, ImmutableArray<InspectionBuffer> headers) =>
+            ClangTidyReport.ReadWithHeaders(yaml, source, folder, "x(8)"u8, "digest", 42, headers, rules, TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
     public void Cleanup_combines_identical_fixes_and_refuses_overlaps()
     {
         InspectionEdit edit = new(new(4, 2), "nullptr");

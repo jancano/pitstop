@@ -3,6 +3,7 @@ using System.Collections.Immutable;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using Pitstop.Core;
 using Pitstop.Modules.Inspections;
@@ -76,9 +77,30 @@ public sealed partial class ModuleSemanticAnalyzer
             }
             byte[] bytes = Utf8.GetBytes(text);
             digest = Digest(text);
+            ImmutableArray<InspectionBuffer>.Builder headers = ImmutableArray.CreateBuilder<InspectionBuffer>();
+            // A declared header does not prove which other translation units include it.
+            if (request.DocumentVersion is not null && request.HeaderBuffers.Length is > 0 and <= 4
+                && active.ContainsKey("modernize-use-default-member-init")
+                && database.RootElement.ValueKind == JsonValueKind.Array && database.RootElement.GetArrayLength() == 1
+                && workspace.Targets is [var owner] && owner.Name == request.Target
+                && !flags.Any(flag => flag.StartsWith("-fmodule-file=", StringComparison.Ordinal)))
+            {
+                foreach (InspectionBuffer header in request.HeaderBuffers.DistinctBy(item => item.Path, PathNames.Comparer))
+                {
+                    if (PathNames.Within(header.Path, workspace.Root) && PathNames.Same(header.Path, PathNames.Canonical(header.Path))
+                        && owner.HeaderFiles.Contains(header.Path, PathNames.Comparer) && !owner.IsGeneratedSource(header.Path)
+                        && !header.Text.Contains('\0') && Utf8.GetByteCount(header.Text) <= MostSourceBytes
+                        && await ReadSourceAsync(header.Path, stop).ConfigureAwait(false) is not null)
+                    {
+                        headers.Add(header);
+                    }
+                }
+            }
             using ClangAnalysisScratch privateFiles = new(stateRoot);
             string report = privateFiles.FilePath("diagnostics.yaml");
-            string? overlay = text == saved ? null : privateFiles.Overlay(row.Source, text);
+            Dictionary<string, string> captured = headers.ToDictionary(item => item.Path, item => item.Text, PathNames.Comparer);
+            captured.Add(row.Source, text);
+            string? overlay = headers.Count == 0 && text == saved ? null : privateFiles.Overlay(captured);
             string[] library = OperatingSystem.IsWindows() && workspace.Configuration.Platform == "mingw"
                 && Path.GetDirectoryName(Path.GetDirectoryName(row.Compiler)) is { } sdk && File.Exists(Path.Combine(sdk, "include", "c++", "v1", "__config"))
                 && !flags.Any(flag => flag.StartsWith("-stdlib=", StringComparison.Ordinal)) ? ["-stdlib=libc++"] : [];
@@ -93,6 +115,7 @@ public sealed partial class ModuleSemanticAnalyzer
             [
                 "--config=" + configuration,
                 "--checks=-*," + string.Join(',', active.Keys), "--quiet", "--export-fixes=" + report,
+                .. (headers.Count > 0 ? new[] { "--header-filter=.*" } : Array.Empty<string>()),
                 "-p=" + privateFiles.DirectoryPath, .. (overlay is null ? Array.Empty<string>() : new[] { "--vfsoverlay=" + overlay }), row.Source,
             ];
             WorkspaceTrust.Check(workspace.Root);
@@ -103,8 +126,49 @@ public sealed partial class ModuleSemanticAnalyzer
                 return Result(InspectionStatus.Failed, "clang-tidy could not analyze this compilation context. Check compiler errors or required module artifacts.");
             }
             ImmutableArray<InspectionFinding> findings = File.Exists(report)
-                ? ClangTidyReport.Read(await ReadInspectionReportAsync(report, stop).ConfigureAwait(false), row.Source, row.Directory, bytes, active, stop)
+                ? ClangTidyReport.ReadWithHeaders(await ReadInspectionReportAsync(report, stop).ConfigureAwait(false), row.Source, row.Directory,
+                    bytes, digest, request.DocumentVersion, headers.ToImmutable(), active, stop)
                 : [];
+            if (findings.Any(item => !item.WorkspaceFix.IsEmpty))
+            {
+                ImmutableArray<InspectionFinding>.Builder validated = ImmutableArray.CreateBuilder<InspectionFinding>();
+                int checks = 0;
+                foreach (InspectionFinding item in findings)
+                {
+                    if (item.WorkspaceFix.IsEmpty)
+                    {
+                        validated.Add(item);
+                        continue;
+                    }
+                    if (++checks > 6)
+                    {
+                        continue;
+                    }
+                    Dictionary<string, string> changed = new(captured, PathNames.Comparer);
+                    foreach (InspectionFixFile destination in item.WorkspaceFix)
+                    {
+                        string before = captured[destination.Path];
+                        StringBuilder after = new(before);
+                        foreach (InspectionEdit edit in destination.Edits.Reverse())
+                        {
+                            after.Remove(edit.Range.Start, edit.Range.Length).Insert(edit.Range.Start, edit.Replacement);
+                        }
+                        changed[destination.Path] = after.ToString();
+                    }
+                    using ClangAnalysisScratch preview = new(stateRoot);
+                    string edited = preview.Overlay(changed);
+                    WorkspaceTrust.Check(workspace.Root);
+                    ChildResult accepted = await ChildProcesses.RunAsync(ClangAnalysisScratch.Command(row.Compiler,
+                        ["--no-default-config", .. library, .. flags, "-fno-implicit-modules", "-fno-implicit-module-maps",
+                            "-fsyntax-only", "-ferror-limit=5", "-ivfsoverlay", edited, row.Source], row.Directory, "C++ inspection validation"),
+                        cancel: stop, mostOutput: 16_384).ConfigureAwait(false);
+                    if (accepted.Succeeded)
+                    {
+                        validated.Add(item);
+                    }
+                }
+                findings = validated.ToImmutable();
+            }
             if (await ReadSourceAsync(row.Source, stop).ConfigureAwait(false) != saved)
             {
                 return Result(InspectionStatus.Stale, "The saved source changed during inspection.");

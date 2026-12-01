@@ -149,6 +149,12 @@ public partial class MainWindow
     private async Task ReviewInspectionAsync(InspectionSnapshot snapshot, InspectionFinding finding,
         ImmutableArray<InspectionEdit>? proposed = null, string? title = null)
     {
+        if (proposed is null && !finding.WorkspaceFix.IsEmpty && session.Inspections is { } active)
+        {
+            InspectionCleanupDialog linked = new(active, snapshot, finding, Editors, Diffs, () => session.Inspections == active);
+            await linked.ShowDialog(this);
+            return;
+        }
         if (session.Inspections is not { } current || !current.IsCurrent(snapshot) || !current.MayEdit(snapshot.Context.File)
             || Pitstop.Text.FileText.IsReadOnly(snapshot.Context.File) || OpenFile(snapshot.Context.File) is not null
             || Editors.Find(snapshot.Context.File) is not { HoldsText: true, IsReadOnly: false } file)

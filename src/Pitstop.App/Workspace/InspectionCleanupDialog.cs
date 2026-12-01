@@ -22,10 +22,12 @@ internal sealed class InspectionCleanupDialog : IdeWindow
     private readonly Func<bool> isCurrentWorkspace;
     private readonly IReadOnlyList<InspectionSnapshot> snapshots;
     private readonly int eligible;
+    private readonly InspectionFinding? linkedFix;
     private readonly CancellationTokenSource lifetime = new();
     private readonly TextBlock status = MutedText.Wrapped("Preparing cleanup preview…");
+    private readonly Control profileRow;
     private readonly ComboBox profiles = new FormDropDown { Name = "CppCleanupProfile",
-        ItemsSource = new[] { "Safe Cleanup", "Modern C++", "Modules Cleanup" }, SelectedIndex = 0 };
+        ItemsSource = new[] { "Safe Cleanup", "Modern C++", "Modules Cleanup", "Performance Cleanup", "Custom" }, SelectedIndex = 0 };
     private readonly ListBox files = new() { Name = "InspectionCleanupFiles", Classes = { StyleClasses.Tree } };
     private readonly ListBox corrections = new() { Name = "InspectionCleanupCorrections", Classes = { StyleClasses.Tree }, MaxHeight = 120 };
     private readonly ContentControl preview = new();
@@ -33,6 +35,17 @@ internal sealed class InspectionCleanupDialog : IdeWindow
     private PreparedFile[] planned = [];
     private bool applying;
     private int preparing;
+
+    internal InspectionCleanupDialog(InspectionWorkspaceSession session, InspectionSnapshot snapshot, InspectionFinding finding,
+        EditorArea editors, DiffPanes diffs, Func<bool> isCurrentWorkspace)
+        : this(session, [snapshot], 1, editors, diffs, isCurrentWorkspace)
+    {
+        linkedFix = finding;
+        Title = $"Review {finding.Title}";
+        profileRow.IsVisible = false;
+        corrections.IsVisible = false;
+        apply.Content = "Apply Linked Fix";
+    }
 
     internal InspectionCleanupDialog(InspectionWorkspaceSession session, IReadOnlyList<InspectionSnapshot> snapshots, int eligible, EditorArea editors,
         DiffPanes diffs, Func<bool> isCurrentWorkspace)
@@ -48,8 +61,9 @@ internal sealed class InspectionCleanupDialog : IdeWindow
         Height = 540;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         AutomationProperties.SetName(profiles, "Cleanup profile");
+        profileRow = FormRows.Of("Profile", profiles);
         StackPanel top = new() { Margin = new Thickness(Gaps.Normal, Gaps.Small), Spacing = Gaps.Small,
-            Children = { FormRows.Of("Profile", profiles), status } };
+            Children = { profileRow, status } };
         FormRows.Scope(top);
         DockPanel.SetDock(top, Dock.Top);
         AutomationProperties.SetName(files, "Files included in cleanup");
@@ -69,10 +83,15 @@ internal sealed class InspectionCleanupDialog : IdeWindow
                     UpdateApply();
                 }
             };
-            return include.Showing<PreparedFile>(plan =>
+            TextBlock label = new();
+            return new Panel { Children = { include, label } }.Showing<PreparedFile>(plan =>
             {
-                include.Content = Path.GetRelativePath(session.Root!, plan.Path);
+                string path = Path.GetRelativePath(session.Root!, plan.Path);
+                include.Content = path;
+                include.IsVisible = linkedFix is null;
                 include.IsChecked = plan.Included;
+                label.Text = path;
+                label.IsVisible = linkedFix is not null;
             });
         });
         ReusedRows.Use(corrections, () =>
@@ -90,7 +109,7 @@ internal sealed class InspectionCleanupDialog : IdeWindow
             return include.Showing<PreparedCorrection>(correction =>
             {
                 include.Content = correction.Title;
-                ToolTip.SetTip(include, correction.Rule);
+                ToolTip.SetTip(include, correction.Detail ?? correction.Rule);
                 include.IsChecked = correction.Included;
             });
         });
@@ -98,7 +117,7 @@ internal sealed class InspectionCleanupDialog : IdeWindow
         apply.Click += (_, _) => IdeErrors.Observe(ApplyAsync());
         files.SelectionChanged += (_, _) =>
         {
-            corrections.ItemsSource = (files.SelectedItem as PreparedFile)?.Corrections;
+            corrections.ItemsSource = linkedFix is null ? (files.SelectedItem as PreparedFile)?.Corrections : null;
             Compare();
         };
         profiles.SelectionChanged += (_, _) => IdeErrors.Observe(PrepareAsync());
@@ -121,7 +140,29 @@ internal sealed class InspectionCleanupDialog : IdeWindow
         try
         {
             List<PreparedFile> result = [];
-            foreach (IGrouping<string, InspectionSnapshot> group in snapshots.Where(snapshot => snapshot.Status == InspectionStatus.Ready)
+            if (linkedFix is not null)
+            {
+                InspectionSnapshot snapshot = snapshots[0];
+                foreach (InspectionFixFile destination in linkedFix.WorkspaceFix)
+                {
+                    if (!Current || !session.IsCurrent(snapshot)
+                        || !session.MayEditFixDestination(destination.Path, snapshot.Context.Target)
+                        || FileText.IsReadOnly(destination.Path)
+                        || editors.Find(destination.Path) is not { IsReadOnly: false, HoldsText: true } open
+                        || open.Text.Version != destination.Version)
+                    {
+                        throw new IOException("An affected file or analysis context changed. Analyze the source again.");
+                    }
+                    string before = open.Text.Snapshot.ToString();
+                    if (ModuleSemanticAnalyzer.Digest(before) != destination.Digest
+                        || InspectionEdits.Combine(destination.Edits, before.Length) is not { IsEmpty: false } changes)
+                    {
+                        throw new IOException("The linked corrections no longer match the source.");
+                    }
+                    result.Add(new(destination.Path, before, open, destination.Version, [new(linkedFix.Title, linkedFix.RuleId, changes)]));
+                }
+            }
+            foreach (IGrouping<string, InspectionSnapshot> group in snapshots.Where(snapshot => linkedFix is null && snapshot.Status == InspectionStatus.Ready)
                 .GroupBy(snapshot => snapshot.Context.File, PathNames.Comparer))
             {
                 lifetime.Token.ThrowIfCancellationRequested();
@@ -159,7 +200,11 @@ internal sealed class InspectionCleanupDialog : IdeWindow
                     }
                     if (agreed is null)
                     {
-                        candidates = [.. findings.Select(finding => new PreparedCorrection(finding.Title, finding.RuleId, finding.Fix))];
+                        candidates = [.. findings.Select(finding => new PreparedCorrection(finding.Title, finding.RuleId, finding.Fix)
+                        {
+                            Detail = InspectionPresentation.Explanation(finding),
+                            Included = profile != 4,
+                        })];
                     }
                     agreed = edits;
                 }
@@ -180,8 +225,13 @@ internal sealed class InspectionCleanupDialog : IdeWindow
             files.ItemsSource = planned;
             files.SelectedIndex = planned.Length > 0 ? 0 : -1;
             int ready = snapshots.Count(snapshot => snapshot.Status == InspectionStatus.Ready);
-            status.Text = planned.Length == 0 ? $"No eligible corrections · {ready} of {eligible} contexts analyzed"
-                : $"{planned.Length} files · {planned.Sum(file => file.Edits.Length)} replacements · {ready} of {eligible} contexts analyzed";
+            int linkedCount = snapshots.Sum(snapshot => session.Findings(snapshot).Count(finding => !finding.WorkspaceFix.IsEmpty));
+            status.Text = linkedFix is not null ? $"{planned.Length} files · validated together by Clang"
+                : (planned.Length == 0 ? $"No eligible corrections · {ready} of {eligible} contexts analyzed"
+                : profile == 4 ? $"Choose corrections in {planned.Length} files · {ready} of {eligible} contexts analyzed"
+                : $"{planned.Length} files · {planned.Sum(file => file.Edits.Length)} replacements · {ready} of {eligible} contexts analyzed")
+                    + (linkedCount == 1 ? " · One linked correction has its own Review Fix" : linkedCount > 1
+                        ? $" · {linkedCount} linked corrections have their own Review Fix" : "");
             UpdateApply();
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
@@ -198,6 +248,8 @@ internal sealed class InspectionCleanupDialog : IdeWindow
     {
         1 => InspectionCatalog.Find(ruleId) is { Cleanup: true, Category: InspectionCategory.ModernCpp },
         2 => ruleId == "pitstop.modules.duplicate-import",
+        3 => ruleId == "performance-move-const-arg",
+        4 => true,
         _ => InspectionCatalog.Find(ruleId)?.Cleanup == true,
     };
 
@@ -237,7 +289,9 @@ internal sealed class InspectionCleanupDialog : IdeWindow
             foreach (PreparedFile file in selected)
             {
                 OpenDocument? open = editors.Find(file.Path);
-                if (!session.MayEdit(file.Path) || FileText.IsReadOnly(file.Path) || !ReferenceEquals(open, file.Document)
+                bool editable = linkedFix is null ? session.MayEdit(file.Path)
+                    : session.MayEditFixDestination(file.Path, snapshots[0].Context.Target);
+                if (!editable || FileText.IsReadOnly(file.Path) || !ReferenceEquals(open, file.Document)
                     || (open is null ? EditorArea.ReadText(file.Path) != file.Before
                         : open.IsReadOnly || open.Text.Version != file.Version || open.Text.Snapshot.ToString() != file.Before))
                 {
@@ -299,6 +353,7 @@ internal sealed class InspectionCleanupDialog : IdeWindow
 
     private sealed record PreparedCorrection(string Title, string Rule, ImmutableArray<InspectionEdit> Edits)
     {
+        internal string? Detail { get; init; }
         internal bool Included { get; set; } = true;
     }
 }

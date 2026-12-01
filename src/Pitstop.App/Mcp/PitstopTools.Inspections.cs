@@ -73,8 +73,13 @@ public sealed partial class PitstopTools
                     {
                         file = Path.GetRelativePath(root, snapshot.Context.File), snapshot.Context.Target, snapshot.Context.Module, snapshot.Context.Standard,
                         snapshot.Generation, snapshot.DocumentVersion, snapshot.SourceDigest, finding.RuleId, finding.Provider, finding.Severity,
-                        finding.Title, finding.Message, finding.Range, finding.Evidence, finding.Related, hasFix = !finding.Fix.IsEmpty,
+                        finding.Title, finding.Message, finding.Range, finding.Evidence, finding.Related,
+                        hasFix = !finding.Fix.IsEmpty || !finding.WorkspaceFix.IsEmpty,
                         fix = includeFixes && finding.Fix.Length <= 10 && finding.Fix.All(edit => edit.Replacement.Length <= 1024) ? finding.Fix : [],
+                        workspaceFix = includeFixes && finding.WorkspaceFix.All(item => item.Edits.Length <= 10
+                            && item.Edits.All(edit => edit.Replacement.Length <= 1024))
+                            ? finding.WorkspaceFix.Select(item => new { file = Path.GetRelativePath(root, item.Path), item.Digest, item.Version, item.Edits })
+                            : null,
                     })).Take(bound + 1).ToArray();
             return new
             {

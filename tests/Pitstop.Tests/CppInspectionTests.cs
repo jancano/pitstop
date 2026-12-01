@@ -12,6 +12,7 @@ using ModelContextProtocol.Client;
 using Pitstop.App;
 using Pitstop.App.Settings;
 using Pitstop.App.Workspace;
+using Pitstop.CMake;
 using Pitstop.Core;
 using Pitstop.Editor;
 using Pitstop.Modules.Inspections;
@@ -22,6 +23,155 @@ namespace Pitstop.Tests;
 
 public sealed class CppInspectionTests : McpRig
 {
+    [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Reviews_linked_header_and_source_fixes_as_one_change(bool cmake)
+    {
+        string? llvm = Environment.GetEnvironmentVariable("PITSTOP_TEST_LLVM_MINGW");
+        string? xmake = Environment.GetEnvironmentVariable(XmakeService.ExecutableVariable);
+        Assert.SkipWhen(!OperatingSystem.IsWindows() || llvm is null || !File.Exists(Path.Combine(llvm, "bin", "clang-tidy.exe")),
+            "Requires the Windows LLVM-MinGW reference toolchain with clang-tidy.");
+        Assert.SkipWhen(!cmake && (xmake is null || !File.Exists(xmake)), "Set PITSTOP_XMAKE to the reference Xmake executable.");
+        if (cmake)
+        {
+            try
+            {
+                Ui.Await(new CMakeService().DiscoverAsync(OwnState, Cancel), "discover CMake and Ninja", AgentLimit);
+            }
+            catch (CMakeException unavailable)
+            {
+                Assert.Skip(unavailable.Message);
+            }
+        }
+        string root = PathNames.Canonical(TestFolders.Create("inspection-linked-"));
+        DeleteAtEnd(root);
+        const string header = "// Unicode: 🛠\nstruct Settings {\n    int width;\n    Settings();\n};\n";
+        const string source = "#include \"settings.hpp\"\nSettings::Settings() : width(8) {}\nint main() { return Settings().width == 8 ? 0 : 1; }\n";
+        string hpp = TestFolders.Write(root, "settings.hpp", header);
+        string cpp = TestFolders.Write(root, "settings.cpp", source);
+        TestFolders.Write(root, ".pitstop/inspections.json", """
+            {"schemaVersion":1,"rules":{"modernize-use-default-member-init":{"enabled":true}}}
+            """);
+        if (cmake)
+        {
+            TestFolders.Write(root, "CMakeLists.txt", """
+                cmake_minimum_required(VERSION 3.28)
+                project(LinkedCleanup LANGUAGES CXX)
+                add_executable(fixture settings.cpp settings.hpp)
+                target_compile_features(fixture PRIVATE cxx_std_23)
+                """);
+        }
+        else
+        {
+            TestFolders.Write(root, "xmake.lua", """
+                set_project("linked-cleanup")
+                set_languages("cxx23")
+                set_policy("network.mode", "private")
+                target("fixture")
+                    set_kind("binary")
+                    add_files("settings.cpp")
+                    add_headerfiles("settings.hpp")
+                """);
+            ProcessStartInfo configure = ChildProcesses.Command(xmake!,
+                ["f", "-m", "debug", "-p", "mingw", "--toolchain=llvm", $"--mingw={llvm}", $"--sdk={llvm}", "--require=no", "-y"], root);
+            configure.Environment["XMAKE_STATS"] = "false";
+            ChildResult configured = Ui.Await(ChildProcesses.RunAsync(configure, limit: AgentLimit, cancel: Cancel), "configure the Xmake fixture", AgentLimit);
+            Assert.True(configured.Succeeded, configured.Output + configured.Error);
+        }
+
+        using IDisposable asking = WorkspaceTrust.Ask(root);
+        WorkspaceTrust.Trust(root);
+        MainWindow window = AgentsWindow(root, languageServer: false);
+        try
+        {
+            if (cmake)
+            {
+                Assert.True(window.Perform(AppActions.ConfigureCMake));
+                Window configure = Assert.Single(window.OwnedWindows, child => child.Title == "Configure CMake Project");
+                TextBox Field(string name) => Assert.Single(configure.GetVisualDescendants().OfType<TextBox>(), box => box.Name == name);
+                Field("CMakeBuildDirectory").Text = Path.Combine(root, "build");
+                Field("CMakeCppCompiler").Text = Path.Combine(llvm!, "bin", "clang++.exe");
+                Ui.ClickButton(configure, "Configure");
+            }
+            Ui.WaitFor(() => window.Session.Inspections?.IsReady == true, "the native inspection context", AgentLimit);
+            Assert.Null(window.OpenFile(hpp));
+            OpenDocument settings = window.EditorArea.Active!;
+            Assert.Null(window.OpenFile(cpp));
+            OpenDocument implementation = window.EditorArea.Active!;
+            Assert.True(window.Perform(AppActions.AnalyzeCppCode));
+            Ui.WaitFor(() => window.GetVisualDescendants().OfType<Button>().Any(button => button.Name == "AnalyzeCppScope"),
+                "Code Analysis dock", AgentLimit);
+            Button analyze = Assert.Single(window.GetVisualDescendants().OfType<Button>(), button => button.Name == "AnalyzeCppScope");
+            Ui.Click(analyze);
+            InspectionWorkspaceSession inspections = window.Session.Inspections!;
+            InspectionSnapshot snapshot = Assert.Single(inspections.Snapshots);
+            Assert.Equal(InspectionStatus.Ready, snapshot.Status);
+            Assert.Equal("fixture", snapshot.Context.Target);
+            Assert.Contains(hpp, Assert.Single(window.Session.NativeWorkspace!.Targets).HeaderFiles, PathNames.Comparer);
+            Assert.Contains(inspections.Effective, rule => rule.Enabled && rule.Rule.Id == "modernize-use-default-member-init");
+            using JsonDocument commands = JsonDocument.Parse(File.ReadAllText(window.Session.NativeWorkspace.CompilationDatabases!.EvaluatedBindings));
+            Assert.Single(commands.RootElement.EnumerateArray());
+            InspectionFinding finding = Assert.Single(snapshot.Findings, item => item.RuleId == "modernize-use-default-member-init");
+            Assert.Empty(finding.Fix);
+            Assert.Equal(2, finding.WorkspaceFix.Length);
+            McpClient client = Await(Waiting.Apart(() => Start(["--mcp-attach", ProcessId])), "linked correction MCP connection");
+            JsonElement remote = Unasked(window, client, "cpp_inspections", new()
+            {
+                ["file"] = "settings.cpp", ["rule"] = finding.RuleId, ["includeFixes"] = true,
+            });
+            JsonElement[] linkedFiles = [.. Assert.Single(remote.GetProperty("findings").EnumerateArray()).GetProperty("workspaceFix").EnumerateArray()];
+            Assert.Equal(["settings.cpp", "settings.hpp"], linkedFiles.Select(item => item.GetProperty("file").GetString()).Order(StringComparer.Ordinal));
+
+            ListBox rows = Assert.Single(window.GetVisualDescendants().OfType<ListBox>(), list => list.Name == "CodeAnalysisFindings");
+            rows.SelectedIndex = 0;
+            Window preview = OpenReview();
+            File.SetAttributes(hpp, File.GetAttributes(hpp) | FileAttributes.ReadOnly);
+            try
+            {
+                Ui.ClickButton(preview, "Apply Linked Fix");
+                Assert.True(preview.IsVisible);
+                Assert.Equal(header, settings.Text.Snapshot.ToString());
+                Assert.Equal(source, implementation.Text.Snapshot.ToString());
+            }
+            finally
+            {
+                File.SetAttributes(hpp, File.GetAttributes(hpp) & ~FileAttributes.ReadOnly);
+            }
+            preview.Close();
+            Ui.Click(analyze);
+            rows.SelectedIndex = 0;
+            preview = OpenReview();
+            ModuleSemanticIntegrationTests.Capture(preview, cmake ? "cmake-linked-cleanup" : "xmake-linked-cleanup");
+            Ui.ClickButton(preview, "Apply Linked Fix");
+            Assert.Contains("int width{8};", settings.Text.Snapshot.ToString(), StringComparison.Ordinal);
+            Assert.DoesNotContain("width(8)", implementation.Text.Snapshot.ToString(), StringComparison.Ordinal);
+            Assert.Equal(header, File.ReadAllText(hpp));
+            Assert.Equal(source, File.ReadAllText(cpp));
+            Assert.True(window.EditorArea.SaveAll(asked: true));
+            Assert.True(window.Session.Configurations.Select(window.Configurations.Single(item =>
+                (cmake ? item.CMakeTarget : item.XmakeTarget) == "fixture").Name));
+            Assert.Null(Ui.Await(window.RunAsync(), "run the cleaned up native target", AgentLimit));
+            Assert.Equal(0, Ui.Await(window.RunEnd, "verify constructor behavior", AgentLimit));
+
+            Window OpenReview()
+            {
+                Button review = Assert.Single(window.GetVisualDescendants().OfType<Button>(), button => button.Name == "ReviewCppInspection");
+                Ui.Click(review, settle: false);
+                Ui.WaitFor(() => window.OwnedWindows.Any(child => child is InspectionCleanupDialog), "the linked correction preview", AgentLimit);
+                Window dialog = Assert.Single(window.OwnedWindows, child => child is InspectionCleanupDialog);
+                ListBox files = Assert.Single(dialog.GetVisualDescendants().OfType<ListBox>(), list => list.Name == "InspectionCleanupFiles");
+                Assert.Equal(2, files.ItemCount);
+                return dialog;
+            }
+        }
+        finally
+        {
+            window.Close();
+            WorkspaceTrust.TakeBack(root);
+        }
+    }
+
     [AvaloniaTheory]
     [InlineData(17)]
     [InlineData(23)]
@@ -172,6 +322,13 @@ public sealed class CppInspectionTests : McpRig
                 ListBox files = Assert.Single(plan.GetVisualDescendants().OfType<ListBox>(), view => view.Name == "InspectionCleanupFiles");
                 WaitFor(() => files.ItemCount == 2, "both cleanup files in the preview");
                 ComboBox cleanupProfile = Assert.Single(plan.GetVisualDescendants().OfType<ComboBox>(), picker => picker.Name == "CppCleanupProfile");
+                cleanupProfile.SelectedIndex = 3;
+                WaitFor(() => files.ItemCount == 1, "the performance correction is isolated from modernization");
+                Capture(plan, "inspection-performance-cleanup");
+                cleanupProfile.SelectedIndex = 4;
+                WaitFor(() => files.ItemCount == 2, "the explicitly selectable custom corrections");
+                Assert.False(Assert.Single(plan.GetVisualDescendants().OfType<Button>(), button => Equals(button.Content, "Apply Cleanup")).IsEnabled);
+                Capture(plan, "inspection-custom-cleanup");
                 cleanupProfile.SelectedIndex = 1;
                 WaitFor(() => files.ItemCount == 2, "both files with verified modernization corrections");
                 CheckBox extraFile = Assert.Single(plan.GetVisualDescendants().OfType<CheckBox>(), check => check.Content is "extra.cpp");

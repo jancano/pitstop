@@ -9,7 +9,14 @@ public sealed record InspectionContext(string File, string? Target, NativeConfig
     string? Module = null, string? Package = null);
 
 public sealed record InspectionRequest(string File, string? Target, string? Output, string? Buffer, int? DocumentVersion,
-    string? ConfiguredLlvmBin);
+    string? ConfiguredLlvmBin)
+{
+    public ImmutableArray<InspectionBuffer> HeaderBuffers { get; init; } = [];
+}
+
+public sealed record InspectionBuffer(string Path, string Text, int Version);
+
+public sealed record InspectionFixFile(string Path, string Digest, int? Version, ImmutableArray<InspectionEdit> Edits);
 
 public sealed record InspectionEdit(ModuleSourceRange Range, string Replacement);
 
@@ -17,6 +24,7 @@ public sealed record InspectionFinding(string RuleId, InspectionProvider Provide
     string Title, string Message, ModuleSourceRange Range, ImmutableArray<InspectionEdit> Fix)
 {
     public ImmutableArray<ModuleSourceRange> Related { get; init; } = [];
+    public ImmutableArray<InspectionFixFile> WorkspaceFix { get; init; } = [];
 }
 
 public sealed record InspectionSnapshot(Guid Generation, InspectionContext Context, string SourceDigest, int? DocumentVersion,

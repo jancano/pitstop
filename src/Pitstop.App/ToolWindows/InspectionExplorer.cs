@@ -294,7 +294,7 @@ internal sealed class InspectionExplorer : DockPanel
         detail.IsVisible = !string.IsNullOrEmpty(detail.Text);
         origin.Text = row is null ? null : $"{InspectionPresentation.Provider(row.Finding.Provider)} · {row.Finding.RuleId}";
         origin.IsVisible = row is not null;
-        review.IsEnabled = row?.Finding.Fix.IsEmpty == false;
+        review.IsEnabled = row is { Finding: { } finding } && (!finding.Fix.IsEmpty || !finding.WorkspaceFix.IsEmpty);
         cleanup.IsEnabled = running is null && session?.Snapshots.Any(snapshot => snapshot.Status == InspectionStatus.Ready) == true;
     }
 
