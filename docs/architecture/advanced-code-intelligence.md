@@ -53,17 +53,34 @@ The examined LLVM-MinGW distribution provides clangd and clang-tidy. Compatible 
 
 The reference configuration is Windows x64, LLVM-MinGW 23.1.6 and Xmake 3.1.2. The CMake tests use Ninja with the same LLVM compiler. The native fixtures exercise the evaluated provider, clangd, the real review UI and actual builds. Set `PITSTOP_TEST_LLVM_MINGW` to the LLVM-MinGW root and `PITSTOP_XMAKE` to `xmake.exe`. CMake and Ninja must be discoverable. Enable screenshots with `PITSTOP_TEST_MODULE_SEMANTIC_SHOTS`.
 
-- `CppRefactoringIntegrationTests` covers CMake and Xmake C++23 applications and a CMake named-module project. The scenarios check compiler edits, plan discovery through an actual MCP connection, stale previews, short-circuit evaluation, unchanged files before save, and application execution before and after refactoring.
-- `CppInspectionTests` runs real clang-tidy on C++17, C++23 and C++26 Xmake fixtures. It checks a modernization pass, individual correction selection, a multi-file cleanup review and native building.
-- `AmendCommitProjectionTests`, `AgentNativeWorktreeTests`, `AgentWorktreeTests`, `AgentProtocolTests` and `AgentEventQueueTests` exercise Git, scoped MCP and agent regressions. Provider protocol fixtures run locally. The authenticated Codex test requires opt-in.
+- `CppRefactoringIntegrationTests` passed all three C++23 scenarios. The real CMake and Xmake applications build and run after changing the signature, applying extraction with a chosen name, introducing a constant, inlining and deleting locals, and applying code generation. The third scenario relocates an exported definition and rebuilds and runs its CMake consumer. The suite also checks a real MCP client, stale previews, short-circuit evaluation and files staying untouched before save.
+- `CppInspectionTests` passed three real clang-tidy scenarios on C++17, C++23 and C++26 Xmake fixtures. They check a modernization pass, individual correction selection, a multi-file cleanup review and native building.
+- The existing Xmake rename test passed through `just test`. It reviews and applies a module rename and both interface and internal partition renames, rejects a stale preview, then rebuilds and runs each updated project.
+- The Git and agent regression run passed 19 tests. Its one skip required an opt-in authenticated Codex account. Provider protocol fixtures and CMake and Xmake worktree tests ran locally.
+- Locked restore and `just build` completed with zero warnings and errors in the full solution build. The standard unit run passed 700 tests with eight environment-specific or opt-in skips. The final targeted runs above produced no failures or timeouts. Earlier runs exposed a clangd formatting variant during extraction and a C++23 implicit move cast during inline analysis, both covered by the final native suite.
 
 The light and dark captures use the native Avalonia controls with real CMake and Xmake fixtures. They include the extraction review, module relocation and modernization Cleanup. The test matrix does not cover every refactoring action or preview state.
+
+The local Windows x64 installer and portable ZIP for `0.3.0-alpha.1250` passed the package smoke tests. Both built and ran a CMake fixture, displayed its exported API and inspection results, returned a compiler-validated refactoring plan to a real MCP client, stopped at an LLDB breakpoint and shut down. The isolated installer test verified Start menu registration, desktop rendering, uninstall and the existing user settings hash. The packages are unsigned. The other platforms were outside this run.
+
+## Semantic publication at scale
+
+`CMakeScaleTests` with `PITSTOP_TEST_CMAKE_PUBLICATION_ONLY=1` measures a C++23 project with independently exported modules and a shared translation unit. The editor column measures opening the fixture and its source file. The other columns are elapsed from starting CMake configuration to each milestone. The values come from a single sequential run with the package and refactoring tests stopped.
+
+| Modules | Editor usable | CMake evaluated | P1689 graph | Complete module API |
+| ---: | ---: | ---: | ---: | ---: |
+| 10 | 2.37 s | 1.72 s | 2.57 s | 3.22 s |
+| 100 | 0.51 s | 1.99 s | 2.74 s | 8.78 s |
+| 500 | 0.28 s | 2.38 s | 4.09 s | 33.01 s |
+| 1,000 | 0.28 s | 3.19 s | 5.85 s | 63.50 s |
+
+The first fixture includes desktop initialization. A run alongside packaging and tests reached 72.89 s for the 1,000-module API. These figures describe the observed sessions. They do not establish a speedup over earlier phases. The gap after P1689 publication includes Clang preprocessing, declaration extraction and publication. Local refactoring discovery uses the selected clangd document and runs independently of the complete module API snapshot. The clangd probe measured 0.24–0.47 ms for its action requests and 0.25–0.73 ms for selection AST requests. End-to-end refactoring latency, invalidation, peak memory and multi-workspace contention still need a dedicated measurement pass.
 
 ## Acceptance and readiness
 
 | Area | Status | Boundary |
 | --- | --- | --- |
-| Refactor This, edit planning and stale-plan rejection | Implemented and exercised | The plan requires authoritative source contexts and handles open editable files. |
+| Refactor This, edit planning and stale-plan rejection | Implemented and exercised | The plan requires authoritative source contexts and handles open editable files. CMake supplies explicit generated-source metadata. Xmake exclusions cover its known build and metadata directories. |
 | Local AST transformations and code generation | Bounded support | The operation table specifies the accepted forms. Full statement extraction, Inline Function and public or overloaded signature changes are outside the verified scope. Virtual overrides generate declarations that the developer implements. |
 | Module definition placement | Verified | The CMake exported definition fixture builds and runs after relocating the definition. General relocation, export and make-internal refactorings are deferred. |
 | Inspections and cleanup | Partially supported | Safe, Modern C++, and Modules profiles are available. Performance and custom cleanup profiles and atomic cross-destination clang-tidy groups remain pending. |
