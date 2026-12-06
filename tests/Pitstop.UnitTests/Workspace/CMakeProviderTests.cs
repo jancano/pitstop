@@ -90,6 +90,70 @@ public sealed class CMakeProviderTests
     }
 
     [Fact]
+    public void Replays_Windows_Clang_codegen_flags_and_rejects_other_frontend_forwarding()
+    {
+        string parent = PathNames.Canonical(Directory.CreateTempSubdirectory("pitstop-cmake-replay-").FullName);
+        string root = Path.Combine(parent, "source");
+        string build = Path.Combine(root, "build");
+        string sdk = Path.Combine(parent, "LLVM with spaces", "bin");
+        string compiler = Path.Combine(sdk, "clang++.exe");
+        string input = Path.Combine(root, "main.cpp");
+        string database = Path.Combine(build, "compile_commands.json");
+        string output = Path.Combine(build, "main.cpp.obj");
+        try
+        {
+            Directory.CreateDirectory(sdk);
+            Directory.CreateDirectory(build);
+            File.WriteAllText(compiler, "");
+            File.WriteAllText(input, "int main() { return 0; }");
+            string common = $"""
+                "{compiler}" -std=gnu++20 -g -O3 -fno-omit-frame-pointer -fno-optimize-sibling-calls -ffunction-sections -fdata-sections -D_DLL
+                """;
+            string flags = "-Xclang --dependent-lib=msvcrtd -Xclang -gcodeview";
+            string crossFlags = "--target=x86_64-unknown-none-elf -ffreestanding -fno-builtin -fno-stack-protector "
+                + "-mno-red-zone -mno-sse -mno-sse2 -mno-mmx -mgeneral-regs-only -mcmodel=kernel -mretpoline";
+            File.WriteAllText(database, JsonSerializer.Serialize(new[]
+            {
+                new { directory = build, file = input, output, command = $"""
+                    {common} {flags} -c "{input}" -o "{output}"
+                    """ },
+                new { directory = build, file = input, output, command = $"""
+                    {common} {crossFlags} -c "{input}" -o "{output}"
+                    """ },
+                new { directory = build, file = input, output, command = $"""
+                    {common} -Xclang -load -c "{input}" -o "{output}"
+                    """ },
+            }));
+            CMakeTarget target = new("id", "app", "EXECUTABLE", root, build, [new(input, null, null, false, NativeLanguage.Cpp, null)], [], [], ["20"]);
+            CMakeWorkspace workspace = new(root, new(build), new(new("cmake", "4.3.1"), new("ninja", "1.13.2")), "Ninja", new("Debug", "", "", null),
+                [target], [new("CXX", compiler, "Clang", "22.1.8", null)], [], null, null);
+            string original = File.ReadAllText(database);
+            CMakeWorkspace prepared = CMakeCompilation.Prepare(workspace, Path.Combine(parent, "state"), "generation", CancellationToken.None);
+            Assert.StartsWith("1 CMake compilation command", prepared.CompilationDatabaseProblem, StringComparison.Ordinal);
+            Assert.NotNull(prepared.CompilationDatabases);
+            using JsonDocument json = JsonDocument.Parse(File.ReadAllText(prepared.CompilationDatabases.Semantic));
+            JsonElement[] commands = [.. json.RootElement.EnumerateArray()];
+            Assert.Equal(2, commands.Length);
+            IReadOnlyList<string> arguments = JsonMembers.Texts(commands[0], "arguments");
+            Assert.Equal(compiler, arguments[0]);
+            Assert.DoesNotContain("-fno-omit-frame-pointer", arguments);
+            Assert.DoesNotContain("-fno-optimize-sibling-calls", arguments);
+            Assert.DoesNotContain("-ffunction-sections", arguments);
+            Assert.DoesNotContain("-fdata-sections", arguments);
+            Assert.Contains("-D_DLL", arguments);
+            Assert.DoesNotContain("-Xclang", arguments);
+            Assert.All(crossFlags.Split(' '), flag => Assert.Contains(flag, JsonMembers.Texts(commands[1], "arguments")));
+            Assert.Equal(original, File.ReadAllText(database));
+        }
+        finally
+        {
+            Assert.StartsWith("pitstop-cmake-replay-", Path.GetFileName(parent), StringComparison.Ordinal);
+            Assert.True(PathNames.IsUnder(parent, PathNames.Canonical(Path.GetTempPath())));
+            Directory.Delete(parent, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Preserves_other_file_api_clients_and_rejects_unrelated_or_escaped_replies()
     {
         string root = PathNames.Canonical(Directory.CreateTempSubdirectory("pitstop-cmake-api-").FullName);

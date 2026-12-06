@@ -1354,6 +1354,9 @@ public partial class MainWindow : IdeWindow
     {
         UpdateNativeReadiness();
         status.ShowFile(Editors.Active, Folder, Editors.CodeEditor, LanguageLabel());
+        status.ShowLanguageTip(Editors.Active is { Diff: null, Tool: null } active && session.Cpp?.MissingCMakeModuleCommand(active) == true
+            ? "Analysis requires a compile command for this module. If a separate CMake project builds it, open and configure that project's source folder."
+            : null);
         if (Editors.Active is { Diff: null, Tool: null, Language.Service: Languages.LanguageService.Clangd } file
             && session.Cpp is { } cpp && cpp.TargetFor(file.Path) is { } target && cpp.AnalysisContextsFor(file.Path).Any())
         {

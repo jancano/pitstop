@@ -36,25 +36,33 @@ public sealed partial class ExplorerTree
                 Tip = model.Profile.BuildDirectory,
                 ViewKey = "cmake:configuration",
             });
-            rows.AddRange(model.Targets.Select(target => new ExplorerNode(NodeKind.XmakeTarget, target.Name, null, 1, false,
-                _ => CMakeTargetChildren(model, target), CMakeKind(target.Kind))
+            rows.AddRange(model.Targets.Where(target => !target.IsCTestDashboardTarget).Select(target => TargetRow(target, 1)));
+            CMakeTarget[] dashboards = [.. model.Targets.Where(target => target.IsCTestDashboardTarget)];
+            if (dashboards.Length > 0)
+            {
+                rows.Add(new(NodeKind.Folder, "CTest dashboard", null, 1, false, row =>
+                    [.. dashboards.Select(target => TargetRow(target, row.Depth + 1))]) { ViewKey = "cmake:ctest-dashboard" });
+            }
+
+            ExplorerNode TargetRow(CMakeTarget target, int depth) => new(NodeKind.XmakeTarget, target.Name, null, depth, false,
+                row => CMakeTargetChildren(model, target, row.Depth + 1), CMakeKind(target.Kind))
             {
                 NativeTarget = target,
                 ViewKey = $"cmake:target:{target.Id}",
                 Tip = target.Output,
-            }));
+            };
         }
         return rows;
     }
 
-    private static List<ExplorerNode> CMakeTargetChildren(CMakeWorkspace workspace, CMakeTarget target)
+    private static List<ExplorerNode> CMakeTargetChildren(CMakeWorkspace workspace, CMakeTarget target, int depth)
     {
         List<ExplorerNode> rows = [];
         string[] dependencies = [.. workspace.DependenciesOf(target.Name)];
         if (dependencies.Length != 0)
         {
-            rows.Add(new(NodeKind.Dependencies, "Dependencies", null, 2, false, _ =>
-                [.. dependencies.Select(name => new ExplorerNode(NodeKind.XmakeDependency, name, null, 3, false, null, "target"))])
+            rows.Add(new(NodeKind.Dependencies, "Dependencies", null, depth, false, row =>
+                [.. dependencies.Select(name => new ExplorerNode(NodeKind.XmakeDependency, name, null, row.Depth + 1, false, null, "target"))])
             {
                 ViewKey = $"cmake:dependencies:{target.Id}",
             });
@@ -62,7 +70,7 @@ public sealed partial class ExplorerTree
         rows.AddRange(target.Sources.Where(source => PathNames.Within(source.Path, workspace.Root)
                 || source.Generated && PathNames.Within(source.Path, workspace.Profile.BuildDirectory))
             .DistinctBy(source => source.Path, PathNames.Comparer).OrderBy(source => source.Path, PathNames.Comparer)
-            .Select(source => new ExplorerNode(NodeKind.File, Path.GetFileName(source.Path), source.Path, 2, false, null,
+            .Select(source => new ExplorerNode(NodeKind.File, Path.GetFileName(source.Path), source.Path, depth, false, null,
                 source.Generated ? "generated" : source.FileSet == "CXX_MODULES" ? "module" : null)
             {
                 Tip = source.Path,

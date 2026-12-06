@@ -18,7 +18,7 @@ internal static partial class CMakeCompilation
         string database = CMakeFileApi.Within(Path.Combine(build, "compile_commands.json"), build);
         if (!File.Exists(database))
         {
-            return workspace with { CompilationDatabases = null, CompilationKey = null,
+            return workspace with { CompilationDatabases = null, CompilationKey = null, AwaitingModuleMapsOnly = false,
                 CompilationDatabaseProblem = "This CMake configuration did not produce compile_commands.json." };
         }
         using JsonDocument document = CMakeFileApi.ReadJson(database);
@@ -55,11 +55,16 @@ internal static partial class CMakeCompilation
                 skipped++;
             }
         }
-        string? problem = skipped == 0 && pending == 0 ? null
-            : $"{skipped} CMake compilation commands could not be replayed safely. {pending} command(s) are awaiting module maps from a build.";
+        string? problem = (skipped, pending) switch
+        {
+            (0, 0) => null,
+            (0, _) => $"{pending} CMake compilation command(s) are awaiting module maps from a build.",
+            (_, 0) => $"{skipped} CMake compilation commands could not be replayed safely.",
+            _ => $"{skipped} CMake compilation commands could not be replayed safely. {pending} command(s) are awaiting module maps from a build.",
+        };
         if (commands.Count == 0)
         {
-            return workspace with { CompilationDatabases = null, CompilationKey = null,
+            return workspace with { CompilationDatabases = null, CompilationKey = null, AwaitingModuleMapsOnly = false,
                 CompilationDatabaseProblem = problem ?? "There are no CMake commands for the supported Clang toolchain." };
         }
         byte[] data = JsonSerializer.SerializeToUtf8Bytes(commands);
@@ -78,6 +83,7 @@ internal static partial class CMakeCompilation
             CompilationDatabases = new(database, semantic) { EvaluatedBindings = semantic },
             CompilationDatabaseProblem = problem,
             CompilationKey = key,
+            AwaitingModuleMapsOnly = skipped == 0 && pending != 0,
         };
     }
 
@@ -125,14 +131,24 @@ internal static partial class CMakeCompilation
             return null;
         }
         string[] args = Split(command);
-        if (args.Length < 4 || !Path.IsPathFullyQualified(args[0]) || !compilers.Contains(Path.GetFullPath(args[0])))
+        if (args.Length < 4 || !Path.IsPathFullyQualified(args[0]))
         {
             return null;
         }
-        string driver = PathNames.Canonical(args[0]);
+        string compiler = Path.GetFullPath(args[0]);
+        string driver = PathNames.Canonical(compiler);
         if (PathNames.Within(driver, build) || PathNames.Within(driver, root))
         {
             return null;
+        }
+        if (!compilers.Contains(compiler))
+        {
+            if (!OperatingSystem.IsWindows() || !compilers.Contains(driver))
+            {
+                return null;
+            }
+            // Match the evaluated compiler when Ninja wrote its Windows 8.3 alias.
+            compiler = driver;
         }
         string? sdk = Path.GetDirectoryName(Path.GetDirectoryName(driver));
         string inputFile = Path.GetFullPath(file, directory);
@@ -144,7 +160,7 @@ internal static partial class CMakeCompilation
             }
             source = PathNames.Canonical(inputFile);
         }
-        List<string> accepted = [args[0]];
+        List<string> accepted = [compiler];
         bool compile = false;
         bool matched = false;
         bool wroteOutput = false;
@@ -168,6 +184,17 @@ internal static partial class CMakeCompilation
                     return null;
                 }
             }
+            else if (arg == "-Xclang" && i + 1 < args.Length && args[i + 1] is
+                ("-gcodeview" or "--dependent-lib=msvcrt" or "--dependent-lib=msvcrtd" or "--dependent-lib=libcmt" or "--dependent-lib=libcmtd"))
+            {
+                // CMake's Windows Clang driver forwards these debug and linker directives. Semantic replay needs neither.
+                i++;
+            }
+            else if (arg is "-fomit-frame-pointer" or "-fno-omit-frame-pointer" or "-foptimize-sibling-calls" or "-fno-optimize-sibling-calls"
+                or "-ffunction-sections" or "-fno-function-sections" or "-fdata-sections" or "-fno-data-sections")
+            {
+                continue;
+            }
             else if (arg is "-I" or "-D" or "-U" or "-isystem" or "-iquote" or "-idirafter" or "-include" or "-imacros" or "--sysroot" or "-target" or "-x")
             {
                 if (++i >= args.Length || args[i].Length == 0 || args[i].StartsWith('@') || args[i].StartsWith('-')
@@ -182,7 +209,8 @@ internal static partial class CMakeCompilation
                 }
                 accepted.AddRange([arg, args[i]]);
             }
-            else if (SafeFlag().IsMatch(arg))
+            else if (SafeFlag().IsMatch(arg) || arg is "-ffreestanding" or "-fno-builtin" or "-fno-stack-protector"
+                or "-mno-red-zone" or "-mno-sse" or "-mno-sse2" or "-mno-mmx" or "-mgeneral-regs-only" or "-mcmodel=kernel" or "-mretpoline")
             {
                 string? path = arg.StartsWith("-I", StringComparison.Ordinal) ? arg[2..]
                     : arg.StartsWith("--sysroot=", StringComparison.Ordinal) ? arg["--sysroot=".Length..] : null;

@@ -282,6 +282,8 @@ public sealed class StatusBar
     /// <summary>The file's language, with the language server's state or work beside it as the window words it.</summary>
     public void ShowLanguage(string label) => language.Text = label;
 
+    internal void ShowLanguageTip(string? tip) => ToolTip.SetTip(language, tip);
+
     /// <summary>The caret's line and column, the carets there are, or what is selected, with Vim's mode before it while Vim
     /// mode is on; nothing with no file shown.</summary>
     public void ShowCaret(CodeEditor? editor)

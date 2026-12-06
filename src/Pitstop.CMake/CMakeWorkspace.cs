@@ -35,6 +35,7 @@ public sealed record CMakeTarget(
 {
     public string? Output => Artifacts.IsEmpty ? null : Artifacts[0];
     public ImmutableArray<string> CompileDependencyIds { get; init; } = [];
+    public bool IsCTestDashboardTarget { get; init; }
     public ImmutableArray<string> SourceFiles { get; } = [.. Sources.Where(source => source.FileSet != "HEADERS"
         && (source.Language != NativeLanguage.Unknown || source.FileSet == "CXX_MODULES")).Select(source => source.Path)];
     public ImmutableArray<string> HeaderFiles { get; } = [.. Sources.Where(source => source.FileSet == "HEADERS"
@@ -62,6 +63,7 @@ public sealed record CMakeWorkspace(
     public string BuildDirectory => Profile.BuildDirectory;
     public string AnalysisBuildDirectory => Profile.BuildDirectory;
     internal string? CompilationKey { get; init; }
+    public bool AwaitingModuleMapsOnly { get; init; }
     public CMakeEvaluationTimes? EvaluationTimes { get; init; }
     IReadOnlyList<INativeTarget> INativeWorkspace.Targets => Targets;
 

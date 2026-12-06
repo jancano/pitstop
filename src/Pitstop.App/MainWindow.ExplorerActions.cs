@@ -188,7 +188,7 @@ public partial class MainWindow
         ActionWork.Tell(true, next switch
         {
             ExplorerViewKind.Files => "The Explorer shows the folder's files on disk",
-            ExplorerViewKind.Xmake => "The Explorer shows the Xmake project",
+            ExplorerViewKind.Xmake => "The Explorer shows the project targets",
             _ => "The Explorer shows the solution",
         });
     }

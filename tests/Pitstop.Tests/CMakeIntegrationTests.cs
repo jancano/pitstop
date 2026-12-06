@@ -4,12 +4,14 @@ using System.Diagnostics;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.VisualTree;
 using ModelContextProtocol.Client;
 using Pitstop.App;
 using Pitstop.App.Debugging;
+using Pitstop.App.Explorer;
 using Pitstop.App.Mcp;
 using Pitstop.App.Run;
 using Pitstop.App.Settings;
@@ -27,6 +29,182 @@ namespace Pitstop.Tests;
 
 public sealed class CMakeIntegrationTests : McpRig
 {
+    [AvaloniaFact]
+    public void Ordinary_CMake_CPP_does_not_report_limited_analysis_after_a_complete_module_scan()
+    {
+        string? llvm = Environment.GetEnvironmentVariable("PITSTOP_TEST_LLVM_MINGW");
+        Assert.SkipWhen(!OperatingSystem.IsWindows() || llvm is null || !File.Exists(Path.Combine(llvm, "bin", "clang-scan-deps.exe")),
+            "Set PITSTOP_TEST_LLVM_MINGW to the reference toolchain with clang-scan-deps.");
+        try
+        {
+            Ui.Await(new CMakeService().DiscoverAsync(OwnState, Cancel), "discover CMake and Ninja", AgentLimit);
+        }
+        catch (CMakeException unavailable)
+        {
+            Assert.Skip(unavailable.Message);
+        }
+        string root = PathNames.Canonical(TestFolders.Create("cmake-ordinary-"));
+        DeleteAtEnd(root);
+        TestFolders.Write(root, "CMakeLists.txt", """
+            cmake_minimum_required(VERSION 3.28)
+            project(OrdinaryCpp LANGUAGES CXX)
+            set(CMAKE_CXX_STANDARD 20)
+            set(CMAKE_CXX_SCAN_FOR_MODULES ON)
+            add_executable(app main.cpp)
+            include(ExternalProject)
+            ExternalProject_Add(separate SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/separate" INSTALL_COMMAND "")
+            """);
+        TestFolders.Write(root, "main.cpp", "int main() { return 0; }\n");
+        TestFolders.Write(root, "separate/CMakeLists.txt", """
+            cmake_minimum_required(VERSION 3.28)
+            project(SeparateModule LANGUAGES CXX)
+            add_library(separate)
+            target_compile_features(separate PUBLIC cxx_std_20)
+            target_sources(separate PUBLIC FILE_SET CXX_MODULES FILES detached.cppm)
+            """);
+        TestFolders.Write(root, "separate/detached.cppm", "module;\nexport module detached;\nexport int answer();\n");
+        using IDisposable ask = WorkspaceTrust.Ask(root);
+        WorkspaceTrust.Trust(root);
+        MainWindow window = AgentsWindow(root, languageServer: false);
+        try
+        {
+            Assert.True(window.Perform(AppActions.ConfigureCMake));
+            Window configure = Assert.Single(window.OwnedWindows, child => child.Title == "Configure CMake Project");
+            TextBox Field(string name) => Assert.Single(configure.GetVisualDescendants().OfType<TextBox>(), box => box.Name == name);
+            Field("CMakeBuildDirectory").Text = Path.Combine(root, "out");
+            Field("CMakeCppCompiler").Text = Path.Combine(llvm!, "bin", "clang++.exe");
+            Ui.ClickButton(configure, "Configure");
+            Ui.WaitFor(() => window.Session.Modules?.Snapshot?.IsComplete == true, "the completed dependency scan", AgentLimit);
+            Assert.True(Assert.IsType<CMakeWorkspace>(window.Session.NativeWorkspace).AwaitingModuleMapsOnly);
+            ExplorerView explorer = window.ExplorerView;
+            Ui.Click(Assert.Single(explorer.GetVisualDescendants().OfType<ToggleButton>(), item => item.Name == "ExplorerModulesView"));
+            Assert.Contains(explorer.Tree.Rows, row => row.Name == "No named modules");
+            Assert.DoesNotContain(explorer.GetVisualDescendants().OfType<TextBlock>(), text =>
+                text.IsEffectivelyVisible && text.Text == "C++ analysis is limited for this configuration.");
+            ModuleSemanticIntegrationTests.Capture(window, "cmake-ordinary-no-modules");
+
+            Assert.Null(window.OpenFile("separate/detached.cppm"));
+            OpenDocument detached = Assert.IsType<OpenDocument>(window.EditorArea.Active);
+            Ui.WaitFor(() => window.Session.Cpp?.Server is not null, "clangd to start for the host configuration", AgentLimit);
+            CppLanguageService clangd = Assert.IsType<CppLanguageService>(window.Session.Cpp);
+            CppEditorDocument detachedAnalysis = Assert.IsType<CppEditorDocument>(clangd.For(detached));
+            Assert.Null(detachedAnalysis.Lsp);
+            Assert.Empty(detachedAnalysis.Diagnostics);
+            Assert.True(clangd.MissingCMakeModuleCommand(detached));
+            Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(),
+                text => text.IsEffectivelyVisible && text.Text == "C++ · No module command in active CMake configuration");
+
+            Assert.Null(window.OpenFile("main.cpp"));
+            OpenDocument main = Assert.IsType<OpenDocument>(window.EditorArea.Active);
+            Ui.WaitFor(() => clangd.For(main)?.HasDiagnostics == true, "clangd diagnostics for the evaluated host file", AgentLimit);
+            Assert.False(clangd.MissingCMakeModuleCommand(main));
+            Assert.Empty(clangd.For(main)!.Diagnostics);
+        }
+        finally
+        {
+            window.Close();
+            WorkspaceTrust.TakeBack(root);
+        }
+    }
+
+    [AvaloniaFact]
+    public void Switches_CMake_only_Explorer_tabs_and_groups_CTest_dashboard_targets()
+    {
+        string? llvm = Environment.GetEnvironmentVariable("PITSTOP_TEST_LLVM_MINGW");
+        Assert.SkipWhen(!OperatingSystem.IsWindows() || llvm is null || !File.Exists(Path.Combine(llvm, "bin", "clang-scan-deps.exe")),
+            "Set PITSTOP_TEST_LLVM_MINGW to the reference toolchain with clang-scan-deps.");
+        try
+        {
+            Ui.Await(new CMakeService().DiscoverAsync(OwnState, Cancel), "discover CMake and Ninja", AgentLimit);
+        }
+        catch (CMakeException unavailable)
+        {
+            Assert.Skip(unavailable.Message);
+        }
+        string root = PathNames.Canonical(TestFolders.Create("cmake-explorer-"));
+        DeleteAtEnd(root);
+        TestFolders.Write(root, "CMakeLists.txt", """
+            cmake_minimum_required(VERSION 3.28)
+            project(ExplorerTabs LANGUAGES CXX)
+            set(CMAKE_CXX_STANDARD 23)
+            include(CTest)
+            add_custom_target(ContinuousDocs COMMAND "${CMAKE_COMMAND}" -E echo Docs)
+            add_executable(app main.cpp)
+            target_sources(app PRIVATE FILE_SET CXX_MODULES FILES arithmetic.cppm)
+            """);
+        TestFolders.Write(root, "arithmetic.cppm", "export module demo.arithmetic;\nexport int answer() { return 42; }\n");
+        TestFolders.Write(root, "main.cpp", "import demo.arithmetic;\nint main() { return answer() == 42 ? 0 : 1; }\n");
+        TestFolders.Write(root, "notes.txt", "This file is not attached to any build target.");
+        using IDisposable ask = WorkspaceTrust.Ask(root);
+        WorkspaceTrust.Trust(root);
+        MainWindow window = AgentsWindow(root, languageServer: false);
+        try
+        {
+            ExplorerView explorer = window.ExplorerView;
+            ExplorerTree tree = explorer.Tree;
+            Assert.True(window.Perform(AppActions.ConfigureCMake));
+            Window configure = Assert.Single(window.OwnedWindows, child => child.Title == "Configure CMake Project");
+            TextBox Field(string name) => Assert.Single(configure.GetVisualDescendants().OfType<TextBox>(), box => box.Name == name);
+            Field("CMakeBuildDirectory").Text = Path.Combine(root, "out");
+            Field("CMakeCppCompiler").Text = Path.Combine(llvm!, "bin", "clang++.exe");
+            Ui.ClickButton(configure, "Configure");
+            Ui.WaitFor(() => window.Session.NativeWorkspace is CMakeWorkspace || window.Session.NativeProjectProblem is not null,
+                "evaluated CMake targets", AgentLimit);
+            Assert.Null(window.Session.NativeProjectProblem);
+            CMakeWorkspace workspace = Assert.IsType<CMakeWorkspace>(window.Session.NativeWorkspace);
+            Assert.NotNull(workspace.CompilationDatabaseProblem);
+            Assert.Contains(workspace.Targets, target => target.Name == "Continuous" && target.IsCTestDashboardTarget);
+            Assert.Contains(workspace.Targets, target => target.Name == "ContinuousDocs" && !target.IsCTestDashboardTarget);
+
+            Select("Files", ExplorerViewKind.Files);
+            Assert.Contains(tree.Rows, row => row.Kind == NodeKind.File && row.Name == "notes.txt");
+            Assert.DoesNotContain(tree.Rows, row => row.Kind == NodeKind.XmakeTarget);
+            ModuleSemanticIntegrationTests.Capture(window, "cmake-explorer-files");
+
+            Select("Modules", ExplorerViewKind.Modules);
+            Assert.Equal("C++ Modules", tree.Root?.Name);
+            Assert.DoesNotContain(tree.Rows, row => row.Kind == NodeKind.XmakeTarget);
+            ModuleSemanticIntegrationTests.Capture(window, "cmake-explorer-modules-limited");
+
+            Select("Targets", ExplorerViewKind.Xmake);
+            Assert.Contains(tree.Rows, row => row.Name == "app" && row.Kind == NodeKind.XmakeTarget);
+            Assert.Contains(tree.Rows, row => row.Name == "ContinuousDocs" && row.Kind == NodeKind.XmakeTarget);
+            Assert.DoesNotContain(tree.Rows, row => row.Name == "Continuous");
+            ExplorerNode dashboards = Assert.Single(tree.Rows, row => row.Name == "CTest dashboard");
+            Assert.False(dashboards.IsExpanded);
+            ModuleSemanticIntegrationTests.Capture(window, "cmake-explorer-targets");
+            tree.Expand(dashboards);
+            ExplorerNode continuous = Assert.Single(tree.Rows, row => row.Name == "Continuous");
+            Assert.Equal(dashboards.Depth + 1, continuous.Depth);
+            Assert.Equal("Continuous", continuous.NativeTarget?.Name);
+            tree.Expand(continuous);
+            Assert.All(continuous.Children ?? [], row => Assert.Equal(continuous.Depth + 1, row.Depth));
+
+            Select("Modules", ExplorerViewKind.Modules);
+            Assert.True(Ui.Await(window.BuildAsync(), "build the actual CMake module", AgentLimit).Succeeded);
+            Ui.WaitFor(() => window.Session.Modules?.Snapshot?.Named("demo.arithmetic").Any() == true
+                && tree.Rows.Any(row => row.Kind == NodeKind.ModuleGroup && row.Name == "app"), "the module view to refresh after build", AgentLimit);
+            Assert.Equal(ExplorerViewKind.Modules, explorer.ViewShown);
+            tree.Expand(Assert.Single(tree.Rows, row => row.Kind == NodeKind.ModuleGroup && row.Name == "app"));
+            Assert.Contains(tree.Rows, row => row.Kind == NodeKind.NamedModule && row.Name == "demo.arithmetic");
+            ModuleSemanticIntegrationTests.Capture(window, "cmake-explorer-modules");
+
+            void Select(string tab, ExplorerViewKind view)
+            {
+                ToggleButton button = Assert.Single(explorer.GetVisualDescendants().OfType<ToggleButton>(),
+                    item => item.Name == $"Explorer{tab}View");
+                Ui.Click(button);
+                Assert.True(button.IsChecked);
+                Assert.Equal(view, explorer.ViewShown);
+            }
+        }
+        finally
+        {
+            window.Close();
+            WorkspaceTrust.TakeBack(root);
+        }
+    }
+
     [AvaloniaFact]
     public void Opens_the_project_written_by_the_CMake_wizard()
     {

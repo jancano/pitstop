@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Pitstop.App.CSharp;
+using Pitstop.CMake;
 using Pitstop.Core;
 using Pitstop.Editor;
 using Pitstop.Languages;
@@ -58,6 +59,9 @@ public sealed class CppLanguageService : IAsyncDisposable
 
     public IEnumerable<CppAnalysisContext> AnalysisContextsFor(string path) => compilation?.AnalysisContextsFor(path) ?? [];
 
+    internal bool MissingCMakeModuleCommand(OpenDocument document) =>
+        session is not null && compilation is { } active && NeedsCMakeModuleCommand(active, document.Path);
+
     internal bool SelectAnalysisTarget(OpenDocument document, string target)
     {
         if (closed || !documents.ContainsKey(document) || !WorkspaceTrust.Trusts(root) || !ReferenceEquals(compilation?.Workspace, snapshot)
@@ -113,6 +117,10 @@ public sealed class CppLanguageService : IAsyncDisposable
         }
         if (compilation is { } active && session is not null)
         {
+            if (MissingCMakeModuleCommand(document))
+            {
+                return "No module command in active CMake configuration";
+            }
             string context = active.Context(document.Path);
             if (active.CommandsFor(document.Path).IsEmpty && context.Length == 0
                 && Path.GetExtension(document.Path) is not (".h" or ".hpp" or ".hh" or ".hxx"))
@@ -134,7 +142,7 @@ public sealed class CppLanguageService : IAsyncDisposable
         documents.Add(document, bound);
         if (session is { } ready && compilation is { } context && WorkspaceTrust.Trusts(root))
         {
-            bound.Connect(ready, context);
+            ConnectDocument(document, bound, ready, context);
         }
         else if (documents.Count == 1)
         {
@@ -147,6 +155,19 @@ public sealed class CppLanguageService : IAsyncDisposable
         if (documents.Remove(document, out CppEditorDocument? bound))
         {
             bound.Dispose();
+        }
+    }
+
+    private static bool NeedsCMakeModuleCommand(CppCompilation context, string path) =>
+        context.Workspace.ProviderId == CMakeWorkspace.Id && (Path.GetExtension(path).ToLowerInvariant() is ".cppm" or ".ixx" or ".mpp" or ".cxxm" or ".ccm")
+        && context.CommandsFor(path).IsEmpty;
+
+    private static void ConnectDocument(OpenDocument document, CppEditorDocument bound, LanguageSession ready, CppCompilation context)
+    {
+        // clangd can borrow a host command for an unmatched file and parse a module as an older C++ dialect.
+        if (!NeedsCMakeModuleCommand(context, document.Path))
+        {
+            bound.Connect(ready, context);
         }
     }
 
@@ -288,9 +309,9 @@ public sealed class CppLanguageService : IAsyncDisposable
                     ServerExited(connected, problem);
                     return;
                 }
-                foreach (CppEditorDocument document in documents.Values)
+                foreach ((OpenDocument document, CppEditorDocument bound) in documents)
                 {
-                    document.Connect(connected, context);
+                    ConnectDocument(document, bound, connected, context);
                 }
                 Say(null);
             }

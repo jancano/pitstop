@@ -248,7 +248,9 @@ public partial class MainWindow
             Explorer.ShowNativeReadiness(cmake.Problem is null ? "Configure CMake to discover targets." : "CMake needs configuration.",
                 "Configure", () => IdeErrors.Observe(ConfigureCMakeAsync()), details: cmake.Problem);
         }
-        else if (cmake.Snapshot.CompilationDatabaseProblem is { } problem)
+        else if (cmake.Snapshot is { CompilationDatabaseProblem: { } problem } snapshot
+            && !(snapshot.AwaitingModuleMapsOnly && session.Modules?.Snapshot is { IsComplete: true, Providers.IsEmpty: true, Dependencies.IsEmpty: true } graph
+                && ReferenceEquals(graph.Workspace, snapshot)))
         {
             Explorer.ShowNativeReadiness("C++ analysis is limited for this configuration.", details: problem);
         }

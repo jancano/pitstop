@@ -1,6 +1,7 @@
 using Pitstop.App.Workspace;
 using Pitstop.Core;
 using Pitstop.Modules;
+using Pitstop.ProjectSystem;
 
 namespace Pitstop.App.Explorer;
 
@@ -28,10 +29,16 @@ public sealed partial class ExplorerTree
             rows.Add(XmakeStatus(index.Status, null));
             return rows;
         }
-        rows.Add(XmakeStatus($"{snapshot.Workspace.Configuration.Mode} · {snapshot.Workspace.Configuration.Platform} · {snapshot.Workspace.Configuration.Architecture}", index.Status));
+        NativeConfiguration configuration = snapshot.Workspace.Configuration;
+        rows.Add(XmakeStatus(string.Join(" · ", new[] { configuration.Mode, configuration.Platform, configuration.Architecture }
+            .Where(value => !string.IsNullOrWhiteSpace(value))), index.Status));
         if (!snapshot.IsComplete)
         {
             rows.Add(XmakeStatus(snapshot.Problem is null ? "Incomplete graph" : "Module scan failed", index.Status));
+        }
+        else if (snapshot.Providers.IsEmpty && snapshot.Dependencies.IsEmpty)
+        {
+            rows.Add(XmakeStatus("No named modules", null));
         }
         foreach (IGrouping<string, ModuleProvider> group in snapshot.Providers.GroupBy(provider => provider.Origin switch
         {

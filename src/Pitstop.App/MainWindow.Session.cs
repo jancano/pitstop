@@ -332,6 +332,10 @@ public partial class MainWindow
                 {
                     Explorer.FollowModules();
                     FollowModuleGraph();
+                    if (next.Native?.IsCMake == true)
+                    {
+                        ShowCMakeReadiness();
+                    }
                     if (Editors.Active?.Language.Service == Languages.LanguageService.Clangd)
                     {
                         assist.CppContextChanged();

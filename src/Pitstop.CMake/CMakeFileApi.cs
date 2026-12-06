@@ -86,6 +86,7 @@ internal static class CMakeFileApi
         }
         ImmutableArray<CMakeTarget>.Builder targets = ImmutableArray.CreateBuilder<CMakeTarget>(references.Count);
         HashSet<string> targetIds = new(StringComparer.Ordinal);
+        string? cmakeRoot = Cache(cache, "CMAKE_ROOT");
         foreach (JsonElement reference in references)
         {
             cancel.ThrowIfCancellationRequested();
@@ -95,7 +96,8 @@ internal static class CMakeFileApi
             {
                 throw new CMakeException("A CMake target does not match its File API reference.");
             }
-            targets.Add(target);
+            targets.Add(target.Kind == "UTILITY" && IsCTestDashboardTarget(document.RootElement, cmakeRoot)
+                ? target with { IsCTestDashboardTarget = true } : target);
         }
         ImmutableArray<CMakeCompiler> compilers = [.. JsonMembers.Items(toolchains, "toolchains").Select(item =>
         {
@@ -113,6 +115,20 @@ internal static class CMakeFileApi
         NativeConfiguration identity = new(Required(configuration, "name", allowEmpty: true), platform ?? string.Empty, architecture ?? string.Empty,
             cpp is null ? null : string.Join(' ', new[] { cpp.Id, cpp.Version }.OfType<string>()));
         return new(root, profile, installation, "Ninja", identity, targets.MoveToImmutable(), compilers, inputs, null, null);
+    }
+
+    private static bool IsCTestDashboardTarget(JsonElement target, string? cmakeRoot)
+    {
+        if (cmakeRoot is null || !Path.IsPathFullyQualified(cmakeRoot))
+        {
+            return false;
+        }
+        JsonElement? graph = JsonMembers.Object(target, "backtraceGraph");
+        JsonElement? frame = At(JsonMembers.Items(graph, "nodes"), target, "backtrace");
+        IReadOnlyList<JsonElement> files = JsonMembers.Items(graph, "files");
+        return JsonMembers.Number(frame, "file") is int index && index >= 0 && index < files.Count
+            && files[index].ValueKind == JsonValueKind.String && files[index].GetString() is { } path && Path.IsPathFullyQualified(path)
+            && PathNames.Same(Path.GetFullPath(path), Path.GetFullPath(Path.Combine(cmakeRoot, "Modules", "CTestTargets.cmake")));
     }
 
     private static CMakeTarget ReadTarget(JsonElement target, string root, string build)

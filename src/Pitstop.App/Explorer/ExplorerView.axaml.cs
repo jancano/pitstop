@@ -473,7 +473,7 @@ public partial class ExplorerView : UserControl
     /// <summary>Whether a solution or project is open, so it has a Solution view to switch to.</summary>
     public bool HasSolutionView => solution is not null || project is not null;
 
-    internal bool HasProjectView => HasSolutionView || xmake is { IsXmake: true };
+    internal bool HasProjectView => HasSolutionView || native is { IsNative: true };
 
     internal ExplorerViewKind NextView => ViewShown switch
     {
