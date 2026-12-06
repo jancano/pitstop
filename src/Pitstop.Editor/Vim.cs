@@ -116,6 +116,9 @@ public sealed partial class Vim(VimRegisters registers)
     /// types nothing.</summary>
     private bool typingIntoEmptied;
 
+    /// <summary>The insertion stop in the snapshot produced by leaving insert or replace mode.</summary>
+    private (int Line, int Column)? insertStopped;
+
     public Vim()
         : this(new VimRegisters())
     {
@@ -137,6 +140,7 @@ public sealed partial class Vim(VimRegisters registers)
     {
         view ??= PlainView;
         breakEnds = view.KeepsFinalLineBreak;
+        LandStop(text, view);
         if (!replaying && !Playing && Recorded(key))
         {
             return VimResult.Held;
@@ -251,7 +255,7 @@ public sealed partial class Vim(VimRegisters registers)
     /// insert or a put, which there writes into the one empty line Vim's empty buffer holds.</summary>
     private bool WritesIntoEmpty(Command command, TextSnapshot text, IVimView view) =>
         text.Length == 0 && breakEnds && view.Refuses is null && (command.Operator == "c"
-            || command is { Operator: null, Name: "C" or "s" or "S" or "i" or "a" or "I" or "gI" or "A" or "o" or "O" or "p" or "P" or "gp" or "gP" or "R" });
+            || command is { Operator: null, Name: "C" or "s" or "S" or "i" or "a" or "I" or "gI" or "gi" or "A" or "o" or "O" or "p" or "P" or "gp" or "gP" or "R" });
 
     /// <summary>A command that writes into an empty text run on the one empty line Vim's empty buffer holds, given its line
     /// break first, so what it writes keeps the file's final line break as Vim's 'eol' does; one that writes nothing (a put
@@ -313,6 +317,7 @@ public sealed partial class Vim(VimRegisters registers)
         clipboardPut = null;
         view ??= PlainView;
         breakEnds = view.KeepsFinalLineBreak;
+        LandStop(text, view);
         return Put(VimRegisters.FromClipboard(clipboard), put.Before, put.Count, text, selections, view, put.CursorAfter);
     }
 
@@ -588,6 +593,7 @@ public sealed partial class Vim(VimRegisters registers)
                 : new ChangeMade(begun.Keys, begun.Count, typed ?? string.Empty, changeExtent);
         }
         changeExtent = null;
+        Stopped(text, selections);
         SelectionSet stepped = selections.With(c => Selection.At(Settled(text, Math.Max(VimMotions.StepBack(text, c.Caret), VimMotions.LineOf(text, c.Caret).Start), breakEnds)));
         // A block's insert that typed nothing steps back from its first line's place, as any insert's Escape does.
         SelectionSet back = blockCorner is { } corner && corner <= text.Length
@@ -609,6 +615,25 @@ public sealed partial class Vim(VimRegisters registers)
         }
         plans[^1] = plans[^1] with { Selections = back };
         return new VimResult(true, Edits: [.. plans.Select(p => p with { Kind = EditKind.Joined })]);
+    }
+
+    private void Stopped(TextSnapshot text, SelectionSet carets)
+    {
+        int at = carets.Items.Min(c => c.Caret);
+        int line = text.GetLineFromOffset(at);
+        insertStopped = (line, at - text.GetLineStart(line));
+    }
+
+    /// <summary>Sets Vim's insertion mark after the host has applied the edits that ended insertion.</summary>
+    private void LandStop(TextSnapshot text, IVimView view)
+    {
+        if (insertStopped is not { } stop)
+        {
+            return;
+        }
+        insertStopped = null;
+        LineSpan line = text.GetLine(Math.Min(stop.Line, text.LineCount - 1));
+        view.SetMark('^', line.Start + Math.Min(stop.Column, line.Length), text);
     }
 
     /// <summary>The blanks of each line a caret ends on at its end, where the line holds nothing else; null with none.</summary>

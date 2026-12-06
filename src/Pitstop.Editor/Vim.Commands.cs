@@ -25,10 +25,10 @@ public sealed partial class Vim
 
     /// <summary>The commands that change the text, or begin insert or replace mode, without an operator: refused alone where the
     /// text refuses changes (x and its kind are operators' and refused by the operator).</summary>
-    private static readonly HashSet<string> Changing = ["i", "a", "I", "gI", "A", "o", "O", "R", "u", "p", "P", "gp", "gP", "r", "J", "gJ", "~"];
+    private static readonly HashSet<string> Changing = ["i", "a", "I", "gI", "gi", "A", "o", "O", "R", "u", "p", "P", "gp", "gP", "r", "J", "gJ", "~"];
 
     /// <summary>The commands g begins that are neither motions nor operators.</summary>
-    private static readonly HashSet<string> GCommands = ["v", "J", "p", "P", "I"];
+    private static readonly HashSet<string> GCommands = ["v", "J", "p", "P", "I", "i"];
 
     /// <summary>The command the keys make, null where they make none; <paramref name="incomplete"/> while more keys may
     /// still make one.</summary>
@@ -287,6 +287,9 @@ public sealed partial class Vim
                 return Insert(text, selections.With(s => Selection.At(TextNavigation.IndentEnd(text, VimMotions.LineOf(text, s.Caret)))), command, "I");
             case "gI":
                 return Insert(text, selections.With(s => Selection.At(VimMotions.LineOf(text, s.Caret).Start)), command, "gI");
+            case "gi":
+                // Repeat inserts at the current caret, as i does.
+                return Insert(text, view.Mark('^', text) is { } stopped ? SelectionSet.Single(stopped) : selections, command with { Keys = ["i"] }, "i");
             case "A":
                 return Insert(text, selections.With(s => Selection.At(VimMotions.LineOf(text, s.Caret).End)), command, "A");
             case "o" or "O":
@@ -310,7 +313,7 @@ public sealed partial class Vim
 
     /// <summary>J or gJ done. Lines joined are kept for . as a count of that many, fewer than asked where the text ended
     /// first; on the last line, with nothing below to join, a count past two takes each caret to its line's start (but
-    /// for such a J made again by . with no count) and is kept for . as asked, and any smaller count fails.</summary>
+    /// for such a J made again by . with no count) and is kept for . without its count, and any smaller count fails.</summary>
     private VimResult Joined(Command command, EditPlan? plan, TextSnapshot text, SelectionSet selections)
     {
         int asked = Math.Max(command.Count, 2);
@@ -330,7 +333,7 @@ public sealed partial class Vim
             return VimResult.Held;
         }
         bool stays = replaying && !replayingCounted && lastChange is { JoinedNothing: true };
-        Remember(command);
+        Remember(command with { Count = 0 });
         lastChange = lastChange is null ? null : lastChange with { JoinedNothing = true };
         return new VimResult(true, stays ? selections : selections.With(s => Selection.At(VimMotions.LineOf(text, s.Caret).Start)));
     }

@@ -113,7 +113,7 @@ public sealed partial class Vim
     /// own (a change's but its first, which it keeps), any other the lines between its ends.</summary>
     private static void EraseMarks(TextSnapshot text, List<Stretch> stretches, bool change, IVimView view)
     {
-        foreach (char name in Marked)
+        foreach (char name in Marked + "^")
         {
             if (view.Mark(name, text) is { } at && text.GetLineFromOffset(at) is int line
                 && stretches.Any(s => s.Lines ? line >= s.First + (change ? 1 : 0) && line <= s.Last : line > s.First && line < s.Last))

@@ -24,6 +24,40 @@ public sealed class VimModeTests : IDisposable
     public void Dispose() => TestFolders.Delete(folder);
 
     [AvaloniaFact]
+    public void Gi_resumes_insertion_and_uses_the_caret_after_the_marked_line_is_deleted()
+    {
+        (MainWindow window, CodeEditor editor) = Open("one\ntwo\n");
+        try
+        {
+            window.ApplySettings(window.Settings with { VimMode = true });
+            Keys(window, "iX<Esc>jgiY<Esc>");
+            Assert.Equal("XYone\ntwo\n", Text(editor));
+            Keys(window, "ddgiZ<Esc>");
+            Assert.Equal("Ztwo\n", Text(editor));
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void Dot_after_a_counted_join_at_end_of_file_joins_two_lines()
+    {
+        (MainWindow window, CodeEditor editor) = Open("one\ntwo\nthree\nlast\n");
+        try
+        {
+            window.ApplySettings(window.Settings with { VimMode = true });
+            Keys(window, "G3Jgg.");
+            Assert.Equal("one two\nthree\nlast\n", Text(editor));
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
     public void Vim_mode_takes_its_keys_in_the_window_and_its_changes_are_the_windows_own() => Cases.All(
         ("normal mode's keys move and delete, only insert mode types, and the status bar says the mode", Vim_mode_takes_normal_modes_keys_types_only_in_insert_mode_and_says_its_mode),
         ("an insert session is one step of undo, and undo leaves the caret on a character", An_insert_session_is_one_step_of_undo_and_undo_leaves_the_caret_on_a_character),
