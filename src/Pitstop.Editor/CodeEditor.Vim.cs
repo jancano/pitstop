@@ -1,7 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
-using Avalonia.Input.Platform;
 using Pitstop.Core;
 using Avalonia.Media;
 using Pitstop.Text;
@@ -394,8 +393,9 @@ public sealed partial class CodeEditor
     /// <summary>A put from + or *: the system clipboard's text, read as Paste reads it, put as Vim puts it.</summary>
     private async Task PutFromClipboardAsync()
     {
-        string? pasted = TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard ? await clipboard.TryGetTextAsync() : null;
-        if (vim is not null)
+        TextDocument target = document;
+        string? pasted = await ClipboardText.ReadAsync(this);
+        if (vim is not null && document == target)
         {
             FollowVim(vim.PutClipboard(pasted ?? string.Empty, document.Snapshot, selections, VimView), vim.Mode);
         }

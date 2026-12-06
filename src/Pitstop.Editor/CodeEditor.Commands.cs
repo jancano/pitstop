@@ -1,6 +1,5 @@
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Input.Platform;
 using Pitstop.Core;
 using Pitstop.Text;
 
@@ -372,15 +371,13 @@ public sealed partial class CodeEditor
     private void SetClipboard(string copied, bool wholeLines)
     {
         lineCopy = wholeLines ? copied : null;
-        if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
-        {
-            UnawaitedWork.Observe(clipboard.SetTextAsync(copied));
-        }
+        UnawaitedWork.Observe(ClipboardText.CopyAsync(this, copied));
     }
 
     private async Task PasteFromClipboardAsync()
     {
-        if (TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard || await clipboard.TryGetTextAsync() is not { Length: > 0 } pasted)
+        TextDocument target = document;
+        if (await ClipboardText.ReadAsync(this) is not { Length: > 0 } pasted || document != target)
         {
             return;
         }

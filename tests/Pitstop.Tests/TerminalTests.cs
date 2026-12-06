@@ -594,6 +594,26 @@ public sealed class TerminalTests
     }
 
     [AvaloniaFact]
+    public void Paste_from_the_clipboard_reaches_the_active_shell()
+    {
+        string folder = TestFolders.Create("terminal-");
+        (MainWindow window, TerminalSession shell) = Open(folder, OperatingSystem.IsWindows() ? "cmd.exe" : "/bin/sh");
+        try
+        {
+            window.KeyTextInput("echo ");
+            Copy(window, "clipboard-paste-marker");
+            Ui.Press(window, PasteKey);
+            Ui.Press(window, "ENTER");
+            WaitForLine(shell, "clipboard-paste-marker", "the shell to echo the pasted argument");
+        }
+        finally
+        {
+            window.Close();
+            TestFolders.Delete(folder);
+        }
+    }
+
+    [AvaloniaFact]
     public void A_paste_cannot_end_its_own_bracket_and_run_the_line_after_it()
     {
         // zsh's line editor brackets pastes (as the Mac's own shell, it is always there on a Mac).
