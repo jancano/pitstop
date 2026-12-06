@@ -1,5 +1,6 @@
 using Pitstop.App.Containers;
 using Pitstop.App.Mcp;
+using Pitstop.App.State;
 using Pitstop.App.Templates;
 using Pitstop.App.Workspace;
 using Pitstop.Core;
@@ -1486,6 +1487,8 @@ public sealed class VcsController : IDisposable
     /// <summary>Asks before a window's checkout takes locally changed files to another branch or revision.</summary>
     public Func<CheckoutReview, Task<CheckoutChoice>>? AskCheckout { get; set; }
 
+    public Func<StateDocument<CheckoutStashesState>?>? CheckoutStashState { get; set; }
+
     /// <summary>The Git log's commit actions: each saves first, and the open files follow what it did.</summary>
     public Task<VcsOutcome> CheckoutRevisionAsync(string hash) =>
         ReviewCheckoutAsync(GitHashes.Short(hash) ?? hash, repository => repository.CheckoutRevisionAsync(hash));
@@ -1512,9 +1515,9 @@ public sealed class VcsController : IDisposable
         paths.UnionWith(documents.Keys.Where(d => d.IsModified && repository.IsInside(d.Path)).Select(d => d.Path));
         if (paths.Count == 0)
         {
-            return await SwitchAsync(checkout, done, "Git checkout");
+            return await FinishCheckoutAsync(checkout, done);
         }
-        CheckoutChoice choice = await ask(new CheckoutReview(before.Branch ?? "detached HEAD", target,
+        CheckoutChoice choice = await ask(new CheckoutReview(before.Branch, target,
             [.. paths.Select(repository.Relative).Order(StringComparer.Ordinal)], WhyNotStashAtCheckout(before)));
         if (choice == CheckoutChoice.Cancel)
         {
@@ -1529,9 +1532,9 @@ public sealed class VcsController : IDisposable
         {
             return Report(false, changed);
         }
-        string? stash = choice == CheckoutChoice.Stash
+        string? stash = choice is CheckoutChoice.Stash or CheckoutChoice.StashAndRestore
             ? $"Pitstop checkout {before.Branch ?? "HEAD"} to {target} ({Guid.NewGuid().ToString("N")[..8]})" : null;
-        return await SwitchAsync(async active =>
+        return await FinishCheckoutAsync(async active =>
         {
             GitStatus current = await active.StatusAsync();
             if (active != repository || !StillReviewed(current))
@@ -1542,14 +1545,34 @@ public sealed class VcsController : IDisposable
             {
                 return await checkout(active);
             }
-            return await StashBeforeCheckoutAsync(active, generation, current, stash, checkout);
-        }, stash is null ? done : $"{done}. Local changes are in Git Stashes as {stash}.", "Git checkout");
+            return await StashBeforeCheckoutAsync(active, generation, current, stash, checkout, choice == CheckoutChoice.StashAndRestore);
+        }, stash is null ? done : $"{done}. Local changes are in Git Stashes as {stash}.");
 
         bool StillReviewed(GitStatus current) => git == repository && opened == generation && current.Head == before.Head && current.Branch == before.Branch
             && current.Changes.All(c => paths.Contains(c.Path));
+
+        async Task<VcsOutcome> FinishCheckoutAsync(Func<Git, Task<GitResult>> switchBranch, string message)
+        {
+            string? restored = null;
+            VcsOutcome outcome = await SwitchAsync(async active =>
+            {
+                if (active != repository || opened != generation)
+                {
+                    return new GitResult(1, string.Empty, changed);
+                }
+                GitResult switched = await switchBranch(active);
+                if (switched.Succeeded)
+                {
+                    restored = await RestoreReturningStashAsync(active, generation, before.Branch);
+                }
+                return switched;
+            }, message, "Git checkout");
+            return outcome.Succeeded && restored is not null ? Report(true, $"{outcome.Message}\n{restored}") : outcome;
+        }
     }
 
-    private async Task<GitResult> StashBeforeCheckoutAsync(Git repository, int generation, GitStatus current, string stash, Func<Git, Task<GitResult>> checkout)
+    private async Task<GitResult> StashBeforeCheckoutAsync(Git repository, int generation, GitStatus current,
+        string stash, Func<Git, Task<GitResult>> checkout, bool restoreOnReturn)
     {
         if (WhyNotStashAtCheckout(current) is { } refused)
         {
@@ -1565,7 +1588,8 @@ public sealed class VcsController : IDisposable
             ReloadOpenFiles();
             return saved;
         }
-        if (!(await repository.StashesAsync()).Any(entry => entry.Message.EndsWith($": {stash}", StringComparison.Ordinal)))
+        StashInfo? savedStash = (await repository.StashesAsync()).FirstOrDefault(entry => entry.Message.EndsWith($": {stash}", StringComparison.Ordinal));
+        if (savedStash is null)
         {
             ReloadOpenFiles();
             return new GitResult(1, string.Empty, $"Git could not confirm the stash {stash}. Check Git Stashes before trying again.");
@@ -1576,10 +1600,83 @@ public sealed class VcsController : IDisposable
             ? await checkout(repository) : new GitResult(1, string.Empty, "The working tree changed or still has local changes after stashing.");
         if (switched.Succeeded)
         {
+            if (restoreOnReturn && current.Branch is { } branch && CheckoutStashState?.Invoke() is { } state)
+            {
+                ReturningStash returning = new(repository.Root, repository.GitDir, branch, savedStash.Commit);
+                await BackgroundWork.Run(() => state.ChangeNow(known => known with
+                {
+                    Pending = [.. known.Pending.Where(entry => !entry.IsFor(repository) || entry.Branch != branch), returning],
+                }));
+            }
             return switched;
         }
         ReloadOpenFiles();
         return switched with { Error = $"{switched.Message}\nLocal changes are in Git Stashes as {stash}." };
+    }
+
+    private async Task<string?> RestoreReturningStashAsync(Git repository, int generation, string? from)
+    {
+        if (!Current() || CheckoutStashState?.Invoke() is not { } state)
+        {
+            return null;
+        }
+        IReadOnlyList<ReturningStash> pending = (await BackgroundWork.Run(state.Peek)).Pending;
+        if (!pending.Any(entry => entry.IsFor(repository) && entry.Branch != from))
+        {
+            return null;
+        }
+        GitStatus current = await repository.StatusAsync();
+        if (!Current() || current.Branch is not { } branch || branch == from
+            || pending.LastOrDefault(entry => entry.IsFor(repository) && entry.Branch == branch) is not { } returning)
+        {
+            return null;
+        }
+        if (HasLocalEdits(current))
+        {
+            return "The saved stash is waiting in Git Stashes. Automatic restoration needs a clean working tree.";
+        }
+        StashInfo? stash = (await repository.StashesAsync()).FirstOrDefault(entry => entry.Commit == returning.Commit);
+        if (!Current())
+        {
+            return null;
+        }
+        // Consume the request before applying it. Even an interrupted or conflicted apply keeps the original stash.
+        bool claimed = false;
+        await BackgroundWork.Run(() => state.ChangeNow(known =>
+        {
+            claimed = known.Pending.Contains(returning);
+            return claimed ? known with { Pending = [.. known.Pending.Where(entry => entry != returning)] } : known;
+        }));
+        if (!claimed)
+        {
+            return null;
+        }
+        if (stash is null)
+        {
+            return $"The saved stash {GitHashes.Short(returning.Commit)} is no longer listed in Git Stashes.";
+        }
+        GitStatus checkedOut = await repository.StatusAsync();
+        if (!Current() || checkedOut.Branch != branch || checkedOut.Head != current.Head || HasLocalEdits(checkedOut))
+        {
+            return $"The working tree changed. Restore the stash {GitHashes.Short(stash.Commit)} from Git Stashes.";
+        }
+        unstashed = stash.Commit;
+        readsBeforeUnstash = long.MaxValue;
+        try
+        {
+            GitResult restored = await repository.RestoreCheckoutStashAsync(stash);
+            return restored.Succeeded ? $"Restored local changes from {GitHashes.Short(stash.Commit)}. A backup remains in Git Stashes."
+                : $"Could not restore the stash {GitHashes.Short(stash.Commit)}. It remains in Git Stashes.\n{restored.Message}";
+        }
+        finally
+        {
+            readsBeforeUnstash = readsBegun;
+        }
+
+        bool Current() => git == repository && opened == generation;
+
+        bool HasLocalEdits(GitStatus status) => status.Changes.Count > 0
+            || documents.Keys.Any(document => document.IsModified && repository.IsInside(document.Path));
     }
 
     private string? WhyNotStashAtCheckout(GitStatus status) => status.Head is null ? "Git needs an initial commit before it can stash changes."
@@ -2522,9 +2619,9 @@ public sealed record VcsOutcome(bool Succeeded, string Message)
     public string? Problem => Succeeded ? null : Message;
 }
 
-public enum CheckoutChoice { Cancel, Keep, Stash }
+public enum CheckoutChoice { Cancel, Keep, Stash, StashAndRestore }
 
-public sealed record CheckoutReview(string From, string Target, IReadOnlyList<string> Paths, string? WhyNotStash);
+public sealed record CheckoutReview(string? From, string Target, IReadOnlyList<string> Paths, string? WhyNotStash);
 
 /// <summary>A commit's outcome, the commit it made, and the push's outcome when one was asked for after it: a push the
 /// remote refuses is a failure of its own, with the commit made all the same.</summary>

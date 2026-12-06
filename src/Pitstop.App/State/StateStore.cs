@@ -81,6 +81,7 @@ public sealed class StateStore
         Trust = new(Path.Combine(root, TrustFile));
         Templates = new(Path.Combine(root, TemplatesFile));
         NewSolution = new(Path.Combine(root, NewSolutionFile));
+        CheckoutStashes = new(Path.Combine(root, "checkoutStashes.json"));
         // Before this process writes any: a change is written a moment after it is made, and only through this store.
         UsedBefore = new[] { Path.Combine(root, SettingsFile), Layout.Path, Recent.Path, Updates.Path }.Any(File.Exists)
             || Directory.Exists(Path.Combine(root, "workspaces"));
@@ -211,6 +212,9 @@ public sealed class StateStore
     /// <summary>What New Solution made for Git with the last solution, which it offers next.</summary>
     public StateDocument<Pitstop.App.Templates.RepositoryChoices> NewSolution { get; }
 
+    /// <summary>Stashes to restore across windows and restarts, kept by working tree and branch.</summary>
+    public StateDocument<Vcs.CheckoutStashesState> CheckoutStashes { get; }
+
     /// <summary>A folder's own documents, held for a window that has the folder open or is opening it until it lets them go
     /// (<see cref="LetGo"/>); every window holding the folder shares them.</summary>
     public ProjectState Hold(string folder)
@@ -258,6 +262,7 @@ public sealed class StateStore
         Trust.Flush();
         Templates.Flush();
         NewSolution.Flush();
+        CheckoutStashes.Flush();
         foreach ((ProjectState documents, _) in projects.Values)
         {
             documents.Flush();

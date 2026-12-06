@@ -173,6 +173,7 @@ public partial class MainWindow
         gitView?.Bind(vcs);
         vcs.SaveFirst = Editors.SaveAllLandedAsync;
         vcs.AskCheckout = review => AskCheckoutAsync(vcs, review);
+        vcs.CheckoutStashState = () => CanReviewCheckout(vcs) ? Store().CheckoutStashes : null;
         vcs.MoveToTrash = TrashForGitAsync;
         vcs.KeptChanged += (_, _) =>
         {

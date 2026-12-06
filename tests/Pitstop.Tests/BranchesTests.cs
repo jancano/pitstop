@@ -141,9 +141,125 @@ public sealed class BranchesTests : IDisposable
         }
     }
 
-    private MainWindow OpenCheckoutWindow()
+    [AvaloniaFact]
+    public void Checkout_restores_the_exact_stash_and_its_index_once_after_reopening()
     {
-        MainWindow window = new() { Width = 1300, Height = 900, StartsLanguageServer = false, Autosaves = false, Unseen = false };
+        string state = TestFolders.Create("checkout-return-state-");
+        string file = Path.Combine(folder, "Shop.cs");
+        string notes = Path.Combine(folder, "Notes.txt");
+        const string staged = "class Shop { int staged; }\n";
+        const string edited = "class Shop { int staged; int unstaged; }\n";
+        File.WriteAllText(file, staged);
+        Git("add", "--", "Shop.cs");
+        File.WriteAllText(file, edited);
+        File.WriteAllText(notes, "Untracked notes\n");
+        MainWindow? window = null;
+        try
+        {
+            window = OpenCheckoutWindow(state);
+            Task<VcsOutcome> leaving = Switch(window, "feature");
+            ChoiceDialog dialog = CheckoutQuestion(window);
+            Ui.Click(Assert.Single(dialog.GetVisualDescendants().OfType<CheckBox>(), box => box.Content as string == "Restore this stash when returning to main"));
+            Answer(dialog, "Stash and Switch");
+            Assert.True(Ui.Landed(leaving, "the branch and its saved stash").Succeeded, window.Status);
+            string original = Git("rev-parse", "refs/stash").Trim();
+            window.Close();
+            window = null;
+
+            string other = Path.Combine(folder, "Feature-notes.txt");
+            File.WriteAllText(other, "Other stash\n");
+            Git("stash", "push", "--include-untracked", "-m", "Other stash");
+            string newer = Git("rev-parse", "refs/stash").Trim();
+            Assert.NotEqual(original, newer);
+            window = OpenCheckoutWindow(state);
+
+            File.WriteAllText(other, "Carry across the checkout\n");
+            Task<VcsOutcome> dirtyReturn = Switch(window, "main");
+            Answer(CheckoutQuestion(window), "Keep Changes");
+            VcsOutcome deferred = Ui.Landed(dirtyReturn, "the checkout with changes already in the tree");
+            Assert.True(deferred.Succeeded, deferred.Message);
+            Assert.Contains("Automatic restoration needs a clean working tree", deferred.Message, StringComparison.Ordinal);
+            Assert.False(File.Exists(notes));
+            File.Delete(other);
+
+            Assert.True(Ui.Landed(Switch(window, "feature"), "leave main again").Succeeded);
+            window.OpenFile(file);
+            VcsOutcome restored = Ui.Landed(Switch(window, "main"), "return to main and restore the saved stash");
+            Assert.True(restored.Succeeded, restored.Message);
+            Assert.Contains("Restored local changes", restored.Message, StringComparison.Ordinal);
+            Assert.Equal(edited, window.EditorArea.Active!.Text.Snapshot.ToString());
+            Assert.Equal(staged, Git("show", ":Shop.cs"));
+            Assert.Equal("Untracked notes\n", File.ReadAllText(notes));
+            Assert.False(File.Exists(other));
+            Assert.Contains(original, Git("stash", "list", "--format=%H"), StringComparison.Ordinal);
+            Assert.Equal(newer, Git("rev-parse", "refs/stash").Trim());
+
+            Git("restore", "--source=HEAD", "--staged", "--worktree", "--", "Shop.cs");
+            File.Delete(notes);
+            Assert.True(Ui.Landed(Switch(window, "feature"), "leave main after restoring").Succeeded);
+            Assert.True(Ui.Landed(Switch(window, "main"), "return to main a second time").Succeeded);
+            Assert.Equal(Shop, File.ReadAllText(file));
+            Assert.False(File.Exists(notes));
+        }
+        finally
+        {
+            window?.Close();
+            TestFolders.Delete(state);
+        }
+    }
+
+    [AvaloniaFact]
+    public void Checkout_preserves_a_returning_stash_that_no_longer_applies()
+    {
+        string state = TestFolders.Create("checkout-return-state-");
+        string file = Path.Combine(folder, "Shop.cs");
+        const string staged = "class Shop { int staged; }\n";
+        const string committed = "class Shop { int committed; }\n";
+        File.WriteAllText(file, staged);
+        Git("add", "--", "Shop.cs");
+        MainWindow? window = null;
+        try
+        {
+            window = OpenCheckoutWindow(state);
+            Task<VcsOutcome> leaving = Switch(window, "feature");
+            ChoiceDialog dialog = CheckoutQuestion(window);
+            Ui.Click(Assert.Single(dialog.GetVisualDescendants().OfType<CheckBox>(), box => box.Content as string == "Restore this stash when returning to main"));
+            Answer(dialog, "Stash and Switch");
+            Assert.True(Ui.Landed(leaving, "leave main after stashing").Succeeded, window.Status);
+            string original = Git("rev-parse", "refs/stash").Trim();
+            window.Close();
+            window = null;
+
+            Git("switch", "-q", "main");
+            Commit("Shop.cs", committed, "Change the branch while the stash waits");
+            Git("switch", "-q", "feature");
+            window = OpenCheckoutWindow(state);
+            VcsOutcome returned = Ui.Landed(Switch(window, "main"), "the checkout with an incompatible stash");
+            Assert.True(returned.Succeeded, returned.Message);
+            Assert.Contains("Could not restore the stash", returned.Message, StringComparison.Ordinal);
+            Assert.Equal("main", window.Vcs.Branch);
+            Assert.Equal(committed, File.ReadAllText(file));
+            Assert.Equal(staged, Git("show", $"{original}^2:Shop.cs"));
+            Assert.Contains(original, Git("stash", "list", "--format=%H"), StringComparison.Ordinal);
+        }
+        finally
+        {
+            window?.Close();
+            TestFolders.Delete(state);
+        }
+    }
+
+    private static Task<VcsOutcome> Switch(MainWindow window, string name)
+    {
+        IReadOnlyList<BranchInfo> branches = window.GitBranches.Branches;
+        return window.Vcs.CheckoutRefAsync(branches.Single(branch => branch.Name == name && branch.Kind == RefKind.Local), branches);
+    }
+
+    private MainWindow OpenCheckoutWindow() => OpenCheckoutWindow(Pitstop.App.State.StateStore.DefaultRoot);
+
+    private MainWindow OpenCheckoutWindow(string state)
+    {
+        MainWindow window = new() { Width = 1300, Height = 900, StateFolder = state, StartsLanguageServer = false, Autosaves = false, Unseen = false };
         window.Show();
         window.OpenFolder(folder);
         window.Perform(AppActions.ShowGit);

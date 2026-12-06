@@ -2667,6 +2667,12 @@ public sealed partial class Git
         ? await UnfilteredUnstashAsync(now) ?? await WritingOutAsync(() => UnstashedAsync(now.Commit), () => RunAsync(Root, ["stash", pop ? "pop" : "apply", pop ? Place(now) : now.Commit]))
         : Gone(stash);
 
+    /// <summary>Restores the staged and unstaged contents of the exact stash, preserving the stash as a backup.</summary>
+    public async Task<GitResult> RestoreCheckoutStashAsync(StashInfo stash) => await StashNowAsync(stash) is { } now
+        ? await UnfilteredUnstashAsync(now) ?? await WritingOutAsync(() => UnstashedAsync(now.Commit),
+            () => RunAsync(Root, ["stash", "apply", "--index", now.Commit]))
+        : Gone(stash);
+
     /// <summary>Throws a stash away: the one of its commit, wherever the list has it now, one no longer listed refused
     /// saying so.</summary>
     public async Task<GitResult> DropStashAsync(StashInfo stash) => await StashNowAsync(stash) is { } now

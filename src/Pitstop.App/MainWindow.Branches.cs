@@ -1,6 +1,7 @@
 using Pitstop.App.ToolWindows;
 using Pitstop.App.Vcs;
 using Pitstop.Vcs;
+using Avalonia.Controls;
 
 namespace Pitstop.App;
 
@@ -21,7 +22,7 @@ public partial class MainWindow
         {
             return CheckoutChoice.Cancel;
         }
-        if (Unseen || AgentsOwn || AgentsUnattended || AgentAsks.Beside || AgentAsks.Inputting || Mcp.AgentCall.Current is not null)
+        if (!CanReviewCheckout(vcs))
         {
             return CheckoutChoice.Keep;
         }
@@ -33,18 +34,29 @@ public partial class MainWindow
         {
             paths += $"\n… and {review.Paths.Count - shown} more";
         }
-        string summary = $"Switch from {review.From} to {review.Target} with local changes?\n\n{paths}\n\n"
+        string summary = $"Switch from {review.From ?? "detached HEAD"} to {review.Target} with local changes?\n\n{paths}\n\n"
             + "Continuing saves open edits. Keep Changes carries them across if Git allows it.\n"
             + (review.WhyNotStash ?? "Stash and Switch saves the changes in Git Stashes for you to restore later.");
-        ChoiceDialog dialog = new("Switch with Local Changes", summary, review.WhyNotStash is null ? [keep, stash] : [keep], chosen: null);
+        CheckBox? restore = review.WhyNotStash is null && review.From is { } branch
+            ? new CheckBox { Content = $"Restore this stash when returning to {branch}" } : null;
+        List<Control> details = [DialogFooter.Paragraph(summary)];
+        if (restore is not null)
+        {
+            details.Add(restore);
+        }
+        ChoiceDialog dialog = new("Switch with Local Changes", details, review.WhyNotStash is null ? [keep, stash] : [keep], chosen: null);
         string? answer = await dialog.ShowDialog<string?>(this);
         return (session.Vcs == vcs ? answer : null) switch
         {
             keep => CheckoutChoice.Keep,
+            stash when restore?.IsChecked == true => CheckoutChoice.StashAndRestore,
             stash => CheckoutChoice.Stash,
             _ => CheckoutChoice.Cancel,
         };
     }
+
+    private bool CanReviewCheckout(VcsController vcs) => session.Vcs == vcs && !Unseen && !AgentsOwn && !AgentsUnattended
+        && !AgentAsks.Beside && !AgentAsks.Inputting && Mcp.AgentCall.Current is null;
 
     /// <summary>The branches panel's requests and favourites, as the Git window is built.</summary>
     private void FollowBranches(BranchesPanel panel)
