@@ -534,9 +534,7 @@ public sealed partial class CodeEditor : Control
 
     private Size Viewport => new(Math.Max(0, Bounds.Width - GutterWidth), Bounds.Height);
 
-    /// <summary>Puts the primary caret at a line and column (from zero) and scrolls it into the middle
-    /// of the view, as opening a file at a position does; never past where the last line stands at the view's foot, so a
-    /// file that fits the view shows from its first line.</summary>
+    /// <summary>Puts the primary caret at a line and column (from zero), keeping visible destinations in place.</summary>
     public void GoTo(TextPosition position)
     {
         int offset = document.Snapshot.GetOffset(position);
@@ -549,8 +547,8 @@ public sealed partial class CodeEditor : Control
     /// show that place too.</summary>
     public event EventHandler<int>? WentTo;
 
-    /// <summary>Scrolls an offset a third of the way down the view, as <see cref="GoTo"/> does; not laid out yet, the
-    /// first arrange does it, leaving the carets as they stand then (a selection made after the GoTo).</summary>
+    /// <summary>Keeps a visible destination in place or scrolls it a third of the way down the view. If layout is
+    /// pending, the first arrange scrolls without disturbing the current carets.</summary>
     private void ScrollToPlace(int offset)
     {
         if (Bounds.Height <= 0)
@@ -559,10 +557,19 @@ public sealed partial class CodeEditor : Control
             return;
         }
         double y = RowOfOffset(document.Snapshot, offset, LeansBack(offset)).Row * metrics.LineHeight;
-        // A text that fits stays at its top, its first line whole under what stands above it (a diff's header).
-        bool fits = RowCount * metrics.LineHeight <= Viewport.Height - horizontal.DesiredSize.Height;
-        double lastAtFoot = Math.Max(0, RowCount * metrics.LineHeight - Viewport.Height);
-        ScrollTo(new Vector(scroll.X, fits ? 0 : Math.Min(y - Viewport.Height / 3, lastAtFoot)));
+        double height = Viewport.Height - horizontal.DesiredSize.Height;
+        double margin = Math.Min(2 * metrics.LineHeight, Math.Max(0, (height - metrics.LineHeight) / 2));
+        double top = scroll.Y + (scroll.Y > 0 ? margin : 0);
+        double bottom = scroll.Y + height - (scroll.Y < MaxScrollY ? margin : 0);
+        if (RowCount * metrics.LineHeight <= height)
+        {
+            ScrollTo(new Vector(scroll.X, 0));
+        }
+        else if (awaitedY is not null || y < top || y + metrics.LineHeight > bottom)
+        {
+            double lastAtFoot = Math.Max(0, RowCount * metrics.LineHeight - Viewport.Height);
+            ScrollTo(new Vector(scroll.X, Math.Min(y - Viewport.Height / 3, lastAtFoot)));
+        }
         Reveal(offset);
     }
 

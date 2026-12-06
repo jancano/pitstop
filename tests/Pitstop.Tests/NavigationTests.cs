@@ -297,6 +297,12 @@ public sealed class NavigationTests : IDisposable
         window.OpenFile("Long.txt");
         Ui.Settle();
         CodeEditor editor = window.EditorArea.CodeEditor;
+        editor.ScrollTo(new Vector(0, 40 * editor.LineHeight));
+        double scroll = editor.ScrollOffset.Y;
+        GoToLine(window, "46");
+        Assert.Equal(new TextPosition(45, 0), editor.CaretPosition);
+        Assert.Equal(scroll, editor.ScrollOffset.Y);
+
         GoToLine(window, "299");
         double foot = 300 * editor.LineHeight - editor.Bounds.Height;
         Assert.True(Math.Abs(editor.ScrollOffset.Y - foot) < 1,
