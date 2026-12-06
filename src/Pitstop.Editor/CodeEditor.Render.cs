@@ -265,7 +265,7 @@ public sealed partial class CodeEditor
     }
 
     /// <summary>Performance findings have a solid underline below diagnostic patterns (<see cref="Underlines"/>).
-    /// Unnecessary code is faded by laying the background over it, half see-through.</summary>
+    /// Continued diagnostics start under the line's code. Unnecessary code is faded by laying the background over it, half see-through.</summary>
     private void DrawMarkers(DrawingContext context, LineView view, Gap[] gaps, double left, double y, double clipLeft, double clipRight)
     {
         RowSpan span = view.Span;
@@ -289,6 +289,15 @@ public sealed partial class CodeEditor
                 }
                 int from = Math.Max(marker.Range.Start, span.Start) - span.Start;
                 int to = Math.Min(marker.Range.End, span.End) - span.Start;
+                if (!performance && !inspection && marker.Range.Start < span.Start && span.Row == 0)
+                {
+                    TextSnapshot text = frameText!;
+                    from = TextNavigation.IndentEnd(text, text.GetLine(span.Line)) - span.Start;
+                    if (from >= to)
+                    {
+                        continue;
+                    }
+                }
                 double x1 = left + XWith(view, gaps, from);
                 double x2 = left + XWith(view, gaps, to, afterHints: false);
                 if (performance || inspection && marker.Kind == MarkerKind.Info)
