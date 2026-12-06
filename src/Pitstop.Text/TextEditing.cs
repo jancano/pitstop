@@ -846,8 +846,8 @@ public static class TextEditing
         return Build(replacements, selections, EditKind.Other);
     }
 
-    /// <summary>Paste: whole lines from a line copy go in above each caret's line; text with one line
-    /// per caret is dealt out one line each; anything else goes in at every caret. Given the document's
+    /// <summary>Paste: whole lines from a line copy go in above each caret's line, one each when the counts match.
+    /// Text with one line per caret is dealt out one line each. Anything else goes in at every caret. Given the document's
     /// <paramref name="indent"/>, a block's lines are indented with it, a level of the block's own for each of its.</summary>
     public static EditPlan Paste(TextSnapshot text, SelectionSet selections, string clipboard, bool wholeLines, string eol, IndentOptions? indent = null)
     {
@@ -872,11 +872,10 @@ public static class TextEditing
         }
         if (wholeLines && selections.Items.All(s => s.IsEmpty))
         {
-            List<TextEdit> edits = selections.Items
-                .Select(s => text.GetLine(text.GetLineFromOffset(s.Caret)).Start)
-                .Distinct()
-                .Select(start => new TextEdit(start, 0, normalized))
-                .ToList();
+            int[] starts = [.. selections.Items.Select(s => text.GetLine(text.GetLineFromOffset(s.Caret)).Start).Distinct()];
+            string[] lines = normalized.Split(eol);
+            bool onePerLine = starts.Length > 1 && lines.Length == starts.Length + 1 && lines[^1].Length == 0;
+            List<TextEdit> edits = [.. starts.Select((start, index) => new TextEdit(start, 0, onePerLine ? lines[index] + eol : normalized))];
             return Mapped(edits, selections, EditKind.Other);
         }
         return Insert(text, selections, normalized, EditKind.Other);
