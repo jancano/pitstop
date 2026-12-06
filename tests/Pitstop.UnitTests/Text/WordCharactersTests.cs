@@ -16,6 +16,18 @@ public class WordCharactersTests
     /// <summary>A heart and the selector asking for its emoji look, a nonspacing mark that is no letter's.</summary>
     private const string Heart = "\u2764\uFE0F";
 
+    [Theory]
+    [InlineData("ca|fe\u0301 x", "cafe\u0301")]
+    [InlineData("x cafe\u0301|", "cafe\u0301")]
+    [InlineData("x |" + Namaskar, Namaskar)]
+    [InlineData("a, |; b", "a, ; b")]
+    public void Extend_selection_in_plain_text_keeps_unicode_words_whole(string before, string expected)
+    {
+        (TextSnapshot text, SelectionSet caret) = Marked.Parse(before);
+        TextRange range = Pitstop.Languages.CSharp.SelectionRanges.Extend(text, null, caret.Primary.Range)!.Value;
+        Assert.Equal(expected, text.GetText(range.Start, range.Length));
+    }
+
     [Fact]
     public void Word_moves_and_a_double_click_take_a_letters_marks_with_it_and_an_emoji_alone() => Cases.All(
         ("A word move right steps over a letters marks and stops at an emojis end", A_word_move_right_steps_over_a_letters_marks_and_stops_at_an_emojis_end),
