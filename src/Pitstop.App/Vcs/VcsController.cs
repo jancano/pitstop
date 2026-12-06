@@ -1442,8 +1442,20 @@ public sealed class VcsController : IDisposable
     public Task<VcsOutcome> NewBranchAtAsync(string name, string hash) =>
         SwitchAsync(repository => repository.NewBranchAtAsync(name, hash), $"Created and checked out {name} at {GitHashes.Short(hash)}", "Git checkout");
 
-    public Task<VcsOutcome> CherryPickAsync(string hash) =>
-        SignedSwitchAsync((repository, signer) => repository.CherryPickAsync(hash, signer), $"Cherry-picked {GitHashes.Short(hash)}", "Git cherry-pick", "Cherry-pick was performed with conflicts");
+    public async Task<VcsOutcome> CherryPickAsync(string hash)
+    {
+        Git? repository = git;
+        if (repository is not null && await repository.WhyNotCherryPickAsync(hash) is { } already)
+        {
+            return Report(false, already);
+        }
+        if (git != repository)
+        {
+            return Report(false, "The active Git working tree changed.");
+        }
+        return await SignedSwitchAsync((active, signer) => active.CherryPickAsync(hash, signer),
+            $"Cherry-picked {GitHashes.Short(hash)}", "Git cherry-pick", "Cherry-pick was performed with conflicts");
+    }
 
     public Task<VcsOutcome> RevertAsync(string hash) =>
         SignedSwitchAsync((repository, signer) => repository.RevertAsync(hash, signer), $"Reverted {GitHashes.Short(hash)}", "Git revert", "Revert was performed with conflicts");

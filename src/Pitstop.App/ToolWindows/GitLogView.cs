@@ -37,6 +37,7 @@ public sealed class GitLogView : DockPanel, IOwnKeys
     /// <summary>Raised when signatures the rows asked for have been read, for the rows shown to mark them.</summary>
     private event EventHandler? SignaturesLanded;
     private IReadOnlyList<GraphRow> all = [];
+    private IReadOnlySet<string> onHead = new HashSet<string>(StringComparer.Ordinal);
 
     /// <summary>A history's commits' changes there, by hash.</summary>
     private Dictionary<string, IReadOnlyList<FileChange>> changes = [];
@@ -91,7 +92,8 @@ public sealed class GitLogView : DockPanel, IOwnKeys
             ListMenus.Item("Checkout Revision", () => IdeErrors.Observe(vcs.CheckoutRevisionAsync(commit.Hash))),
             ListMenus.Item("New Branch…", () => NewBranchRequested?.Invoke(this, commit)),
             new Separator(),
-            ListMenus.Item("Cherry-Pick", () => IdeErrors.Observe(vcs.CherryPickAsync(commit.Hash))),
+            ListMenus.Item("Cherry-Pick", () => IdeErrors.Observe(vcs.CherryPickAsync(commit.Hash)),
+                onHead.Contains(commit.Hash) ? Git.AlreadyOnHead(commit.Hash) : null),
             ListMenus.Item("Revert Commit", () => IdeErrors.Observe(vcs.RevertAsync(commit.Hash))),
             ListMenus.Sub("Reset Current Branch to Here",
                 ListMenus.Item("Soft: the changes since kept staged", () => ResetRequested?.Invoke(this, (commit, ResetMode.Soft))),
@@ -159,6 +161,7 @@ public sealed class GitLogView : DockPanel, IOwnKeys
         onHistoryChanged = (_, _) =>
         {
             // Read again now when shown, else when it next is: a hidden window (or tab) is out of the visual tree.
+            onHead = new HashSet<string>(StringComparer.Ordinal);
             stale = true;
             if (VisualRoot is not null)
             {
@@ -338,6 +341,8 @@ public sealed class GitLogView : DockPanel, IOwnKeys
             : Range is { } range ? await repository.LogAsync(revisions: [$"{range.FromRef}..{range.ToRef}"])
             : BranchFilter is { } branch ? await repository.LogAsync(most, [branch])
             : await repository.LogAsync(most);
+        IReadOnlySet<string> headHas = repository is null ? new HashSet<string>(StringComparer.Ordinal)
+            : await repository.OnHeadAsync([.. commits.Select(commit => commit.Hash)]);
         if (readHeld is { } held)
         {
             readHeld = null;
@@ -345,12 +350,13 @@ public sealed class GitLogView : DockPanel, IOwnKeys
             await held.Until;
         }
         IReadOnlyList<GraphRow> laid = await BackgroundWork.Run(() => Scope is null ? CommitGraph.Layout(commits) : CommitGraph.Line(commits));
-        if (load != loads)
+        if (load != loads || repository != vcs.Repository)
         {
             return;
         }
         changes = history.ToDictionary(h => h.Commit.Hash, h => h.Changes);
         all = laid;
+        onHead = headHas;
         readFor = filterRead;
         Filter();
         string name = Scope is null ? string.Empty : Path.GetFileName(Path.TrimEndingDirectorySeparator(Scope.Path));

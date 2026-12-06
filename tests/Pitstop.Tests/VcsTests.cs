@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
 using Avalonia.VisualTree;
 using Pitstop.App.Editors;
 using Pitstop.App;
@@ -42,6 +43,54 @@ public sealed partial class VcsTests : IDisposable
         Trash.Folder = null;
         TestFolders.Delete(folder);
         TestFolders.Delete(trash);
+    }
+
+    [AvaloniaFact]
+    public void Cherry_pick_refuses_commits_already_reachable_from_the_current_branch()
+    {
+        string first = Git("rev-parse", "HEAD").Trim();
+        Git("switch", "-q", "-c", "feature");
+        TestFolders.Write(folder, "Feature.txt", "from feature\n");
+        Git("add", "Feature.txt");
+        Git("commit", "-q", "-m", "Feature");
+        string feature = Git("rev-parse", "HEAD").Trim();
+        Git("switch", "-q", "main");
+        TestFolders.Write(folder, "Main.txt", "from main\n");
+        Git("add", "Main.txt");
+        Git("commit", "-q", "-m", "Main");
+        string main = Git("rev-parse", "HEAD").Trim();
+
+        MainWindow window = Open();
+        try
+        {
+            window.Perform(AppActions.ShowGit);
+            GitLogView log = window.GitLog;
+            Ui.Landed(() => log.Rows.Any(row => row.Commit.Hash == feature), "the divergent commit in the log");
+            ListBox commits = Find(log, log.Rows);
+
+            log.Select(log.Rows.Single(row => row.Commit.Hash == first).Commit);
+            ContextMenu menu = Assert.IsType<ContextMenu>(commits.ContextMenu);
+            commits.RaiseEvent(new ContextRequestedEventArgs());
+            Ui.Settle();
+            MenuItem existing = Assert.Single(menu.Items.OfType<MenuItem>(), item => item.Header as string == "Cherry-Pick");
+            Assert.False(existing.IsEnabled);
+            Assert.Equal(Pitstop.Vcs.Git.AlreadyOnHead(first), ToolTip.GetTip(existing));
+            menu.Close();
+
+            VcsOutcome refused = Ui.Landed(window.Vcs.CherryPickAsync(first), "the repeated cherry-pick refused");
+            Assert.False(refused.Succeeded);
+            Assert.Equal(main, Git("rev-parse", "HEAD").Trim());
+            Assert.False(File.Exists(Path.Combine(folder, ".git", "CHERRY_PICK_HEAD")));
+
+            log.Select(log.Rows.Single(row => row.Commit.Hash == feature).Commit);
+            Ui.ChooseFromMenu(commits, "Cherry-Pick");
+            Ui.Landed(() => File.Exists(Path.Combine(folder, "Feature.txt")) && !window.Vcs.IsBusy, "the divergent commit applied");
+            Assert.Equal(main, Git("rev-parse", "HEAD^").Trim());
+        }
+        finally
+        {
+            window.Close();
+        }
     }
 
     /// <summary>The gate's change bars and commits as one flow: an edit's bar cleared by a commit from the Commit

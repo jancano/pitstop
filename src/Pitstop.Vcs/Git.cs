@@ -2528,6 +2528,31 @@ public sealed partial class Git
     /// <summary>Whether every commit of a branch is in HEAD's history.</summary>
     public async Task<bool> IsMergedAsync(string branch) => (await RunAsync(Root, ["merge-base", "--is-ancestor", branch, "HEAD"], answers: [1])).Succeeded;
 
+    /// <summary>The displayed commits known to be reachable from this working tree's HEAD.</summary>
+    public async Task<IReadOnlySet<string>> OnHeadAsync(IReadOnlyList<string> commits)
+    {
+        const int limit = 10_000;
+        if (commits.Count is 0 or > limit || commits.Any(hash => hash.Length is not (40 or 64) || !hash.All(char.IsAsciiHexDigit))
+            || await CommitOfAsync("HEAD") is not { } head)
+        {
+            return new HashSet<string>(StringComparer.Ordinal);
+        }
+        string revisions = string.Join('\n', [.. commits, $"^{head}"]) + "\n";
+        GitResult result = await RunAsync(Root, ["rev-list", "--stdin", $"--max-count={limit}"], input: revisions);
+        if (!result.Succeeded)
+        {
+            return new HashSet<string>(StringComparer.Ordinal);
+        }
+        string[] apart = result.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        // A capped walk cannot prove that a commit absent from its output is reachable.
+        return apart.Length == limit ? new HashSet<string>(StringComparer.Ordinal) : commits.Except(apart, StringComparer.Ordinal).ToHashSet(StringComparer.Ordinal);
+    }
+
+    public static string AlreadyOnHead(string hash) => $"The current branch already contains {GitHashes.Short(hash)}.";
+
+    public async Task<string?> WhyNotCherryPickAsync(string hash) =>
+        !hash.StartsWith('-') && await IsMergedAsync(hash) ? AlreadyOnHead(hash) : null;
+
     /// <summary>A local branch that is not checked out brought up to date with the remote's branch it tracks: forward only,
     /// refused where the two went apart. Canceled, as <see cref="FetchUpstreamAsync"/>.</summary>
     public Task<GitResult> FetchIntoAsync(string remote, string remoteBranch, string local, CancellationToken cancel = default, GitAsker? asker = null) =>
@@ -2665,7 +2690,8 @@ public sealed partial class Git
         await UnfilteredSwitchAsync(hash) ?? await WritingOutAsync(() => SwitchedAsync(hash), () => RunAsync(Root, ["switch", "--detach", "--end-of-options", hash]));
 
     public async Task<GitResult> CherryPickAsync(string hash, Signer? signer = null) =>
-        await UnfilteredPickAsync(hash) ?? await WritingOutAsync(() => PickedAsync(hash), () => RunSignedAsync(["cherry-pick", "--end-of-options", hash], signer));
+        await WhyNotCherryPickAsync(hash) is { } already ? new GitResult(1, string.Empty, already)
+        : await UnfilteredPickAsync(hash) ?? await WritingOutAsync(() => PickedAsync(hash), () => RunSignedAsync(["cherry-pick", "--end-of-options", hash], signer));
 
     /// <summary>A commit undone by a new one, with git's own message.</summary>
     public async Task<GitResult> RevertAsync(string hash, Signer? signer = null) =>
