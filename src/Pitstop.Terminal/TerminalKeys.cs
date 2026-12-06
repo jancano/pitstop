@@ -23,11 +23,19 @@ public static class TerminalKeys
     /// NumPad5 with no symbol is the keypad's Begin, which X11 names no key for, unless <paramref name="beginNamed"/>:
     /// the platform names the Begin itself (Windows' Clear), so a NumPad5 there is its 5 whatever its symbol.</summary>
     public static string? Of(Key key, KeyModifiers modifiers, PhysicalKey physical, string? symbol, bool applicationCursor, bool newLine, int keyboardFlags,
-        bool altSendsEscape, bool beginNamed)
+        bool altSendsEscape, bool beginNamed) =>
+        Of(key, modifiers, physical, symbol, applicationCursor, newLine, keyboardFlags, altSendsEscape, beginNamed, conPty: false);
+
+    public static string? Of(Key key, KeyModifiers modifiers, PhysicalKey physical, string? symbol, bool applicationCursor, bool newLine, int keyboardFlags,
+        bool altSendsEscape, bool beginNamed, bool conPty)
     {
         Key named = !beginNamed && key == Key.NumPad5 && symbol is null ? Key.Clear : key;
         string enter = newLine ? "\r\n" : "\r";
-        return (keyboardFlags & Disambiguate) != 0 ? Kitty(named, modifiers, physical, enter, altSendsEscape) : Xterm(named, modifiers, applicationCursor, enter, altSendsEscape);
+        string? sent = (keyboardFlags & Disambiguate) != 0 ? Kitty(named, modifiers, physical, enter, altSendsEscape) : Xterm(named, modifiers, applicationCursor, enter, altSendsEscape);
+        // ConPTY may expand a raw Return to CR LF itself. Key records with no virtual key deliver the two bytes as written.
+        return conPty && newLine && key == Key.Enter && sent is not null && sent.EndsWith(enter, StringComparison.Ordinal)
+            ? string.Concat(sent.Select(c => FormattableString.Invariant($"\x1b[0;0;{(int)c};1;0;1_")))
+            : sent;
     }
 
     /// <summary>xterm's bytes for a key that is not plain text: Enter as <paramref name="enter"/>, the function keys by their
