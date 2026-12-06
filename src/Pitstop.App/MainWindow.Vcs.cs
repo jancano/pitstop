@@ -172,6 +172,7 @@ public partial class MainWindow
         commitView?.Bind(vcs);
         gitView?.Bind(vcs);
         vcs.SaveFirst = Editors.SaveAllLandedAsync;
+        vcs.AskCheckout = review => AskCheckoutAsync(vcs, review);
         vcs.MoveToTrash = TrashForGitAsync;
         vcs.KeptChanged += (_, _) =>
         {

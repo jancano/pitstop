@@ -2469,11 +2469,11 @@ public sealed partial class Git
     /// a name, never an option, whoever gave it: an agent's "--orphan=x" is a branch git does not have, not an order to
     /// empty the working tree.</summary>
     public async Task<GitResult> CheckoutAsync(string branch) =>
-        await UnfilteredCheckoutAsync(branch) ?? await WritingOutAsync(() => CheckedOutAsync(branch), () => RunAsync(Root, ["switch", "--end-of-options", branch]));
+        await UnfilteredCheckoutAsync(branch) ?? await WritingOutAsync(() => CheckedOutAsync(branch), () => RunAsync(Root, ["switch", "--no-overwrite-ignore", "--end-of-options", branch]));
 
     /// <summary>A remote's branch checked out as a local branch of the same name that tracks it.</summary>
     public async Task<GitResult> CheckoutTrackingAsync(string remoteBranch) =>
-        await UnfilteredSwitchAsync(remoteBranch) ?? await WritingOutAsync(() => SwitchedAsync(remoteBranch), () => RunAsync(Root, ["switch", "--track", "--end-of-options", remoteBranch]));
+        await UnfilteredSwitchAsync(remoteBranch) ?? await WritingOutAsync(() => SwitchedAsync(remoteBranch), () => RunAsync(Root, ["switch", "--no-overwrite-ignore", "--track", "--end-of-options", remoteBranch]));
 
     /// <summary>Another branch merged into the current one, git's own message for the merge commit. In a folder not trusted,
     /// refused where it writes out a file git stores through a filter: one the branch changed since the two went apart.</summary>
@@ -2688,7 +2688,7 @@ public sealed partial class Git
 
     /// <summary>A commit checked out on its own, with no branch (a detached head).</summary>
     public async Task<GitResult> CheckoutRevisionAsync(string hash) =>
-        await UnfilteredSwitchAsync(hash) ?? await WritingOutAsync(() => SwitchedAsync(hash), () => RunAsync(Root, ["switch", "--detach", "--end-of-options", hash]));
+        await UnfilteredSwitchAsync(hash) ?? await WritingOutAsync(() => SwitchedAsync(hash), () => RunAsync(Root, ["switch", "--no-overwrite-ignore", "--detach", "--end-of-options", hash]));
 
     public async Task<GitResult> CherryPickAsync(string hash, Signer? signer = null) =>
         await WhyNotCherryPickAsync(hash) is { } already ? new GitResult(1, string.Empty, already)

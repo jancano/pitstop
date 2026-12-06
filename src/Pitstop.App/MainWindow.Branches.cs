@@ -15,6 +15,37 @@ public partial class MainWindow
     /// <summary>The folder's favourite branches, kept for the branches panel until the Git window is built.</summary>
     private GitBranchesState branchFavorites = new();
 
+    private async Task<CheckoutChoice> AskCheckoutAsync(VcsController vcs, CheckoutReview review)
+    {
+        if (session.Vcs != vcs)
+        {
+            return CheckoutChoice.Cancel;
+        }
+        if (Unseen || AgentsOwn || AgentsUnattended || AgentAsks.Beside || AgentAsks.Inputting || Mcp.AgentCall.Current is not null)
+        {
+            return CheckoutChoice.Keep;
+        }
+        const string keep = "Keep Changes";
+        const string stash = "Stash and Switch";
+        const int shown = 8;
+        string paths = string.Join('\n', review.Paths.Take(shown));
+        if (review.Paths.Count > shown)
+        {
+            paths += $"\n… and {review.Paths.Count - shown} more";
+        }
+        string summary = $"Switch from {review.From} to {review.Target} with local changes?\n\n{paths}\n\n"
+            + "Continuing saves open edits. Keep Changes carries them across if Git allows it.\n"
+            + (review.WhyNotStash ?? "Stash and Switch saves the changes in Git Stashes for you to restore later.");
+        ChoiceDialog dialog = new("Switch with Local Changes", summary, review.WhyNotStash is null ? [keep, stash] : [keep], chosen: null);
+        string? answer = await dialog.ShowDialog<string?>(this);
+        return (session.Vcs == vcs ? answer : null) switch
+        {
+            keep => CheckoutChoice.Keep,
+            stash => CheckoutChoice.Stash,
+            _ => CheckoutChoice.Cancel,
+        };
+    }
+
     /// <summary>The branches panel's requests and favourites, as the Git window is built.</summary>
     private void FollowBranches(BranchesPanel panel)
     {

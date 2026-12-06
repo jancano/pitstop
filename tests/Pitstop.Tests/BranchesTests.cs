@@ -49,6 +49,117 @@ public sealed class BranchesTests : IDisposable
         TestFolders.Delete(origin);
     }
 
+    [AvaloniaFact]
+    public void Checkout_with_local_changes_can_cancel_keep_or_stash_before_switching()
+    {
+        const string featureText = "class Shop { int feature; }\n";
+        Git("switch", "-q", "feature");
+        Commit("Shop.cs", featureText, "Change Shop on feature");
+        Git("switch", "-q", "main");
+        string shop = Path.Combine(folder, "Shop.cs");
+        string notes = Path.Combine(folder, "Notes.txt");
+        File.WriteAllText(notes, "Untracked notes\n");
+        MainWindow window = OpenCheckoutWindow();
+        try
+        {
+            window.OpenFile(shop);
+            window.EditorArea.CodeEditor.Focus();
+            window.KeyTextInput("internal ");
+            Ui.Settle();
+            BranchesPanel panel = window.GitBranches;
+            Assert.True(panel.Select("feature"));
+            Ui.ChooseFromMenu(List(panel), "Checkout");
+            ChoiceDialog cancel = CheckoutQuestion(window);
+            Assert.Contains(cancel.GetVisualDescendants().OfType<TextBlock>(), text => text.Text?.Contains("Shop.cs", StringComparison.Ordinal) == true);
+            Ui.Press(cancel, "ESCAPE");
+            Assert.Equal("main", window.Vcs.Branch);
+            Assert.Equal(Shop, File.ReadAllText(shop));
+            Assert.True(window.EditorArea.Active!.IsModified);
+            Assert.Empty(Git("stash", "list"));
+
+            BranchInfo compatible = panel.Branches.Single(branch => branch.Name == "team/login" && branch.Kind == RefKind.Local);
+            Task<VcsOutcome> keeping = window.Vcs.CheckoutRefAsync(compatible, panel.Branches);
+            Answer(CheckoutQuestion(window), "Keep Changes");
+            Assert.True(Ui.Landed(keeping, "checkout keeping changes").Succeeded, window.Status);
+            Assert.Equal("team/login", window.Vcs.Branch);
+            Assert.StartsWith("internal ", File.ReadAllText(shop), StringComparison.Ordinal);
+            Assert.True(File.Exists(notes));
+
+            Git("add", "--", "Shop.cs");
+            string staged = Git("show", ":Shop.cs");
+            window.EditorArea.CodeEditor.Focus();
+            window.KeyTextInput("sealed ");
+            Ui.Settle();
+            string edited = window.EditorArea.Active!.Text.Snapshot.ToString();
+            BranchInfo target = panel.Branches.Single(branch => branch.Name == "feature" && branch.Kind == RefKind.Local);
+            Task<VcsOutcome> stashing = window.Vcs.CheckoutRefAsync(target, panel.Branches);
+            Answer(CheckoutQuestion(window), "Stash and Switch");
+            VcsOutcome switched = Ui.Landed(stashing, "checkout with a stash");
+            Assert.True(switched.Succeeded, switched.Message);
+            Assert.Equal("feature", window.Vcs.Branch);
+            Assert.Equal(featureText, window.EditorArea.Active.Text.Snapshot.ToString());
+            Assert.False(File.Exists(notes));
+            Assert.Equal(staged, Git("show", "stash@{0}^2:Shop.cs"));
+            Assert.Equal(edited, Git("show", "stash@{0}:Shop.cs"));
+            Assert.Equal("Untracked notes\n", Git("show", "stash@{0}^3:Notes.txt"));
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void A_blocked_checkout_keeps_the_stash_and_the_ignored_file()
+    {
+        Git("switch", "-q", "feature");
+        Commit("Generated.txt", "Tracked on feature\n", "Track a generated file on feature");
+        Git("switch", "-q", "main");
+        File.AppendAllText(Path.Combine(folder, ".git", "info", "exclude"), "\nGenerated.txt\n");
+        string ignored = Path.Combine(folder, "Generated.txt");
+        File.WriteAllText(ignored, "Local ignored content\n");
+        File.WriteAllText(Path.Combine(folder, "Shop.cs"), "class Shop { int local; }\n");
+        MainWindow window = OpenCheckoutWindow();
+        try
+        {
+            window.OpenFile(Path.Combine(folder, "Shop.cs"));
+            BranchesPanel panel = window.GitBranches;
+            BranchInfo target = panel.Branches.Single(branch => branch.Name == "feature" && branch.Kind == RefKind.Local);
+            Task<VcsOutcome> switching = window.Vcs.CheckoutRefAsync(target, panel.Branches);
+            Answer(CheckoutQuestion(window), "Stash and Switch");
+            VcsOutcome refused = Ui.Landed(switching, "Git to refuse overwriting an ignored file");
+            Assert.False(refused.Succeeded);
+            Assert.Contains("Local changes are in Git Stashes", refused.Message, StringComparison.Ordinal);
+            Assert.Equal("main", window.Vcs.Branch);
+            Assert.Equal("Local ignored content\n", File.ReadAllText(ignored));
+            Assert.Equal(Shop, window.EditorArea.Active!.Text.Snapshot.ToString());
+            Assert.Equal("class Shop { int local; }\n", Git("show", "stash@{0}:Shop.cs"));
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    private MainWindow OpenCheckoutWindow()
+    {
+        MainWindow window = new() { Width = 1300, Height = 900, StartsLanguageServer = false, Autosaves = false, Unseen = false };
+        window.Show();
+        window.OpenFolder(folder);
+        window.Perform(AppActions.ShowGit);
+        Ui.Landed(() => window.GitBranches.Rows.Count > 0, "the branches panel");
+        return window;
+    }
+
+    private static ChoiceDialog CheckoutQuestion(MainWindow window)
+    {
+        Ui.Landed(() => window.OwnedWindows.OfType<ChoiceDialog>().Any(dialog => dialog.IsVisible), "the checkout review");
+        return Assert.Single(window.OwnedWindows.OfType<ChoiceDialog>(), dialog => dialog.IsVisible);
+    }
+
+    private static void Answer(ChoiceDialog dialog, string choice) =>
+        Ui.Click(Assert.Single(dialog.GetVisualDescendants().OfType<Button>(), button => button.Content as string == choice));
+
     /// <summary>The gate's Branches panel as one flow: head, local branches by directory, the remotes' branches and the
     /// tags listed in order, Enter filtering the log to a branch's commits, the keys renaming, making a branch from and
     /// deleting the chosen branch, and Checkout, New Branch From, Rename, Delete, Update and Push doing what they say,

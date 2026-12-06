@@ -1483,9 +1483,110 @@ public sealed class VcsController : IDisposable
     public Task<VcsOutcome> CheckoutAsync(string branch) =>
         SwitchAsync(repository => repository.CheckoutAsync(branch), $"Checked out {branch}", "Git checkout");
 
+    /// <summary>Asks before a window's checkout takes locally changed files to another branch or revision.</summary>
+    public Func<CheckoutReview, Task<CheckoutChoice>>? AskCheckout { get; set; }
+
     /// <summary>The Git log's commit actions: each saves first, and the open files follow what it did.</summary>
     public Task<VcsOutcome> CheckoutRevisionAsync(string hash) =>
-        SwitchAsync(repository => repository.CheckoutRevisionAsync(hash), $"Checked out {GitHashes.Short(hash)}", "Git checkout");
+        ReviewCheckoutAsync(GitHashes.Short(hash) ?? hash, repository => repository.CheckoutRevisionAsync(hash));
+
+    private async Task<VcsOutcome> ReviewCheckoutAsync(string target, Func<Git, Task<GitResult>> checkout, string? success = null)
+    {
+        string done = success ?? $"Checked out {target}";
+        if (git is not { } repository || AskCheckout is not { } ask)
+        {
+            return await SwitchAsync(checkout, done, "Git checkout");
+        }
+        if (IsBusy)
+        {
+            return Report(false, Busy);
+        }
+        int generation = opened;
+        GitStatus before = await repository.StatusAsync();
+        const string changed = "The Git working tree changed while reviewing checkout. Review the current changes and try again.";
+        if (git != repository || opened != generation)
+        {
+            return Report(false, changed);
+        }
+        HashSet<string> paths = before.Changes.Select(c => c.Path).ToHashSet(PathNames.Comparer);
+        paths.UnionWith(documents.Keys.Where(d => d.IsModified && repository.IsInside(d.Path)).Select(d => d.Path));
+        if (paths.Count == 0)
+        {
+            return await SwitchAsync(checkout, done, "Git checkout");
+        }
+        CheckoutChoice choice = await ask(new CheckoutReview(before.Branch ?? "detached HEAD", target,
+            [.. paths.Select(repository.Relative).Order(StringComparer.Ordinal)], WhyNotStashAtCheckout(before)));
+        if (choice == CheckoutChoice.Cancel)
+        {
+            return new(false, "Checkout cancelled");
+        }
+        if (git != repository)
+        {
+            return Report(false, changed);
+        }
+        if (!StillReviewed(await repository.StatusAsync())
+            || documents.Keys.Any(d => d.IsModified && repository.IsInside(d.Path) && !paths.Contains(d.Path)))
+        {
+            return Report(false, changed);
+        }
+        string? stash = choice == CheckoutChoice.Stash
+            ? $"Pitstop checkout {before.Branch ?? "HEAD"} to {target} ({Guid.NewGuid().ToString("N")[..8]})" : null;
+        return await SwitchAsync(async active =>
+        {
+            GitStatus current = await active.StatusAsync();
+            if (active != repository || !StillReviewed(current))
+            {
+                return new GitResult(1, string.Empty, changed);
+            }
+            if (stash is null)
+            {
+                return await checkout(active);
+            }
+            return await StashBeforeCheckoutAsync(active, generation, current, stash, checkout);
+        }, stash is null ? done : $"{done}. Local changes are in Git Stashes as {stash}.", "Git checkout");
+
+        bool StillReviewed(GitStatus current) => git == repository && opened == generation && current.Head == before.Head && current.Branch == before.Branch
+            && current.Changes.All(c => paths.Contains(c.Path));
+    }
+
+    private async Task<GitResult> StashBeforeCheckoutAsync(Git repository, int generation, GitStatus current, string stash, Func<Git, Task<GitResult>> checkout)
+    {
+        if (WhyNotStashAtCheckout(current) is { } refused)
+        {
+            return new GitResult(1, string.Empty, refused);
+        }
+        if (current.Changes.Count == 0)
+        {
+            return new GitResult(1, string.Empty, "There are no local changes left to stash. Start checkout again.");
+        }
+        GitResult saved = await repository.StashAsync(stash);
+        if (!saved.Succeeded)
+        {
+            ReloadOpenFiles();
+            return saved;
+        }
+        if (!(await repository.StashesAsync()).Any(entry => entry.Message.EndsWith($": {stash}", StringComparison.Ordinal)))
+        {
+            ReloadOpenFiles();
+            return new GitResult(1, string.Empty, $"Git could not confirm the stash {stash}. Check Git Stashes before trying again.");
+        }
+        GitStatus remaining = await repository.StatusAsync();
+        GitResult switched = git == repository && opened == generation && remaining.Changes.Count == 0
+            && remaining.Head == current.Head && remaining.Branch == current.Branch
+            ? await checkout(repository) : new GitResult(1, string.Empty, "The working tree changed or still has local changes after stashing.");
+        if (switched.Succeeded)
+        {
+            return switched;
+        }
+        ReloadOpenFiles();
+        return switched with { Error = $"{switched.Message}\nLocal changes are in Git Stashes as {stash}." };
+    }
+
+    private string? WhyNotStashAtCheckout(GitStatus status) => status.Head is null ? "Git needs an initial commit before it can stash changes."
+        : status.Conflicts.Count > 0 ? "Resolve the existing conflicts before stashing changes."
+        : Merge.Operation != MergeOperation.None ? "Finish the current Git operation before stashing changes."
+        : status.Changes.Any(c => c.Submodule.HasFlag(SubmoduleChange.Submodule)) ? "Save changes in submodules separately before stashing."
+        : status.Changes.Select(c => c.Unfiltered).FirstOrDefault(reason => reason is not null);
 
     public Task<VcsOutcome> NewBranchAtAsync(string name, string hash) =>
         SwitchAsync(repository => repository.NewBranchAtAsync(name, hash), $"Created and checked out {name} at {GitHashes.Short(hash)}", "Git checkout");
@@ -1524,16 +1625,16 @@ public sealed class VcsController : IDisposable
     {
         if (branch.Kind == RefKind.Local)
         {
-            return CheckoutAsync(branch.Name);
+            return ReviewCheckoutAsync(branch.Name, repository => repository.CheckoutAsync(branch.Name));
         }
         if (branch.Kind == RefKind.Tag)
         {
-            return SwitchAsync(repository => repository.CheckoutRevisionAsync(branch.Ref.FullName), $"Checked out {branch.Name}", "Git checkout");
+            return ReviewCheckoutAsync(branch.Name, repository => repository.CheckoutRevisionAsync(branch.Ref.FullName));
         }
         string local = LocalNameOf(branch);
         return all.Any(b => b.Kind == RefKind.Local && b.Name == local)
-            ? CheckoutAsync(local)
-            : SwitchAsync(repository => repository.CheckoutTrackingAsync(branch.Name), $"Checked out new branch {local} from {branch.Name}", "Git checkout");
+            ? ReviewCheckoutAsync(local, repository => repository.CheckoutAsync(local))
+            : ReviewCheckoutAsync(local, repository => repository.CheckoutTrackingAsync(branch.Name), $"Checked out new branch {local} from {branch.Name}");
     }
 
     /// <summary>The local branch a remote's branch is checked out as: its name past the remote's.</summary>
@@ -2420,6 +2521,10 @@ public sealed record VcsOutcome(bool Succeeded, string Message)
     /// <summary>Why it did not work, or null when it did.</summary>
     public string? Problem => Succeeded ? null : Message;
 }
+
+public enum CheckoutChoice { Cancel, Keep, Stash }
+
+public sealed record CheckoutReview(string From, string Target, IReadOnlyList<string> Paths, string? WhyNotStash);
 
 /// <summary>A commit's outcome, the commit it made, and the push's outcome when one was asked for after it: a push the
 /// remote refuses is a failure of its own, with the commit made all the same.</summary>
