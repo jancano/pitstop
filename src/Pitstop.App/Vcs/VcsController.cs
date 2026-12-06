@@ -16,7 +16,7 @@ namespace Pitstop.App.Vcs;
 /// UI-thread object.</summary>
 public sealed class VcsController : IDisposable
 {
-    /// <summary>How long typing pauses before an annotated file is blamed again: a git each time, so longer.</summary>
+    /// <summary>How long to wait before updating the annotations after edits.</summary>
     private static readonly TimeSpan BlameDelay = TimeSpan.FromMilliseconds(500);
 
     private const string Busy = "Git is still busy with the last change";
@@ -755,6 +755,14 @@ public sealed class VcsController : IDisposable
         foreach (OpenDocument document in documents.Keys)
         {
             IdeErrors.Observe(MarkAsync(document));
+            if (documents[document] is { Annotated: true } tracked)
+            {
+                tracked.Blame = null;
+                tracked.Collecting = null;
+                tracked.Blaming++;
+                document.GutterAnnotations = [];
+                tracked.Reblame.Restart();
+            }
         }
 
         static async Task<StoredBytes?> BytesOfAsync(Task<IReadOnlyDictionary<string, byte[]?>> bytes, string path, string origin)
@@ -772,8 +780,8 @@ public sealed class VcsController : IDisposable
         {
             return;
         }
-        Tracked tracked = new(new Debounce(Editors.TypingPauses.ChangeBars, () => MarkAsync(document)), new Debounce(BlameDelay, () => BlameAsync(document)));
-        tracked.OnChanged = (_, _) =>
+        Tracked tracked = new(new Debounce(Editors.TypingPauses.ChangeBars, () => MarkAsync(document)), new Debounce(BlameDelay, () => RefreshBlameAsync(document)));
+        tracked.OnChanged = (_, change) =>
         {
             // Outside a working tree a file has no bars to move; once one is found, every open file's are worked out.
             if (git is not null)
@@ -782,10 +790,28 @@ public sealed class VcsController : IDisposable
             }
             if (tracked.Annotated)
             {
+                tracked.Blame?.Follow(change);
+                if (tracked.Collecting is { } collecting && collecting.Count < 256)
+                {
+                    collecting.Add(change);
+                }
+                else
+                {
+                    tracked.Collecting = null;
+                }
+                tracked.BlameNeedsRead |= change.Reason != ChangeReason.Edit;
                 tracked.Reblame.Restart();
             }
         };
-        tracked.OnSaved = (_, _) => IdeErrors.Observe(ReadAsync());
+        tracked.OnSaved = (_, _) =>
+        {
+            if (tracked.Annotated)
+            {
+                tracked.BlameNeedsRead = true;
+                tracked.Reblame.Restart();
+            }
+            IdeErrors.Observe(ReadAsync());
+        };
         document.Text.Changed += tracked.OnChanged;
         document.Saved += tracked.OnSaved;
         documents[document] = tracked;
@@ -807,13 +833,13 @@ public sealed class VcsController : IDisposable
     }
 
     /// <summary>The blame an annotated file shows, line by line, or null when it shows none.</summary>
-    public IReadOnlyList<BlameLine>? BlameOf(OpenDocument document) => documents.GetValueOrDefault(document)?.Blame;
+    public IReadOnlyList<BlameLine>? BlameOf(OpenDocument document) => documents.GetValueOrDefault(document)?.Blame?.Now(document.Text.Snapshot);
 
     /// <summary>Whether a file's annotations are open, its blame shown or on its way.</summary>
     public bool IsAnnotated(OpenDocument document) => documents.GetValueOrDefault(document)?.Annotated == true;
 
     /// <summary>Annotate with Git Blame: each line named in the gutter by the commit that last changed it, blamed again
-    /// after each pause in typing until <see cref="CloseAnnotations"/>. False, with nothing shown, when Git does not
+    /// from Git initially, then carried through edits until <see cref="CloseAnnotations"/>. False when Git does not
     /// track the file.</summary>
     public async Task<bool> AnnotateAsync(OpenDocument document)
     {
@@ -840,14 +866,32 @@ public sealed class VcsController : IDisposable
     {
         tracked.Annotated = false;
         tracked.Blame = null;
+        tracked.Collecting = null;
+        tracked.BlameNeedsRead = false;
         tracked.Blaming++;
         tracked.Reblame.Stop();
         document.GutterAnnotations = [];
     }
 
-    /// <summary>Blames the file's text as it is now and shows it, unless annotations closed, another blame began or the
-    /// text changed meanwhile (the pause after that edit blames it again). False only when git said it does not track
-    /// the file, which closes them.</summary>
+    private Task RefreshBlameAsync(OpenDocument document)
+    {
+        if (!documents.TryGetValue(document, out Tracked? tracked) || !tracked.Annotated)
+        {
+            return Task.CompletedTask;
+        }
+        if (tracked.BlameNeedsRead)
+        {
+            return BlameAsync(document);
+        }
+        if (BlameOf(document) is not { } lines)
+        {
+            return tracked.Collecting is null ? BlameAsync(document) : Task.CompletedTask;
+        }
+        document.GutterAnnotations = tracked.Labels.WithLines(lines);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Reads authoritative blame for this working tree and carries the edits made while Git ran.</summary>
     private async Task<bool> BlameAsync(OpenDocument document)
     {
         if (!documents.TryGetValue(document, out Tracked? tracked) || !tracked.Annotated)
@@ -855,23 +899,41 @@ public sealed class VcsController : IDisposable
             return true;
         }
         int blaming = ++tracked.Blaming;
+        tracked.BlameNeedsRead = false;
         TextSnapshot text = document.Text.Snapshot;
-        IReadOnlyList<BlameLine>? lines = git is { } repository ? await repository.BlameAsync(document.Path, await StoredAsync(document, text)) : null;
-        if (blaming != tracked.Blaming)
+        List<DocumentChangedEventArgs> collecting = tracked.Collecting = [];
+        Git? repository = git;
+        string path = document.Path;
+        IReadOnlyList<BlameLine>? lines = repository is not null ? await repository.BlameAsync(path, await StoredAsync(document, text)) : null;
+        BlameLabels? labels = lines is null ? null : await BackgroundWork.Run(() => new BlameLabels(lines));
+        if (blaming != tracked.Blaming || repository != git)
         {
             return true;
         }
-        if (lines is null)
+        bool complete = ReferenceEquals(tracked.Collecting, collecting);
+        tracked.Collecting = null;
+        if (!complete || !PathNames.Same(path, document.Path))
+        {
+            tracked.BlameNeedsRead = true;
+            tracked.Reblame.Restart();
+            return true;
+        }
+        if (lines is null || labels is null)
         {
             Unannotate(document, tracked);
             return false;
         }
-        if (!ReferenceEquals(text, document.Text.Snapshot))
+        CarriedBlame carried = new(lines, text);
+        foreach (DocumentChangedEventArgs change in collecting)
         {
-            return true;
+            carried.Follow(change);
         }
-        tracked.Blame = lines;
-        document.GutterAnnotations = Labels(lines);
+        tracked.Blame = carried;
+        tracked.Labels = labels;
+        if (BlameOf(document) is { } current)
+        {
+            document.GutterAnnotations = tracked.Labels.WithLines(current);
+        }
         return true;
     }
 
@@ -883,20 +945,6 @@ public sealed class VcsController : IDisposable
         bool bom = document.HasBom;
         bool cr = document.Separator == LineSeparator.CR;
         return BackgroundWork.Run(() => FileText.Encoded(text.ToString(), encoding, bom, cr));
-    }
-
-    /// <summary>Each commit's block named at its first line; a change not committed yet says so.</summary>
-    private static List<string?> Labels(IReadOnlyList<BlameLine> lines)
-    {
-        List<string?> labels = [];
-        for (int i = 0; i < lines.Count; i++)
-        {
-            BlameLine line = lines[i];
-            bool first = i == 0 || lines[i - 1].Hash != line.Hash;
-            string author = line.Author.Length > 14 ? line.Author[..14] : line.Author;
-            labels.Add(!first ? null : line.IsCommitted ? $"{line.Time.ToLocalTime():yyyy-MM-dd} {author}" : "Not committed yet");
-        }
-        return labels;
     }
 
     /// <summary>Why a commit cannot be made of what is chosen (<paramref name="anyChosen"/>) with a message, in the order a
@@ -2335,7 +2383,10 @@ public sealed class VcsController : IDisposable
         public int Generation { get; set; }
         public Compared? Last { get; set; }
         public bool Annotated { get; set; }
-        public IReadOnlyList<BlameLine>? Blame { get; set; }
+        public CarriedBlame? Blame { get; set; }
+        public List<DocumentChangedEventArgs>? Collecting { get; set; }
+        public bool BlameNeedsRead { get; set; }
+        public BlameLabels Labels { get; set; } = new([]);
 
         /// <summary>The newest blame's number: one that lands under another was overtaken, or annotations closed.</summary>
         public int Blaming { get; set; }

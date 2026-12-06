@@ -1,8 +1,10 @@
 using System.ComponentModel;
+using System.Collections;
 using Avalonia;
 using Avalonia.Media.TextFormatting;
 using Pitstop.App.Workspace;
 using Pitstop.Editor;
+using Pitstop.Vcs;
 
 namespace Pitstop.App.Vcs;
 
@@ -49,7 +51,7 @@ public sealed class BlameColumn : IGutterColumn
         if (!ReferenceEquals(labels, measured))
         {
             measured = labels;
-            longest = labels.Count == 0 ? 0 : labels.Max(l => l?.Length ?? 0);
+            longest = labels is BlameLabels blame ? blame.Longest : labels.Count == 0 ? 0 : labels.Max(l => l?.Length ?? 0);
         }
         Changed?.Invoke(this, EventArgs.Empty);
     }
@@ -83,4 +85,64 @@ public sealed class BlameColumn : IGutterColumn
         Pressed(this, press.Click.Line);
         return GutterAnswer.Taken;
     }
+}
+
+/// <summary>Commit labels formatted once per Git result and applied to the lines visible in the gutter.</summary>
+internal sealed class BlameLabels : IReadOnlyList<string?>
+{
+    private const string Uncommitted = "Not committed yet";
+    private readonly Dictionary<string, string> committed;
+    private readonly IReadOnlyList<BlameLine> lines;
+    private readonly int maxLength;
+
+    public BlameLabels(IReadOnlyList<BlameLine> lines)
+    {
+        this.lines = lines;
+        committed = new(StringComparer.Ordinal);
+        maxLength = Uncommitted.Length;
+        foreach (BlameLine line in lines)
+        {
+            if (line.IsCommitted && !committed.ContainsKey(line.Hash))
+            {
+                string label = $"{line.Time.ToLocalTime():yyyy-MM-dd} {(line.Author.Length > 14 ? line.Author[..14] : line.Author)}";
+                committed.Add(line.Hash, label);
+                maxLength = Math.Max(maxLength, label.Length);
+            }
+        }
+    }
+
+    private BlameLabels(BlameLabels prior, IReadOnlyList<BlameLine> lines)
+    {
+        this.lines = lines;
+        committed = prior.committed;
+        maxLength = prior.maxLength;
+    }
+
+    public BlameLabels WithLines(IReadOnlyList<BlameLine> current) => ReferenceEquals(lines, current) ? this : new(this, current);
+    public int Count => lines.Count;
+    public int Longest => Count == 0 ? 0 : maxLength;
+
+    public string? this[int index]
+    {
+        get
+        {
+            BlameLine line = lines[index];
+            BlameLine? previous = index == 0 ? null : lines[index - 1];
+            if (line.IsCommitted)
+            {
+                return previous?.Hash == line.Hash ? null : committed[line.Hash];
+            }
+            return previous is { IsCommitted: false } ? null : Uncommitted;
+        }
+    }
+
+    public IEnumerator<string?> GetEnumerator()
+    {
+        for (int i = 0; i < Count; i++)
+        {
+            yield return this[i];
+        }
+    }
+
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 }

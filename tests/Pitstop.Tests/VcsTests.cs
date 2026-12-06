@@ -1514,12 +1514,25 @@ public sealed partial class VcsTests : IDisposable
         Assert.True(window.EditorArea.CodeEditor.IsOnGutterColumn(window.EditorArea.CodeEditor.Gutter!.Blame, new Point(4, 4)));
 
         window.EditorArea.CodeEditor.ApplyEdits([new TextEdit(0, 0, "// new\n")]);
-        Ui.Landed(() => window.Vcs.BlameOf(shop) is { Count: > 0 } now && !now[0].IsCommitted, "the typed line blamed");
+        IReadOnlyList<BlameLine> carried = Assert.IsAssignableFrom<IReadOnlyList<BlameLine>>(window.Vcs.BlameOf(shop));
+        Assert.False(carried[0].IsCommitted);
+        Assert.Same(blame[0], carried[1]);
+        Assert.Same(blame[4], carried[5]);
+        Ui.Landed(() => shop.GutterAnnotations.FirstOrDefault() == "Not committed yet", "the carried labels drawn");
         Assert.Equal("Not committed yet", shop.GutterAnnotations[0]);
 
         CodeEditor editor = window.EditorArea.CodeEditor;
         Ui.Click(editor, new Point(10, (5 * editor.LineHeight) + (editor.LineHeight / 2) - editor.ScrollOffset.Y), settle: false);
         Ui.Landed(() => window.GitLog.Selected?.Hash == twice, "the commit chosen in the log");
+
+        Assert.True(editor.TryExecute(EditorActions.Undo));
+        Ui.Landed(() => window.Vcs.BlameOf(shop)?.FirstOrDefault()?.Hash == first, "original blame restored after undo");
+        editor.ApplyEdits([new TextEdit(0, 0, "// new\n")]);
+        shop.Save();
+        Git("commit", "-q", "-am", "Add note");
+        string note = Git("rev-parse", "HEAD").Trim();
+        Ui.AwaitPumped(window.Vcs.RefreshAsync(), "Git refresh after the new commit");
+        Ui.Landed(() => window.Vcs.BlameOf(shop)?.FirstOrDefault()?.Hash == note, "the new commit blamed");
 
         Task closing = window.ToggleAnnotationsAsync(shop);
         Ui.Landed(() => closing.IsCompleted, "the annotations closed");
