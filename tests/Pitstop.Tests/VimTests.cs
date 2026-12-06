@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -87,6 +88,41 @@ public sealed partial class VimTests
             + $"person whose fingers know Vim finds it otherwise. The smallest case of the first {shrunk.Count}:\n" + string.Join("\n", shrunk));
     }
 
+    [Fact]
+    public async Task Visual_commands_and_replace_indentation_match_Vim()
+    {
+        string vim = await PinnedVimAsync();
+        string folder = TestFolders.Create("vim-focused");
+        try
+        {
+            VimCase[] cases =
+            [
+                Pressing(["one two", "  three four", "five six", "    seven", "eight"], 2, 10, "jjVkk:<Esc>"),
+                Pressing(["one two", "  three four", "five six", "    seven", "eight"], 2, 10, "<C-v>jh:<Esc>"),
+                Pressing(["one two three", "  four five six", "    seven eight"], 2, 8, "Ra<CR>b<Esc>"),
+                Pressing(["one two three", "  four five six", "    seven eight"], 3, 3, "R<CR><CR>x<Esc>"),
+                Pressing(["a", "    xy", "z"], 2, 6, "$Ra<CR><BS><Esc>"),
+                Pressing(["a", "  xy", "z"], 2, 4, "$Ra<CR><BS><Esc>"),
+                Pressing(["one", "two"], 1, 1, "iX<Esc>jgiY<Esc>ddgiZ<Esc>"),
+                Pressing(["one", "two", "three", "last"], 1, 1, "G3Jgg."),
+            ];
+            IReadOnlyList<VimEnd> expected = await RunVimAsync(vim, folder, cases);
+            for (int i = 0; i < cases.Length; i++)
+            {
+                VimCase scenario = cases[i];
+                VimEnd edited = Assert.IsType<VimEnd>(RunPassenger(scenario));
+                string? difference = Differs(scenario, expected[i], edited);
+                Assert.True(difference is null, $"{scenario.Shown()}: {difference}");
+            }
+        }
+        finally
+        {
+            TestFolders.Delete(folder);
+        }
+
+        static VimCase Pressing(string[] lines, int line, int column, string keys) => new(lines, line, column, [new VimCommand(VimKeys.Written(keys), [])]);
+    }
+
     /// <summary>The version of Vim compared with, as tools/vim.sh builds it: 9.2.1382, Vim 9.2 with patches 1 to 1382.</summary>
     private static string Version { get; } = VimScriptVersion().Match(File.ReadAllText(Path.Combine(Debugging.Helpers.Debuggees.Root, "tools", "vim.sh")))
         .Groups[1].Value;
@@ -103,7 +139,9 @@ public sealed partial class VimTests
         string vim = string.IsNullOrEmpty(named) ? Path.Combine(Debugging.Helpers.Debuggees.Root, "artifacts", "vim", Version, "bin", "vim") : named;
         string build = $"just vim builds Vim {Version} into artifacts/vim/{Version}, or {VimVariable} names one";
         Assert.SkipUnless(File.Exists(vim), $"There is no {vim}, the Vim this test compares Vim mode with: {build}");
-        ChildResult said = await ChildProcesses.RunAsync(ChildProcesses.Command(vim, ["--version"]), limit: TimeSpan.FromMinutes(1).Scaled());
+        ProcessStartInfo versionCommand = ChildProcesses.WithVariables(ChildProcesses.Command(vim, ["--version"]),
+            new Dictionary<string, string> { ["LC_ALL"] = "C", ["LANGUAGE"] = "C" });
+        ChildResult said = await ChildProcesses.RunAsync(versionCommand, limit: TimeSpan.FromMinutes(1).Scaled());
         string[] lines = said.Output.Split('\n');
         string[] parts = Version.Split('.');
         bool pinned = lines.Length > 0 && lines[0].StartsWith($"VIM - Vi IMproved {parts[0]}.{parts[1]} ", StringComparison.Ordinal)

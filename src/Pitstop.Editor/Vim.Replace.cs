@@ -11,8 +11,11 @@ public sealed partial class Vim
     public const int MostReplayed = 100_000;
 
     /// <summary>What each caret of replace mode typed over, newest last: the text it replaced, empty where it went past
-    /// the line's end, or a line break's length marked by a negative number.</summary>
+    /// the line's end or added indentation. A leading newline records a break and the blanks replaced by it.</summary>
     private List<List<string>> replaced = [];
+
+    /// <summary>Untyped indentation after Enter, and whether Backspace shortened it.</summary>
+    private (int Blanks, bool Shortened)[] replaceIndents = [];
 
     /// <summary>The replace session under way: the command that began it, its count and what it typed.</summary>
     private (Command Command, StringBuilder Typed)? replacing;
@@ -30,6 +33,7 @@ public sealed partial class Vim
     {
         Mode = VimMode.Replace;
         replaced = [.. selections.Items.Select(_ => new List<string>())];
+        replaceIndents = new (int, bool)[selections.Count];
         replacing = (command, new StringBuilder());
         return new VimResult(true, selections);
     }
@@ -45,6 +49,7 @@ public sealed partial class Vim
         if (replaced.Count != selections.Count)
         {
             replaced = [.. selections.Items.Select(_ => new List<string>())];
+            replaceIndents = new (int, bool)[selections.Count];
         }
         if (key == VimKeys.Backspace)
         {
@@ -72,11 +77,23 @@ public sealed partial class Vim
             LineSpan line = VimMotions.LineOf(text, caret);
             if (typed == "\n")
             {
-                edits.Add(new TextEdit(caret, 0, view.LineEnding));
-                replaced[i].Add("\n");
-                landings.Add(view.LineEnding.Length);
+                int rest = caret;
+                while (rest < line.End && text[rest] is ' ' or '\t')
+                {
+                    rest++;
+                }
+                int indentEnd = TextNavigation.IndentEnd(text, line);
+                bool bare = replaceIndents[i].Blanks > 0 && caret - line.Start == replaceIndents[i].Blanks && indentEnd >= caret;
+                string indent = text.GetText(line.Start, Math.Min(indentEnd, caret) - line.Start);
+                int start = bare ? line.Start : caret;
+                edits.Add(new TextEdit(start, rest - start, view.LineEnding + indent));
+                replaced[i].Add("\n" + text.GetText(caret, rest - caret));
+                replaced[i].AddRange(Enumerable.Repeat(string.Empty, indent.Length));
+                landings.Add(view.LineEnding.Length + indent.Length);
+                replaceIndents[i] = (indent.Length, false);
                 continue;
             }
+            replaceIndents[i] = default;
             int end = caret < line.End ? TextNavigation.NextGrapheme(text, caret) : caret;
             replaced[i].Add(text.GetText(caret, end - caret));
             edits.Add(new TextEdit(caret, end - caret, typed));
@@ -98,16 +115,19 @@ public sealed partial class Vim
             List<string> stack = replaced[i];
             if (stack.Count == 0)
             {
-                moved.Add(Selection.At(Math.Max(VimMotions.StepBack(text, caret), VimMotions.LineOf(text, caret).Start)));
+                LineSpan line = VimMotions.LineOf(text, caret);
+                moved.Add(Selection.At(caret == line.Start && line.Line > 0 ? text.GetLine(line.Line - 1).End
+                    : Math.Max(VimMotions.StepBack(text, caret), line.Start)));
                 continue;
             }
             string was = stack[^1];
             stack.RemoveAt(stack.Count - 1);
+            replaceIndents[i] = replaceIndents[i].Blanks > 0 && was.Length == 0 ? (replaceIndents[i].Blanks - 1, true) : default;
             int back = VimMotions.StepBack(text, caret);
-            if (was == "\n")
+            if (was.StartsWith('\n'))
             {
                 LineSpan before = text.GetLine(Math.Max(0, text.GetLineFromOffset(caret) - 1));
-                edits.Add(new TextEdit(before.End, caret - before.End, string.Empty));
+                edits.Add(new TextEdit(before.End, caret - before.End, was[1..]));
                 landings.Add(0);
                 continue;
             }
@@ -166,6 +186,13 @@ public sealed partial class Vim
         if (session is { } begun && !replaying)
         {
             lastChange = new ChangeMade(begun.Command.Keys, begun.Command.Count, typed);
+        }
+        List<Selection> bare = [.. selections.Items.Where((_, i) => i < replaceIndents.Length
+            && (replaceIndents[i].Blanks > 1 || (replaceIndents[i].Blanks == 1 && !replaceIndents[i].Shortened)))];
+        if (bare.Count > 0 && Unindented(text, SelectionSet.Create(bare, 0)) is { } unindented)
+        {
+            plans.Add(unindented);
+            (text, selections) = (text.Apply(unindented.Edits), TextEditing.MapThrough(selections, unindented.Edits));
         }
         Stopped(text, selections);
         SelectionSet back = selections.With(c => Selection.At(Settled(text, Math.Max(VimMotions.StepBack(text, c.Caret), VimMotions.LineOf(text, c.Caret).Start), breakEnds)));
