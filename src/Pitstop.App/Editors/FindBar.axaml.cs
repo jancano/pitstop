@@ -11,7 +11,8 @@ using Pitstop.Text;
 namespace Pitstop.App.Editors;
 
 /// <summary>Find and replace in the open file. Matches are found as the query is typed and drawn in
-/// the editor; the one nearest after the caret is selected, and the count says which of how many. A regex too slow for
+/// the editor; the one nearest after the caret is selected, and the count says which of how many. Past the matches a
+/// search keeps, those about the caret are kept, found again about each step, so every match is reached. A regex too slow for
 /// the UI thread's moment is searched again off it, the count saying so meanwhile. While a table lies over the editor,
 /// its cells are searched instead (read-only: replacing is the Text view's); a read-only file's replace row is greyed.
 /// Its options are Find in Files' (<see cref="OptionToggles"/>), their keys heard while it has the keys.</summary>
@@ -351,6 +352,24 @@ public partial class FindBar : UserControl
     /// <summary>A search's matches, those inside In Selection's stretch alone while it is on.</summary>
     private SearchResult Scoped(SearchResult found) => scope is null ? found : found.Within(scope.Range);
 
+    /// <summary>Where the matches a search keeps (<see cref="TextSearch.MaxMatches"/>) are kept about: In Selection's
+    /// stretch's start while it is on, else the caret's.</summary>
+    private int Near(CodeEditor shown) => scope?.Range.Start ?? shown.Selections.Primary.Start;
+
+    /// <summary>A search whose matches, past those it keeps, are the ones about <paramref name="near"/>: the match at or
+    /// after it, or before it (<paramref name="forward"/> false), among them, and the text's first or last where the
+    /// search comes round to it.</summary>
+    private static SearchResult Find(TextSnapshot text, SearchQuery query, TimeSpan within, int near, bool forward)
+    {
+        SearchResult found = TextSearch.FindAll(text, query, within, TextSearch.MaxMatches, near);
+        if (found.Stopped || found.Matches.Count == 0)
+        {
+            return found;
+        }
+        bool round = forward ? found.Before > 0 && found.Matches[^1].Start < near : found.Truncated && found.Matches[0].Start >= near;
+        return round ? TextSearch.FindAll(text, query, within, TextSearch.MaxMatches, forward ? 0 : text.Length) : found;
+    }
+
     /// <summary>The search changed (its query or an option): what Replace All came to no longer stands.</summary>
     private void SearchAnew()
     {
@@ -371,7 +390,7 @@ public partial class FindBar : UserControl
             return;
         }
         TextSnapshot text = editor.Document.Snapshot;
-        SearchResult found = TextSearch.FindAll(text, CurrentQuery, TextSearch.AtOnce);
+        SearchResult found = Find(text, CurrentQuery, TextSearch.AtOnce, Near(editor), forward: true);
         Found(found, text, jump);
         if (found.Stopped)
         {
@@ -460,10 +479,37 @@ public partial class FindBar : UserControl
             return;
         }
         Selection primary = editor.Selections.Primary;
+        int at = forward ? primary.End : primary.Start;
+        if (scope is null && (result.Truncated || result.Before > 0)
+            && (at <= result.Matches[0].Start || at >= result.Matches[^1].Start))
+        {
+            // Refill the window only when navigation reaches its edges.
+            TextSnapshot text = editor.Document.Snapshot;
+            SearchResult around = Find(text, CurrentQuery, TextSearch.AtOnce, at, forward);
+            if (!around.Stopped && around.Matches.Count > 0)
+            {
+                result = around;
+                searched = text;
+            }
+        }
         current = forward ? result.NextFrom(primary.End) : result.PreviousFrom(primary.Start);
         // An empty match (a line's start) the caret already stands on is passed, or Next would stay on it.
         if (forward && primary.IsEmpty && result.Matches[current] is { Length: 0 } here && here.Start == primary.End)
         {
+            if (scope is null && current == result.Matches.Count - 1 && (result.Truncated || result.Before > 0))
+            {
+                TextSnapshot text = editor.Document.Snapshot;
+                SearchResult after = Find(text, CurrentQuery, TextSearch.AtOnce, at + 1, forward: true);
+                if (!after.Stopped && after.Matches.Count > 0)
+                {
+                    result = after;
+                    searched = text;
+                    current = result.NextFrom(at + 1);
+                    editor.Select(result.Matches[current]);
+                    Show();
+                    return;
+                }
+            }
             current = (current + 1) % result.Matches.Count;
         }
         editor.Select(result.Matches[current]);
@@ -604,12 +650,15 @@ public partial class FindBar : UserControl
     /// <summary>The count, what Replace All came to while it stands, or that a regex too slow for the UI thread is being
     /// searched off it.</summary>
     private void ShowCount() =>
-        Count.Text = Told() ?? (result.Stopped && finding ? Searching : Counted(result.Problem, result.Matches.Count, result.Truncated));
+        Count.Text = Told() ?? (result.Stopped && finding ? Searching
+            : Counted(result.Problem, result.Matches.Count, result.Truncated, scope is null ? result.Before : 0));
 
-    private string Counted(string? problem, int count, bool truncated) =>
+    private string Counted(string? problem, int count, bool truncated) => Counted(problem, count, truncated, before: 0);
+
+    private string Counted(string? problem, int count, bool truncated, int before) =>
         problem ?? (string.IsNullOrEmpty(Query.Text) ? string.Empty
             : count == 0 ? "0 results"
-            : $"{current + 1}/{Numbers.Said(count)}{(truncated ? "+" : string.Empty)}");
+            : $"{Numbers.Said(before + current + 1)}/{Numbers.Said(before + count)}{(truncated ? "+" : string.Empty)}");
 
     /// <summary>The text changed under an open bar: its matches move with the edit (the editor's highlights are carried by
     /// the text), and the text as it stands is searched off the UI thread, since a search reads the whole file and a key
@@ -659,7 +708,8 @@ public partial class FindBar : UserControl
                 }
                 TextSnapshot text = shown.Document.Snapshot;
                 SearchQuery query = CurrentQuery;
-                SearchResult found = await BackgroundWork.Run(() => TextSearch.FindAll(text, query, TextSearch.Apart));
+                int near = Near(shown);
+                SearchResult found = await BackgroundWork.Run(() => Find(text, query, TextSearch.Apart, near, forward: true));
                 if (!findAgain && editor == shown && IsVisible && grid is null && ReferenceEquals(shown.Document.Snapshot, text)
                     && !(ReferenceEquals(searched, text) && !result.Stopped) && query == CurrentQuery)
                 {
