@@ -2181,6 +2181,7 @@ public sealed partial class VcsTests : IDisposable
         Assert.Equal(Why, content.Change.Uncommittable);
         Assert.Equal(["Shop.cs"], commit.Chosen.Select(c => c.Name));
         Assert.Contains(commit.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == Why && t.IsEffectivelyVisible);
+        Assert.Contains(commit.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "Submodule" && t.IsEffectivelyVisible);
 
         CommitResult refused = Ui.Landed(window.Vcs.CommitAsync([content.Change], "Lib's notes", amend: false, push: false), "the commit's answer");
         Assert.Equal(Why, refused.Commit.Message);
@@ -2193,7 +2194,7 @@ public sealed partial class VcsTests : IDisposable
         string recorded = Git("rev-parse", "HEAD:lib").Trim();
         string moved = TestGit.Run(lib, "rev-parse", "HEAD").Trim();
         IDiffHost working = Ui.Landed(window.ShowDiffAsync(lib), "the submodule's working tree diff")!;
-        CheckPointers(working);
+        CheckPointers(working, recorded, moved, rightSubject: "Lib's own");
 
         commit.Message = "Lib moved";
         Assert.True(Ui.Landed(commit.CommitAsync(push: false), "the commit"), window.Status);
@@ -2204,7 +2205,13 @@ public sealed partial class VcsTests : IDisposable
         CommitInfo revision = Ui.Landed(repository.LogAsync(1, ["HEAD"]), "the new commit")[0];
         FileChange historical = Ui.Landed(repository.CommitFilesAsync(revision), "the commit's files").Single(c => c.Name == "lib");
         Assert.Equal(new SubmodulePointers(recorded, moved), historical.Pointers);
-        CheckPointers(Ui.Landed(window.ShowCommitDiffAsync(revision, historical), "the committed submodule diff")!);
+        CheckPointers(Ui.Landed(window.ShowCommitDiffAsync(revision, historical), "the committed submodule diff")!, recorded, moved, rightSubject: "Lib's own");
+
+        TestGit.Run(lib, "switch", "-q", "--detach", recorded);
+        Task reread = window.Vcs.RefreshAsync();
+        Ui.Landed(() => reread.IsCompleted, "the rewound submodule read");
+        CheckPointers(Ui.Landed(window.ShowDiffAsync(lib), "the rewound submodule diff")!, moved, recorded, leftSubject: "Lib's own");
+        TestGit.Run(lib, "switch", "-q", "--detach", moved);
 
         Library("Again");
         Ui.Landed(() => commit.Rows.OfType<CommitRow>().Any(r => r.Change.Name == "lib" && r.CanChoose), "lib offered once its commit moved again");
@@ -2214,14 +2221,17 @@ public sealed partial class VcsTests : IDisposable
         Assert.True(File.Exists(Path.Combine(lib, "Notes.txt")), "Rollback deleted the submodule's own file");
         window.Close();
 
-        void CheckPointers(IDiffHost shown)
+        static void CheckPointers(IDiffHost shown, string before, string after, string? leftSubject = null, string? rightSubject = null)
         {
             DiffView view = OpenDiffs.ViewOf(shown);
-            Assert.Equal($"Submodule commit {recorded}\n", view.Left.Document.Snapshot.ToString());
-            Assert.Equal($"Submodule commit {moved}\n", view.Right.Document.Snapshot.ToString());
+            Assert.Equal(Describe(before, leftSubject), view.Left.Document.Snapshot.ToString());
+            Assert.Equal(Describe(after, rightSubject), view.Right.Document.Snapshot.ToString());
             Assert.False(view.IsEditable);
             Assert.Null(view.PutsBackOnDisk);
             shown.Close();
+
+            static string Describe(string hash, string? subject) => $"Submodule commit {hash}\n"
+                + (subject is null ? string.Empty : $"  {GitHashes.Short(hash)} {subject}\n");
         }
 
         // A commit in the submodule, whose clone has no author of its own, then the window told of it.

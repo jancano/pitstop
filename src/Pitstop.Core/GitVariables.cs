@@ -59,6 +59,9 @@ public static class GitVariables
     /// <summary>The protocols git may reach a remote by, whatever its configuration says; empty, none.</summary>
     public const string AllowProtocol = "GIT_ALLOW_PROTOCOL";
 
+    /// <summary>"1" keeps a partial clone from fetching a missing object during a local read.</summary>
+    public const string NoLazyFetch = "GIT_NO_LAZY_FETCH";
+
     /// <summary>"1" has git take every pathspec as written, a magic one (:/) too.</summary>
     public const string LiteralPathspecs = "GIT_LITERAL_PATHSPECS";
 

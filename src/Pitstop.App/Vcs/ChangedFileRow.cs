@@ -25,6 +25,7 @@ public sealed class ChangedFileRow
     private readonly TextBlock letter = new() { Classes = { StyleClasses.Caption, StyleClasses.Strong }, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Gaps.Small, 0, 0, 0) };
     private string? letterColour;
     private readonly TextBlock came = MutedText.Of(string.Empty);
+    private readonly Border submodule = Tags.Of("Submodule");
     private readonly TextBlock folder = MutedText.Of(string.Empty);
     private string? colour;
 
@@ -36,8 +37,10 @@ public sealed class ChangedFileRow
             muted.Margin = new Thickness(Gaps.Normal, 0, 0, 0);
         }
         came.IsVisible = false;
+        submodule.IsVisible = false;
+        submodule.Margin = new Thickness(Gaps.Small, 0, 0, 0);
         ShrinkingRow.SetKeepsWidth(letter, true);
-        Line = new ShrinkingRow { Height = ListRow.Height, Margin = new Thickness(Inset, 0, 0, 0), Children = { icon, name, letter, came, folder } };
+        Line = new ShrinkingRow { Height = ListRow.Height, Margin = new Thickness(Inset, 0, 0, 0), Children = { icon, name, letter, submodule, came, folder } };
     }
 
     /// <summary>The line, <see cref="Inset"/> from its list's edge (none where a box comes before it).</summary>
@@ -58,6 +61,7 @@ public sealed class ChangedFileRow
         AutomationProperties.SetName(letter, WordOf(kind));
         folder.Text = where;
         came.IsVisible = false;
+        submodule.IsVisible = false;
         ToolTip.SetTip(came, null);
     }
 
@@ -67,6 +71,12 @@ public sealed class ChangedFileRow
     {
         string? relative = repository?.Relative(change.Path);
         Show(change.Path, change.Kind, why ?? (relative is null ? string.Empty : Folder(relative)));
+        if (change.Submodule.HasFlag(SubmoduleChange.Submodule))
+        {
+            icon.Data = FileIcons.ForFolder(change.Name, open: false);
+            icon.ForegroundKey = FileIcons.TintForFolder(change.Name);
+            submodule.IsVisible = true;
+        }
         if (change.From is not { } from)
         {
             return;

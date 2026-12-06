@@ -479,8 +479,9 @@ public partial class MainWindow
         if (change is not null && change.Submodule.HasFlag(SubmoduleChange.Submodule))
         {
             SubmodulePointers pointers = await repository.WorkingSubmoduleAsync(change);
+            SubmoduleHistory? history = await repository.SubmoduleHistoryAsync(path, pointers);
             return session.Vcs.Repository == repository
-                ? SubmoduleDiff(path, pointers, "HEAD", $"{change.Name}: submodule change", ("HEAD", "Working tree (read-only)"), change.Uncommittable)
+                ? SubmoduleDiff(path, pointers, history, "HEAD", $"{change.Name}: submodule change", ("HEAD", "Working tree (read-only)"), change.Uncommittable)
                 : null;
         }
         ModeChange? mode = change?.Mode;
@@ -552,16 +553,19 @@ public partial class MainWindow
     /// asking for the diff again made beside the call (<see cref="DiffContent.Again"/>) holds neither text.</summary>
     private static Task<FileDiff> ComparedAsync(string before, TextSnapshot after) => BackgroundWork.Run(() => FileDiff.Compare(before, after));
 
-    private DiffContent SubmoduleDiff(string path, SubmodulePointers pointers, string version, string title,
+    private DiffContent SubmoduleDiff(string path, SubmodulePointers pointers, SubmoduleHistory? history, string version, string title,
         (string Left, string Right) captions, string? note = null)
     {
-        static string Describe(string? hash) => hash is null ? string.Empty : $"Submodule commit {hash}\n";
-        TextDocument right = new(Describe(pointers.After));
-        FileDiff diff = FileDiff.Compare(Describe(pointers.Before), right.Snapshot);
+        string Describe(string? hash, bool before) => hash is null ? string.Empty : $"Submodule commit {hash}\n"
+            + string.Concat((history?.Commits ?? []).Where(commit => commit.Before == before)
+                .Select(commit => $"  {GitHashes.Short(commit.Hash)} {commit.Subject}\n"));
+        TextDocument right = new(Describe(pointers.After, before: false));
+        FileDiff diff = FileDiff.Compare(Describe(pointers.Before, before: true), right.Snapshot);
+        string? details = history is { Truncated: true } ? $"Showing the first {history.Commits.Count} commits in the submodule change." : note;
         return new DiffContent(title, $"{version}\n{path}\n{path}", path, null, () =>
         {
             DiffView view = Diffs.ForFile(Path.GetFileName(path), diff, right, null, captions, path, path);
-            view.Note = note;
+            view.Note = details;
             return view;
         });
     }
@@ -573,15 +577,18 @@ public partial class MainWindow
     /// <summary>What a commit did to a file: its first parent's text beside its own, both read-only.</summary>
     public async Task<IDiffHost?> ShowCommitDiffAsync(CommitInfo commit, FileChange file)
     {
-        if (session.Vcs.Repository is null)
+        if (session.Vcs.Repository is not { } repository)
         {
             return null;
         }
         string? parent = commit.Parents.Count > 0 ? commit.Parents[0] : null;
         if (file.Pointers is { } pointers)
         {
-            return ShowDiff(SubmoduleDiff(file.Path, pointers, commit.Hash, $"{file.Name}: {commit.Short} {commit.Subject}",
-                (parent is null ? "Before the first commit" : GitHashes.Short(parent), commit.Short)));
+            SubmoduleHistory? history = await repository.SubmoduleHistoryAsync(file.Path, pointers);
+            return session.Vcs.Repository == repository
+                ? ShowDiff(SubmoduleDiff(file.Path, pointers, history, commit.Hash, $"{file.Name}: {commit.Short} {commit.Subject}",
+                    (parent is null ? "Before the first commit" : GitHashes.Short(parent), commit.Short)))
+                : null;
         }
         string before = parent is null || file.Kind is ChangeKind.Added ? string.Empty : (await session.Vcs.VersionAsync(parent, file.From ?? file.Path, file.Path))?.Text ?? string.Empty;
         string after = file.Kind is ChangeKind.Deleted ? string.Empty : (await session.Vcs.VersionAsync(commit.Hash, file.Path, file.Path))?.Text ?? string.Empty;
