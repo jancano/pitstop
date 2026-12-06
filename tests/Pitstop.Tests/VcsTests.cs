@@ -2190,11 +2190,21 @@ public sealed partial class VcsTests : IDisposable
 
         Library("Lib's own");
         Ui.Landed(() => commit.Rows.OfType<CommitRow>().Any(r => r.Change.Name == "lib" && r.CanChoose && r.IsChosen), "lib offered and chosen once its commit moved");
+        string recorded = Git("rev-parse", "HEAD:lib").Trim();
+        string moved = TestGit.Run(lib, "rev-parse", "HEAD").Trim();
+        IDiffHost working = Ui.Landed(window.ShowDiffAsync(lib), "the submodule's working tree diff")!;
+        CheckPointers(working);
+
         commit.Message = "Lib moved";
         Assert.True(Ui.Landed(commit.CommitAsync(push: false), "the commit"), window.Status);
-        string moved = TestGit.Run(lib, "rev-parse", "HEAD").Trim();
         Assert.Equal(moved, Git("rev-parse", "HEAD:lib").Trim());
         Ui.Landed(() => commit.Rows.OfType<CommitRow>().SingleOrDefault() is { CanChoose: false, Change.Name: "lib" }, "lib alone listed again, its untracked file left");
+
+        Git repository = window.Vcs.Repository!;
+        CommitInfo revision = Ui.Landed(repository.LogAsync(1, ["HEAD"]), "the new commit")[0];
+        FileChange historical = Ui.Landed(repository.CommitFilesAsync(revision), "the commit's files").Single(c => c.Name == "lib");
+        Assert.Equal(new SubmodulePointers(recorded, moved), historical.Pointers);
+        CheckPointers(Ui.Landed(window.ShowCommitDiffAsync(revision, historical), "the committed submodule diff")!);
 
         Library("Again");
         Ui.Landed(() => commit.Rows.OfType<CommitRow>().Any(r => r.Change.Name == "lib" && r.CanChoose), "lib offered once its commit moved again");
@@ -2203,6 +2213,16 @@ public sealed partial class VcsTests : IDisposable
         Assert.Equal(moved, TestGit.Run(lib, "rev-parse", "HEAD").Trim());
         Assert.True(File.Exists(Path.Combine(lib, "Notes.txt")), "Rollback deleted the submodule's own file");
         window.Close();
+
+        void CheckPointers(IDiffHost shown)
+        {
+            DiffView view = OpenDiffs.ViewOf(shown);
+            Assert.Equal($"Submodule commit {recorded}\n", view.Left.Document.Snapshot.ToString());
+            Assert.Equal($"Submodule commit {moved}\n", view.Right.Document.Snapshot.ToString());
+            Assert.False(view.IsEditable);
+            Assert.Null(view.PutsBackOnDisk);
+            shown.Close();
+        }
 
         // A commit in the submodule, whose clone has no author of its own, then the window told of it.
         void Library(string message)

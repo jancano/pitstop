@@ -33,6 +33,7 @@ public sealed record FileChange(string Path, ChangeKind Kind, string? From = nul
     ModeChange? Mode = null)
 {
     public string Name => System.IO.Path.GetFileName(Path);
+    public SubmodulePointers? Pointers { get; init; }
 
     /// <summary>How much of the change the index holds (git's staged changes).</summary>
     public StagedState Staged { get; init; }
@@ -1520,8 +1521,8 @@ public sealed partial class Git
     {
         // Of a merge's one commit diff-tree prints nothing: it is compared with its first parent by name.
         string[] commits = commit.Parents.Count > 1 ? [commit.Parents[0], commit.Hash] : [commit.Hash];
-        GitResult files = await RunAsync(Root, ["diff-tree", "--no-commit-id", "--name-status", "-r", "-z", "-M", "--root", "--end-of-options", .. commits]);
-        return files.Succeeded ? NameStatus(files.Output) : [];
+        GitResult files = await RunAsync(Root, ["diff-tree", "--no-commit-id", "--raw", "--no-abbrev", "-r", "-z", "-M", "--root", "--end-of-options", .. commits]);
+        return files.Succeeded ? RawCommitChanges(files.Output) : [];
     }
 
     /// <summary>Git blame for a file, line by line, over the bytes given (the editor's text, unsaved changes and all, in

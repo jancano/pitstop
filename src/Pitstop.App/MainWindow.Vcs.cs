@@ -470,12 +470,20 @@ public partial class MainWindow
     /// folder is in no working tree or the file is binary.</summary>
     private async Task<DiffContent?> HeadDiffAsync(string path)
     {
-        if (session.Vcs.Repository is null)
+        if (session.Vcs.Repository is not { } repository)
         {
             status.Text = session.Vcs.NoRepository;
             return null;
         }
-        ModeChange? mode = session.Vcs.Changes.FirstOrDefault(c => PathNames.Same(c.Path, path))?.Mode;
+        FileChange? change = session.Vcs.Changes.FirstOrDefault(c => PathNames.Same(c.Path, path));
+        if (change is not null && change.Submodule.HasFlag(SubmoduleChange.Submodule))
+        {
+            SubmodulePointers pointers = await repository.WorkingSubmoduleAsync(change);
+            return session.Vcs.Repository == repository
+                ? SubmoduleDiff(path, pointers, "HEAD", $"{change.Name}: submodule change", ("HEAD", "Working tree (read-only)"), change.Uncommittable)
+                : null;
+        }
+        ModeChange? mode = change?.Mode;
         if (await session.Vcs.BinaryChangeAsync(path) is { } binary)
         {
             status.Text = mode is null ? binary.Said(Path.GetFileName(path)) : $"{binary.Said(Path.GetFileName(path))}; {mode.Said}";
@@ -544,6 +552,20 @@ public partial class MainWindow
     /// asking for the diff again made beside the call (<see cref="DiffContent.Again"/>) holds neither text.</summary>
     private static Task<FileDiff> ComparedAsync(string before, TextSnapshot after) => BackgroundWork.Run(() => FileDiff.Compare(before, after));
 
+    private DiffContent SubmoduleDiff(string path, SubmodulePointers pointers, string version, string title,
+        (string Left, string Right) captions, string? note = null)
+    {
+        static string Describe(string? hash) => hash is null ? string.Empty : $"Submodule commit {hash}\n";
+        TextDocument right = new(Describe(pointers.After));
+        FileDiff diff = FileDiff.Compare(Describe(pointers.Before), right.Snapshot);
+        return new DiffContent(title, $"{version}\n{path}\n{path}", path, null, () =>
+        {
+            DiffView view = Diffs.ForFile(Path.GetFileName(path), diff, right, null, captions, path, path);
+            view.Note = note;
+            return view;
+        });
+    }
+
     /// <summary>How the window's diffs and merges are made: Highlighting Differences as Settings has it, kept when a diff
     /// changes it.</summary>
     private DiffPanes Diffs => diffs ??= new(() => settings.DiffHighlighting, way => ApplySettings(settings with { DiffHighlighting = way }));
@@ -556,6 +578,11 @@ public partial class MainWindow
             return null;
         }
         string? parent = commit.Parents.Count > 0 ? commit.Parents[0] : null;
+        if (file.Pointers is { } pointers)
+        {
+            return ShowDiff(SubmoduleDiff(file.Path, pointers, commit.Hash, $"{file.Name}: {commit.Short} {commit.Subject}",
+                (parent is null ? "Before the first commit" : GitHashes.Short(parent), commit.Short)));
+        }
         string before = parent is null || file.Kind is ChangeKind.Added ? string.Empty : (await session.Vcs.VersionAsync(parent, file.From ?? file.Path, file.Path))?.Text ?? string.Empty;
         string after = file.Kind is ChangeKind.Deleted ? string.Empty : (await session.Vcs.VersionAsync(commit.Hash, file.Path, file.Path))?.Text ?? string.Empty;
         string leftTitle = parent is null ? "Before the first commit" : GitHashes.Short(parent);
